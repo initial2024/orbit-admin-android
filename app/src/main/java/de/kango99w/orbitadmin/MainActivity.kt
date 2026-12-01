@@ -2247,16 +2247,9 @@ class MainActivity : FragmentActivity() {
                             Text(codeCandidate.value, style = MaterialTheme.typography.headlineMedium)
                         }
                         TextButton(onClick = {
-                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
-                                as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value).apply {
-                                    description.extras = android.os.PersistableBundle().apply {
-                                        putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                    }
-                                }
-                            )
-                            message = MailCodeCandidate.copiedNotice()
+                            if (SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value))) {
+                                message = MailCodeCandidate.copiedNotice()
+                            }
                         }) { Text(MailCodeCandidate.copyAction()) }
                     }
                 }
@@ -2336,12 +2329,7 @@ class MainActivity : FragmentActivity() {
                     SelectionContainer { Text(decoded, style=MaterialTheme.typography.bodyMedium) }
                     TextButton(onClick={
                         if (unlocked && nativeApiActive && nativeMailDetail === detail) {
-                            val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("QR",decoded).apply {
-                                description.extras=android.os.PersistableBundle().apply {
-                                    putBoolean("android.content.extra.IS_SENSITIVE",true)
-                                }
-                            })
+                            SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText("QR", decoded))
                         }
                     }) { Text(MailCodeCandidate.copyAction()) }
                 }
@@ -5157,13 +5145,9 @@ class MainActivity : FragmentActivity() {
                                             style=MaterialTheme.typography.headlineMedium)
                                     }
                                     TextButton(onClick = {
-                                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value).apply {
-                                            description.extras = android.os.PersistableBundle().apply {
-                                                putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                            }
-                                        })
-                                        message = MailCodeCandidate.copiedNotice()
+                                        if (SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value))) {
+                                message = MailCodeCandidate.copiedNotice()
+                            }
                                     }) { Text(MailCodeCandidate.copyAction()) }
                                 }
                             }
@@ -6164,6 +6148,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        if (hasWindowFocus()) SensitiveMailClipboard.clearOwned(this)
         nativeSearchQuery = ""
         nativeCodesOnly = false
         unlocked = false
@@ -6702,6 +6687,11 @@ class MainActivity : FragmentActivity() {
             }
             tryRegisterPush()
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) SensitiveMailClipboard.clearExpired(this)
     }
 
     override fun onStop() {
