@@ -2481,6 +2481,74 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    private fun NativeAdminMailQrPanel(mailbox: AdminNativeMailbox, detail: AdminNativeDetail) {
+        val scope = rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf(false) }
+        var status by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf("") }
+        var results by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf(emptyList<String>()) }
+        val traditional = MailCodeCandidate.isTraditionalChinese()
+        fun current(): Boolean = unlocked && workspace == MailWorkspace.ADMIN &&
+            activeSection == MailSection.ADMIN && adminAuthenticated && adminMessagesLoaded &&
+            !adminInboxLoading && adminSelectedMessage === detail &&
+            adminSelectedMessageId == detail.id && adminSelectedMailbox?.id == mailbox.id &&
+            adminSelectedMailbox?.privateMailbox == mailbox.privateMailbox
+        OutlinedButton(enabled=!busy && current(), onClick={
+            if (current() && AdminNativeModels.validId(mailbox.id) && AdminNativeModels.validId(detail.id)) {
+                val generation = adminDetailReadGeneration.get()
+                val epoch = nativeAdminClient.requestEpoch()
+                val realm = if(mailbox.privateMailbox) "pieterj-mail" else "ordinary-inbox"
+                busy = true
+                results = emptyList()
+                status = ""
+                scope.launch {
+                    try {
+                        val (reply, decoded) = withContext(Dispatchers.IO) {
+                            val r = nativeAdminClient.get("/api/admin/$realm/mailboxes/${mailbox.id}/messages/${detail.id}/qr-images", epoch)
+                            val valid = r.status == 200 && r.value?.optString("id") == detail.id &&
+                                r.value?.optString("mailbox_id") == mailbox.id && r.value?.optJSONArray("qr_images") != null
+                            r to if(valid) NativeMailQrDecoder.decode(r.value?.optJSONArray("qr_images")) else emptyList()
+                        }
+                        if (!current() || generation != adminDetailReadGeneration.get() ||
+                            epoch != nativeAdminClient.requestEpoch()) return@launch
+                        if (reply.status == 401 || reply.status == 403) {
+                            results = emptyList()
+                            lock()
+                            return@launch
+                        }
+                        if (reply.status == 404 || reply.status == 423) {
+                            adminDetailCache.clear()
+                            openNativeAdminMailbox(mailbox)
+                            return@launch
+                        }
+                        val valid = reply.status == 200 && reply.value?.optString("id") == detail.id &&
+                            reply.value?.optString("mailbox_id") == mailbox.id && reply.value?.optJSONArray("qr_images") != null
+                        if (valid) {
+                            results = decoded
+                            status = if(decoded.isEmpty()) {
+                                if(traditional) "未辨識到內嵌二維碼" else "未识别到内嵌二维码"
+                            } else {
+                                if(traditional) "已辨識；請核對來源，不會自動開啟。" else "已识别；请核对来源，不会自动打开。"
+                            }
+                        } else status = if(traditional) "二維碼讀取失敗" else "二维码读取失败"
+                    } finally { busy=false }
+                }
+            }
+        }) { Text(if(traditional) "辨識郵件內嵌二維碼" else "识别邮件内嵌二维码") }
+        if(busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        if(status.isNotEmpty()) Text(status,style=MaterialTheme.typography.bodySmall)
+        if(current()) results.forEach { decoded ->
+            Card(modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    SelectionContainer { Text(decoded,style=MaterialTheme.typography.bodyMedium) }
+                    TextButton(onClick={
+                        if(current()) SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("QR",decoded))
+                    }) { Text(MailCodeCandidate.copyAction()) }
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun NativeMailLoadingContent() {
         Column(modifier=Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -5420,6 +5488,7 @@ class MainActivity : FragmentActivity() {
                             safeLinks=detail.safeLinks,
                             possibleCode=codeCandidate?.value.orEmpty()
                         )
+                        NativeAdminMailQrPanel(selected,detail)
                     }
                 } else if (adminSelectedMessageId != null) {
                     Column(modifier=Modifier.padding(20.dp)) {
