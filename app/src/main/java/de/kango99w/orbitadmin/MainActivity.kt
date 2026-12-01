@@ -387,6 +387,92 @@ class MainActivity : FragmentActivity() {
     private var privateMailRequestId by mutableStateOf(UUID.randomUUID().toString())
     private var privateMailFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
     private var privateMailLastScheduledId by mutableStateOf("")
+    private val privateDraftStore by lazy { PrivateMailDraftStore(applicationContext) }
+    private var privateDraftOwner by mutableStateOf<String?>(null)
+    private var privateDraftLinked = false
+    private var privateDraftAttempted by mutableStateOf(false)
+    private var privateDraftConfirm by mutableStateOf("")
+    private fun privateDraftScope(): String? =
+        privateDraftOwner?.takeIf { unlocked && workspace == MailWorkspace.ADMIN &&
+            adminAuthenticated && privateMailReady && it == adminUsername &&
+            PrivateMailDraftStore.validOwner(it) }
+    private fun resetPrivateDraftIdentity() {
+        privateDraftStore.invalidate()
+        privateDraftOwner = null
+        privateDraftLinked = false
+        privateDraftAttempted = false
+        privateDraftConfirm = ""
+    }
+    private fun clearPrivateCompose() {
+        privateMailFrom = NativePrivateMailClient.SENDERS.first()
+        privateMailTo = ""
+        privateMailCc = ""
+        privateMailBcc = ""
+        privateMailSubject = ""
+        privateMailText = ""
+        privateMailScheduledAt = ""
+        privateMailFiles = emptyList()
+        privateMailExpandCc = false
+        privateMailSenderDropdown = false
+        privateMailRequestId = UUID.randomUUID().toString()
+        privateDraftLinked = false
+        privateDraftAttempted = false
+    }
+    private fun privateDraftAction(action: String) {
+        val owner = privateDraftScope() ?: return
+        if (privateMailBusy || action !in setOf("save","load","delete")) return
+        if (action != "delete" && privateDraftAttempted) {
+            privateMailError = "本封邮件已尝试提交，请先确认发送结果；不覆盖或恢复草稿。"
+            return
+        }
+        val draft = PrivateMailDraft(privateMailFrom,privateMailTo,privateMailCc,
+            privateMailBcc,privateMailSubject,privateMailText,privateMailScheduledAt,privateMailRequestId)
+        if (action == "save" && (privateMailFiles.isNotEmpty() || !draft.nonEmpty())) {
+            privateMailError = "仅保存非空文字草稿；请先移除附件。"
+            return
+        }
+        val epoch = privateDraftStore.epoch()
+        val generation = privateMailGeneration.incrementAndGet()
+        privateMailBusy = true
+        privateMailError = ""
+        privateMailNotice = ""
+        privateMailIo.execute {
+            val loaded = if (action == "load") privateDraftStore.load(owner) else null
+            val ok = when (action) {
+                "save" -> privateDraftStore.save(owner,draft,epoch)
+                "delete" -> privateDraftStore.delete(owner)
+                else -> loaded != null
+            }
+            runOnUiThread {
+                if (privateMailGeneration.get() != generation || privateDraftScope() != owner)
+                    return@runOnUiThread
+                privateMailBusy = false
+                if (!ok) {
+                    privateMailError = if (action == "load") "没有可恢复的有效本地草稿（可能过期或无法解密）。"
+                        else "本地加密草稿操作未成功。"
+                    return@runOnUiThread
+                }
+                if (loaded != null) {
+                    privateMailFrom=loaded.from
+                    privateMailTo=loaded.to
+                    privateMailCc=loaded.cc
+                    privateMailBcc=loaded.bcc
+                    privateMailSubject=loaded.subject
+                    privateMailText=loaded.text
+                    privateMailScheduledAt=loaded.schedule
+                    privateMailRequestId=loaded.requestId
+                    privateMailFiles=emptyList()
+                    privateMailExpandCc=loaded.cc.isNotBlank() || loaded.bcc.isNotBlank()
+                    privateDraftLinked=true
+                } else privateDraftLinked=action=="save"
+                privateMailNotice=when(action) {
+                    "save" -> "文字草稿已在本机加密保存（30 天内可恢复）。"
+                    "load" -> "草稿已恢复；请检查内容和定时时间，不会自动发送。"
+                    else -> "本账号的本地草稿已删除。"
+                }
+            }
+        }
+    }
 
     private var webLoginInProgress by mutableStateOf(false)
     private var nativeSearchQuery by mutableStateOf("")
@@ -1310,6 +1396,11 @@ class MainActivity : FragmentActivity() {
         if (workspace == next) return
         if (next == MailWorkspace.ADMIN) glyphBuyTarget = null
         else {
+            privateMailGeneration.incrementAndGet()
+            privateMailClient.invalidate()
+            privateMailBusy=false
+            resetPrivateDraftIdentity()
+            clearPrivateCompose()
             // Leaving admin is a presentation change, not server logout.
             // Clear all in-memory privileged rows; a return requires checking
             // the still-valid independent admin session via /api/admin/status.
@@ -2964,10 +3055,17 @@ class MainActivity : FragmentActivity() {
         val generation = privateMailGeneration.incrementAndGet()
         val nativeEpoch = privateMailClient.epoch()
         val adminEpoch = nativeAdminClient.requestEpoch()
+        val expectedOwner = adminUsername
+        privateDraftOwner = null
         privateMailBusy = true
         privateMailError = ""
         privateMailNotice = ""
         privateMailIo.execute {
+            val status = nativeAdminClient.get("/api/admin/status",adminEpoch)
+            val verifiedOwner = status.value?.optString("username")?.takeIf {
+                status.status == 200 && status.value?.optBoolean("authenticated") == true &&
+                    it == expectedOwner && PrivateMailDraftStore.validOwner(it)
+            }
             val handoff = nativeAdminClient.post("/api/admin/private-mail-handoff",
                 JSONObject(), adminEpoch)
             val token = if (handoff.status == 200)
@@ -2978,7 +3076,8 @@ class MainActivity : FragmentActivity() {
             else NativePrivateMailClient.Reply(handoff.status,null,
                 handoff.error ?: "PRIVATE_HANDOFF_DENIED")
             runOnUiThread {
-                if (!unlocked || privateMailGeneration.get() != generation)
+                if (!unlocked || workspace != MailWorkspace.ADMIN ||
+                    privateMailGeneration.get() != generation)
                     return@runOnUiThread
                 privateMailBusy = false
                 val ok = connection.status == 200 &&
@@ -2986,6 +3085,7 @@ class MainActivity : FragmentActivity() {
                     privateMailClient.hasLocalSession()
                 privateMailReady = ok
                 if (ok) {
+                    privateDraftOwner=verifiedOwner?.takeIf { adminAuthenticated && adminUsername == it }
                     privateMailNotice = "已建立私人发信会话（8 小时）；不使用普通账号权限。"
                 } else {
                     privateMailError = "私人发信授权失败：管理员 HTTP ${handoff.status}；" +
@@ -3057,6 +3157,13 @@ class MainActivity : FragmentActivity() {
         val body = privateMailText
         val requestId = privateMailRequestId
         val files = privateMailFiles.toList()
+        val linkedDraft = privateDraftLinked
+        val draftOwner = privateDraftScope()
+        if (linkedDraft && draftOwner == null) {
+            privateMailError = "请重新核验草稿所属管理员身份，再发送。"
+            return
+        }
+        privateDraftAttempted = true
         privateMailBusy = true
         privateMailError = ""
         privateMailNotice = ""
@@ -3064,6 +3171,10 @@ class MainActivity : FragmentActivity() {
             var error: String? = null
             var response: NativePrivateMailClient.Reply? = null
             try {
+                // Remove the submitted draft first: a timeout or killed process must
+                // not offer an old draft as a new unsent message.
+                if (linkedDraft && (draftOwner == null || !privateDraftStore.delete(draftOwner)))
+                    throw IllegalStateException("无法删除待提交草稿，已停止发送。")
                 val json = JSONObject().put("from",sender)
                     .put("to",to).put("cc",cc).put("bcc",bcc)
                     .put("subject",subject).put("text",body)
@@ -3093,8 +3204,13 @@ class MainActivity : FragmentActivity() {
                     privateMailScheduledAt = ""
                     privateMailFiles = emptyList()
                     privateMailRequestId = UUID.randomUUID().toString()
+                    privateDraftLinked = false
+                    privateDraftAttempted = false
                 } else {
-                    if (response?.status == 401) privateMailReady = false
+                    if (response?.status == 401) {
+                        privateMailReady = false
+                        privateDraftOwner = null
+                    }
                     // Keep the same idempotency request ID after ambiguous
                     // upstream timeouts to prevent accidental duplicate sends.
                     privateMailError = error ?: "发送未获服务器成功确认：HTTP " +
@@ -3141,6 +3257,8 @@ class MainActivity : FragmentActivity() {
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
                     privateMailClient.clearLocalSession()
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
                     privateMailReady=false
                     privateMailNotice="已退出私人发信会话。"
                     privateMailError=""
@@ -3174,6 +3292,42 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } else {
+                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text("本地加密草稿",style=MaterialTheme.typography.titleMedium)
+                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
+                            style=MaterialTheme.typography.bodySmall)
+                        if(privateDraftScope()==null) {
+                            OutlinedButton(enabled=!privateMailBusy,onClick={
+                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
+                            }) { Text("核验草稿身份") }
+                        } else {
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
+                                TextButton(enabled=!privateMailBusy,
+                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
+                            }
+                        }
+                    }
+                }
+                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
+                    onDismissRequest={privateDraftConfirm=""},
+                    title={Text("确认本地草稿操作？")},
+                    text={Text(when(privateDraftConfirm) {
+                        "save" -> "覆盖本管理员已保存的文字草稿。"
+                        "load" -> "用本地草稿替换当前输入的文字与附件。"
+                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
+                    })},
+                    confirmButton={TextButton(onClick={
+                        val action=privateDraftConfirm
+                        privateDraftConfirm=""
+                        privateDraftAction(action)
+                    }) { Text("确认") }},
+                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
                 Text("发件人",style=MaterialTheme.typography.labelLarge)
                 Box(modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(enabled=!privateMailBusy,
@@ -3194,6 +3348,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 OutlinedTextField(value=privateMailTo,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailTo=it.take(1200)},
                     label={Text("收件人（多个地址用逗号分隔）")},
                     singleLine=false,maxLines=3,modifier=Modifier.fillMaxWidth())
@@ -3202,17 +3357,21 @@ class MainActivity : FragmentActivity() {
                 }
                 if(privateMailExpandCc) {
                     OutlinedTextField(value=privateMailCc,
+                    enabled=!privateMailBusy,
                         onValueChange={privateMailCc=it.take(1000)},
                         label={Text("CC 抄送")},modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(value=privateMailBcc,
+                    enabled=!privateMailBusy,
                         onValueChange={privateMailBcc=it.take(1000)},
                         label={Text("BCC 密送")},modifier=Modifier.fillMaxWidth())
                 }
                 OutlinedTextField(value=privateMailSubject,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailSubject=it.take(200)},
                     label={Text("主题")},singleLine=true,
                     modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(value=privateMailText,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
                     label={Text("邮件正文")},minLines=7,maxLines=18,
                     modifier=Modifier.fillMaxWidth())
@@ -3238,6 +3397,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 OutlinedTextField(value=privateMailScheduledAt,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailScheduledAt=it.take(40)},
                     label={Text("定时发送 UTC（选填）")},
                     placeholder={Text("2026-11-10T09:00:00Z")},
@@ -3885,6 +4045,10 @@ class MainActivity : FragmentActivity() {
                 if (!unlocked || adminGeneration.get() != generation) return@runOnUiThread
                 adminBusy = false
                 if (response.status == 200) {
+                    privateMailClient.clearLocalSession()
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
+                    privateMailReady=false
                     adminAuthenticated = false
                     adminUsername = ""
                     adminMailboxes = emptyList()
@@ -6178,6 +6342,9 @@ class MainActivity : FragmentActivity() {
 
     private fun clearLocalSession() {
         showClearConfirm = false
+        resetPrivateDraftIdentity()
+        if (!privateDraftStore.clearAll()) message="部分本地草稿数据未确认清除。"
+        clearPrivateCompose()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
         privateMailReady = false
@@ -6295,6 +6462,8 @@ class MainActivity : FragmentActivity() {
         privateMailNotice = ""
         // Keep the server-bound private cookie for next biometric unlock,
         // but never retain secret compose text in the locked UI.
+        resetPrivateDraftIdentity()
+        privateMailFrom=NativePrivateMailClient.SENDERS.first()
         privateMailTo = ""
         privateMailCc = ""
         privateMailBcc = ""
