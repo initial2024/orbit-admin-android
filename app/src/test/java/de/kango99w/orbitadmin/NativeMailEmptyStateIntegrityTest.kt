@@ -10,7 +10,8 @@ class NativeMailEmptyStateIntegrityTest {
         .first(File::isFile).readText()
 
     @Test fun nativeMailboxReadMustNotPassOffErrorsAsEmpty() {
-        assertTrue(src.contains("val messageListVerified=messageResult?.status==200 && messages!=null"))
+        assertTrue(src.contains("val responseKind = NativeInboxResponsePolicy.classify("))
+        assertTrue(src.contains("val messageListVerified = responseKind != NativeInboxResponsePolicy.Kind.INVALID"))
         assertTrue(src.contains("nativeApiActive = true"))
         assertTrue(src.contains("nativeLastSuccessfulSyncMs=if(messageListVerified"))
         assertTrue(src.contains("nativeReadSupported = messageListVerified && !locked"))
@@ -18,6 +19,28 @@ class NativeMailEmptyStateIntegrityTest {
         assertTrue(src.contains("响应缺少 messages"))
         assertTrue(src.contains("邮件列表未核验"))
         assertTrue(src.contains("nativeSearchQuery=\"\""))
+    }
+
+    @Test fun responsePolicyRejectsUnverifiedAndMalformedEmptyStates() {
+        val token = "a".repeat(64)
+        val kind = NativeInboxResponsePolicy.Kind.INVALID
+        fun classify(status: Int = 200, box: String? = "box", flag: Any? = null,
+            field: Boolean = false, array: Boolean = false, sent: String? = null,
+            received: String? = null) = NativeInboxResponsePolicy.classify(
+            status, "box", box, flag, field, array, sent, received)
+        assertEquals(NativeInboxResponsePolicy.Kind.FULL, classify(field=true,array=true))
+        assertEquals(NativeInboxResponsePolicy.Kind.UNCHANGED,
+            classify(flag=true,sent=token,received=token))
+        assertEquals(kind, classify(status=401,flag=true,sent=token,received=token))
+        assertEquals(kind, classify(status=423,field=true,array=true))
+        assertEquals(kind, classify(box="other",flag=true,sent=token,received=token))
+        assertEquals(kind, classify())
+        assertEquals(kind, classify(flag=true,sent=null,received=token))
+        assertEquals(kind, classify(flag=true,sent=token,received="b".repeat(64)))
+        assertEquals(kind, classify(flag=true,field=true,array=true,sent=token,received=token))
+        assertEquals(kind, classify(flag=true,field=true,sent=token,received=token))
+        assertEquals(kind, classify(flag="true",field=true,array=true))
+        assertEquals(kind, classify(flag=true,sent="full",received="full"))
     }
 
     @Test fun adminInboxSupportsRefreshAndVerifiedEmptyState() {
