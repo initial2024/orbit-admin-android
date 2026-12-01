@@ -24,7 +24,7 @@ internal data class AdminVerificationItem(val realm:String,val id:String,val mai
 internal data class AdminVerificationFeed(val rows:List<AdminVerificationItem>,val scanned:Int,val unavailable:Int) {
     companion object {
         private val safeId=Regex("^[a-zA-Z0-9-]{8,64}$")
-        private val safeCode=Regex("^[A-Za-z0-9]{4,16}$")
+        private val safeCode=Regex("^[A-Za-z0-9-]{4,16}$")
         private fun integer(value:JSONObject,key:String):Long? {
             val number=value.opt(key) as? Number ?: return null
             val d=number.toDouble()

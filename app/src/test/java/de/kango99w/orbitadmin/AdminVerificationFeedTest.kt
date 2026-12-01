@@ -29,6 +29,7 @@ class AdminVerificationFeedTest {
     @Test fun strictFeedTypesAndLeadingZeroPreservation() {
         assertEquals("012345",AdminVerificationFeed.parse(payload(item("private").put("code","012345")))!!.rows.single().code)
         assertEquals("AB12",AdminVerificationFeed.parse(payload(item("ordinary").put("code","AB12")))!!.rows.single().code)
+        assertEquals("AB12-CD34",AdminVerificationFeed.parse(payload(item("ordinary").put("code","AB12-CD34")))!!.rows.single().code)
         assertNull(AdminVerificationFeed.parse(payload(item("private").put("code",123456))))
         assertNull(AdminVerificationFeed.parse(payload(item("private").put("code","prefix 123456"))))
         assertNull(AdminVerificationFeed.parse(payload(item("private").put("id",12345678))))
