@@ -1733,8 +1733,9 @@ class MainActivity : FragmentActivity() {
 
     private fun readMessageViaNativeApi(id: String) {
         val mailbox = nativeInbox?.currentId ?: return
-        if (!unlocked || !nativeApiActive || !NativeInboxPolicy.isSafeId(mailbox) ||
-            !NativeInboxPolicy.isSafeId(id)) return
+        if (!unlocked || !nativeApiActive || nativeInbox?.nativeReadSupported != true ||
+            !NativeInboxPolicy.isSafeId(mailbox) || !NativeInboxPolicy.isSafeId(id) ||
+            nativeInbox?.messages?.any { it.id == id } != true) return
         pendingNativeMessageId = id
         nativeMailDetail = null
         nativeReadCommandUnavailable = false
@@ -1753,8 +1754,15 @@ class MainActivity : FragmentActivity() {
                 val item = result.value
                 if (result.status != 200 || item == null ||
                     item.optString("id") != id || item.optString("mailbox_id") != mailbox) {
+                    pendingNativeMessageId = null
+                    ordinaryDetailCache.remove(ordinaryDetailKey(mailbox,id))
                     nativeReadCommandUnavailable = true
                     nativeApiNotice = "该邮件暂不可通过原生接口读取（HTTP ${result.status}）。"
+                    if (result.status == 423 || result.status == 404) {
+                        nativeListValidator = null
+                        nativeInbox = nativeInbox?.copy(nativeReadSupported=false)
+                        refreshNativeApi()
+                    }
                     return@runOnUiThread
                 }
                 nativeMailDetail = NativeMailDetail(mailbox, id,
@@ -2174,6 +2182,11 @@ class MainActivity : FragmentActivity() {
     private fun openNativeMessage(id: String) {
         if(nativeDeviceClient.isBound() && !nativeApiActive) {
             message="离线只支持历史标题；请联网重新校验后阅读正文。"
+            return
+        }
+        // Historical titles from a failed list refresh cannot authorize cached detail.
+        if (nativeApiActive && nativeInbox?.nativeReadSupported != true) {
+            message="邮件列表尚未核验，请先刷新后阅读正文。"
             return
         }
         // A fast second tap must not enqueue a duplicate signed read.
@@ -3597,6 +3610,7 @@ class MainActivity : FragmentActivity() {
         adminSelectedMailbox = mailbox
         adminSelectedMessage = null
         adminSelectedMessageId = null
+        adminDetailCache.clear()
         if(!sameMailbox) {
             adminSearchQuery=""
             adminMessages=emptyList()
@@ -3649,7 +3663,7 @@ class MainActivity : FragmentActivity() {
 
     private fun openNativeAdminMessage(id: String) {
         val mailbox = adminSelectedMailbox ?: return
-        if (!unlocked || !adminAuthenticated ||
+        if (!unlocked || !adminAuthenticated || !adminMessagesLoaded || adminInboxLoading ||
             !AdminNativeModels.validId(id) ||
             adminMessages.none { it.id == id }) return
         val cacheKey=adminDetailKey(mailbox,id)
@@ -3692,7 +3706,11 @@ class MainActivity : FragmentActivity() {
                     adminDetailCache[cacheKey]=SystemClock.elapsedRealtime() to detail
                     if(adminDetailCache.size>12)
                         adminDetailCache.remove(adminDetailCache.keys.first())
-                } else adminError = "管理员邮件正文读取失败：HTTP ${response.status}"
+                } else {
+                    adminSelectedMessageId = null
+                    adminDetailCache.remove(cacheKey)
+                    adminError = "管理员邮件正文读取失败：HTTP ${response.status}"
+                }
             }
         }
     }
