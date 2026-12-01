@@ -3278,6 +3278,9 @@ class MainActivity : FragmentActivity() {
         ) {
             Text("文件", style = MaterialTheme.typography.headlineMedium)
             Text("原生文件中心", style = MaterialTheme.typography.titleMedium)
+            if(workspace==MailWorkspace.ORDINARY && nativeDeviceClient.isBound()) {
+                NativeTransferAccountCard(nativeDeviceClient,stillAuthorized={unlocked && workspace==MailWorkspace.ORDINARY && activeSection==MailSection.TRANSFER},onUnauthorized={rejectNativeReadAuthorization()})
+            }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -3331,7 +3334,11 @@ class MainActivity : FragmentActivity() {
                     if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消接收")}
-                    Text("原生上传、多文件分享尚未接通；继续使用现有网页传输，不会自动上传已选择的本机文件。",style=MaterialTheme.typography.bodySmall)
+                    Text("原生上传、多文件分享尚未接通；不会自动上传已选择的本机文件。",style=MaterialTheme.typography.bodySmall)
+                    OutlinedButton(enabled=!transferBusy,onClick={
+                        try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://inbox.kango99w.de/transfer/"))) }
+                        catch(_:Exception){transferNotice="无法打开官方文件传输网页。"}
+                    },modifier=Modifier.fillMaxWidth()){Text("在官方网页上传或接收多文件")}
                 }
             }
         }
