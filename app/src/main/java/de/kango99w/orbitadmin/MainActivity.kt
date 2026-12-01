@@ -3459,6 +3459,11 @@ class MainActivity : FragmentActivity() {
                     isError=privateMailTo.isNotBlank()&&!recipientValid,
                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
                     singleLine=false,maxLines=3,modifier=Modifier.fillMaxWidth())
+                if(contactOwner!=null && !showContacts) PrivateContactSuggestions(contactOwner,privateContactsStore,
+                    privateMailTo,enabled=!privateMailBusy,stillAuthorized={privateDraftScope()==contactOwner},
+                    onSelect={address->if(privateDraftScope()==contactOwner && !privateMailBusy){
+                        PrivateContactPolicy.complete(privateMailTo,address)?.let{privateMailTo=it}
+                    }})
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
                     Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
                 }
@@ -5630,6 +5635,15 @@ class MainActivity : FragmentActivity() {
                             style=MaterialTheme.typography.titleLarge)
                         Text("发件人：${detail.sender}",
                             style=MaterialTheme.typography.bodyMedium)
+                        val senderContact=PrivateContactPolicy.fromSender(detail.sender)
+                        val contactOwner=privateDraftScope()
+                        var saveSender by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf(false)}
+                        if(senderContact!=null && contactOwner!=null) {
+                            TextButton(onClick={saveSender=true}){Text("添加发件人为联系人")}
+                            if(saveSender)PrivateContactsDialog(contactOwner,privateContactsStore,
+                                stillAuthorized={privateDraftScope()==contactOwner},onDismiss={saveSender=false},
+                                onPick={},initialContact=senderContact,allowPick=false)
+                        }
                         Text("收件人：${detail.recipient}",
                             style=MaterialTheme.typography.bodySmall)
                         Text(formatNativeMessageTime(detail.time),

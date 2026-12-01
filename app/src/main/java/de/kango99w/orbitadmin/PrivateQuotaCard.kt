@@ -10,11 +10,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class PrivateQuotaWindow(val used:Long,val limit:Long?,val sent:Long,val received:Long,val reset:String)
-internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,val monthly:PrivateQuotaWindow) {
+internal data class PrivateQuotaWindow(val used:Long,val limit:Long?,val sent:Long?,val received:Long?,val reset:String)
+internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,val monthly:PrivateQuotaWindow,val observed:Boolean=false,val scheduledMonthly:Long=0) {
     companion object {
         fun parse(value:JSONObject?,now:Long=System.currentTimeMillis()):PrivateQuota? {
-            if(value==null || (value.opt("v") as? Number)?.toDouble()!=1.0 || value.opt("scope")!="resend_account")return null
+            if(value==null || (value.opt("v") as? Number)?.toDouble()!=1.0)return null
+            val observed=value.opt("scope")=="orbit_observed"
+            if(!observed && value.opt("scope")!="resend_account")return null
+            if(observed && (value.opt("provider_quota_verified")!=false || value.opt("partial")!=true ||
+                value.opt("counting_basis")!="accepted_recipient_units"))return null
             fun number(v:Any?):Long? {
                 val n=v as? Number ?: return null
                 val l=n.toLong()
@@ -25,9 +29,9 @@ internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,v
             fun window(obj:JSONObject?):PrivateQuotaWindow? {
                 if(obj==null||!obj.has("limit")||!obj.has("remaining"))return null
                 val used=number(obj.opt("used"))?:return null
-                val sent=number(obj.opt("sent"))?:return null
-                val received=number(obj.opt("received"))?:return null
-                if(sent+received!=used)return null
+                val sent=if(observed)null else (number(obj.opt("sent"))?:return null)
+                val received=if(observed)null else (number(obj.opt("received"))?:return null)
+                if(!observed && ((sent?:return null)+(received?:return null)!=used))return null
                 val unlimited=obj.isNull("limit")
                 val limit=if(unlimited)null else number(obj.opt("limit"))?:return null
                 if(unlimited && !obj.isNull("remaining"))return null
@@ -37,8 +41,11 @@ internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,v
                 if(until<=checked)return null
                 return PrivateQuotaWindow(used,limit,sent,received,reset)
             }
-            return PrivateQuota(checked,window(value.optJSONObject("daily"))?:return null,
-                window(value.optJSONObject("monthly"))?:return null)
+            val daily=window(value.optJSONObject("daily"))?:return null
+            val monthly=window(value.optJSONObject("monthly"))?:return null
+            val scheduled=if(observed)(number(value.opt("scheduled_monthly"))?:return null) else 0L
+            if(observed&&(daily.used>monthly.used||scheduled>monthly.used))return null
+            return PrivateQuota(checked,daily,monthly,observed,scheduled)
         }
     }
 }
@@ -46,7 +53,7 @@ internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,v
 @Composable
 internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivateMailClient,
     stillAuthorized:()->Boolean,sendBusy:Boolean) {
-    var expanded by remember(owner){mutableStateOf(false)}
+    var expanded by remember(owner){mutableStateOf(true)}
     var revision by remember(owner){mutableIntStateOf(0)}
     var loading by remember(owner){mutableStateOf(false)}
     var data by remember(owner){mutableStateOf<PrivateQuota?>(null)}
@@ -63,7 +70,7 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
             data!=null -> ""
             reply.status==401 -> "发信会话未验证，请重新连接"
             reply.status==429 -> "查询过于频繁，请稍后刷新"
-            else -> "真实额度暂不可用，不代表额度为零"
+            else -> "额度数据暂不可用，不代表额度为零"
         }
         loading=false
     }
@@ -77,18 +84,23 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
             if(expanded) {
                 if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 data?.let{q->
+                    Text(if(q.observed)"Orbit 本服务统计 · 非官方余额" else "Resend 官方已核验",style=MaterialTheme.typography.labelLarge)
+                    val unknown=if(q.observed)"上限未配置" else "不限额"
                     listOf("今日" to q.daily,"本月" to q.monthly).forEach{(label,w)->
-                        Text("$label：${w.used} / ${w.limit?.toString()?:"不限额"}",style=MaterialTheme.typography.titleSmall)
+                        Text("$label：${w.used} / ${w.limit?.toString()?:unknown}",style=MaterialTheme.typography.titleSmall)
                         if(w.limit!=null && w.limit>0)LinearProgressIndicator(progress={(w.used.toFloat()/w.limit.toFloat()).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
-                        Text("已发 ${w.sent} · 已收 ${w.received} · 剩余 ${w.limit?.let{maxOf(0L,it-w.used).toString()}?:"不限额"}",style=MaterialTheme.typography.bodySmall)
+                        val remaining=w.limit?.let{maxOf(0L,it-w.used).toString()}?:unknown
+                        Text(if(q.observed)"已接受收件人计数 ${w.used} · 配置内余量估算 $remaining"
+                            else "已发 ${w.sent} · 已收 ${w.received} · 剩余 $remaining",style=MaterialTheme.typography.bodySmall)
                         Text("重置：${w.reset}",style=MaterialTheme.typography.labelSmall)
                     }
+                    if(q.observed)Text("含定时接受 ${q.scheduledMonthly}；不含外部应用及启用前用量，不能作为真实余额。",style=MaterialTheme.typography.bodySmall)
                     Text("查询时间："+java.time.Instant.ofEpochMilli(q.checked).toString(),style=MaterialTheme.typography.labelSmall)
                 }
                 if(notice.isNotBlank()&&!loading)Text(notice,style=MaterialTheme.typography.bodySmall)
-                Text("服务商账户共享额度（收发合计），不是单个发件地址额度。",style=MaterialTheme.typography.labelSmall)
+                if(data?.observed!=true)Text("服务商账户共享额度（收发合计），不是单个发件地址额度。",style=MaterialTheme.typography.labelSmall)
                 TextButton(enabled=!loading&&!sendBusy,onClick={revision++}){Text("刷新额度")}
-            } else Text("查询服务商实际日/月用量",style=MaterialTheme.typography.labelSmall)
+            } else Text("查看日/月用量与来源",style=MaterialTheme.typography.labelSmall)
         }
     }
 }

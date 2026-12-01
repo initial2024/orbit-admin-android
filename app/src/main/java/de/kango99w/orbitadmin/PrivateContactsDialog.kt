@@ -16,17 +16,17 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,stillAuthorized:()->Boolean,
-    onDismiss:()->Unit,onPick:(String)->Unit) {
+    onDismiss:()->Unit,onPick:(String)->Unit,initialContact:PrivateContact?=null,allowPick:Boolean=true) {
     val epoch=remember(owner){store.epoch()}
     val scope=rememberCoroutineScope()
     var rows by remember(owner){mutableStateOf<List<PrivateContact>?>(null)}
     var busy by remember(owner){mutableStateOf(true)}
     var error by remember(owner){mutableStateOf("")}
     var search by remember(owner){mutableStateOf("")}
-    var editing by remember(owner){mutableStateOf(false)}
+    var editing by remember(owner,initialContact){mutableStateOf(initialContact!=null)}
     var original by remember(owner){mutableStateOf<String?>(null)}
-    var name by remember(owner){mutableStateOf("")}
-    var email by remember(owner){mutableStateOf("")}
+    var name by remember(owner,initialContact){mutableStateOf(initialContact?.name.orEmpty())}
+    var email by remember(owner,initialContact){mutableStateOf(initialContact?.email.orEmpty())}
     var deleting by remember(owner){mutableStateOf<PrivateContact?>(null)}
     LaunchedEffect(owner,epoch){
         val result=withContext(Dispatchers.IO){store.load(owner,epoch)}
@@ -78,7 +78,7 @@ internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,still
                             Text(contact.name.ifBlank{contact.email},style=MaterialTheme.typography.titleSmall)
                             Text(contact.email,style=MaterialTheme.typography.bodySmall)
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                TextButton(enabled=!busy,onClick={if(stillAuthorized()&&epoch==store.epoch())onPick(contact.email)}){Text("使用")}
+                                if(allowPick)TextButton(enabled=!busy,onClick={if(stillAuthorized()&&epoch==store.epoch())onPick(contact.email)}){Text("使用")}
                                 TextButton(enabled=!busy,onClick={original=contact.email;name=contact.name;email=contact.email;editing=true;error=""}){Text("编辑")}
                                 TextButton(enabled=!busy,onClick={deleting=contact}){Text("删除")}
                             }

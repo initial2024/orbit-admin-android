@@ -30,6 +30,23 @@ internal object PrivateContactPolicy {
         val result=(parts+contact.email).distinctBy{it.lowercase(java.util.Locale.ROOT)}.joinToString(", ")
         return result.takeIf{it.length<=1200&&NativePrivateMailClient.validEmailList(it,true)}
     }
+    /** One address only. Reject malformed display-name and group syntax. */
+    fun fromSender(value:String):PrivateContact? {
+        if(value.length>500||value.any{it.isISOControl()})return null
+        if('<' !in value && '>' !in value)return normalize("",value)
+        val match=Regex("^([^<>]*?)\\s*<([^<>]+)>$").matchEntire(value.trim())?:return null
+        return normalize(match.groupValues[1].trim().trim('"').take(80),match.groupValues[2])
+    }
+    fun suggestions(rows:List<PrivateContact>,current:String):List<PrivateContact> {
+        val parts=current.split(',', ';', '\n')
+        val query=parts.last().trim()
+        if(query.length<2)return emptyList()
+        val selected=parts.dropLast(1).map{it.trim().lowercase(java.util.Locale.ROOT)}.toSet()
+        return rows.filter{it.email !in selected &&
+            (it.email.contains(query,true)||it.name.contains(query,true))}.take(5)
+    }
+    fun complete(current:String,email:String):String? =
+        append(current.split(',', ';', '\n').dropLast(1).joinToString(", "),email)
     fun valid(rows:List<PrivateContact>)=rows.size<=MAX&&rows.map{it.email}.distinct().size==rows.size&&
         rows.all{normalize(it.name,it.email)==it}
 }
