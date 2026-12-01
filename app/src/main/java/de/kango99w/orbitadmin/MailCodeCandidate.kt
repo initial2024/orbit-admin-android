@@ -16,19 +16,30 @@ object MailCodeCandidate {
             (locale.script.equals("Hant", ignoreCase = true) ||
                 locale.country.uppercase(Locale.ROOT) in setOf("TW", "HK", "MO"))
     }
-    fun label(candidate: Candidate, locale: Locale = Locale.getDefault()): String {
-        return if (isTraditionalChinese(locale)) {
+    fun isEnglish(locale: Locale = Locale.getDefault()): Boolean =
+        locale.language.equals("en", ignoreCase = true)
+    fun label(candidate: Candidate, locale: Locale = Locale.getDefault()): String = when {
+        isTraditionalChinese(locale) ->
             if (candidate.local) "本機辨識的候選驗證碼" else "郵件候選驗證碼"
-        } else {
-            if (candidate.local) "本机识别的候选验证码" else "邮件候选验证码"
-        }
+        isEnglish(locale) ->
+            if (candidate.local) "Locally detected code candidate" else "Email code candidate"
+        else -> if (candidate.local) "本机识别的候选验证码" else "邮件候选验证码"
     }
-    fun clipboardLabel(locale: Locale = Locale.getDefault()): String =
-        if (isTraditionalChinese(locale)) "驗證碼" else "验证码"
-    fun copyAction(locale: Locale = Locale.getDefault()): String =
-        if (isTraditionalChinese(locale)) "複製" else "复制"
-    fun copiedNotice(locale: Locale = Locale.getDefault()): String =
-        if (isTraditionalChinese(locale)) "驗證碼已複製；請留意系統剪貼簿的隱私保護。" else "验证码已复制；请注意系统剪贴板的隐私保护。"
+    fun clipboardLabel(locale: Locale = Locale.getDefault()): String = when {
+        isTraditionalChinese(locale) -> "驗證碼"
+        isEnglish(locale) -> "Verification code"
+        else -> "验证码"
+    }
+    fun copyAction(locale: Locale = Locale.getDefault()): String = when {
+        isTraditionalChinese(locale) -> "複製"
+        isEnglish(locale) -> "Copy"
+        else -> "复制"
+    }
+    fun copiedNotice(locale: Locale = Locale.getDefault()): String = when {
+        isTraditionalChinese(locale) -> "驗證碼已複製；請留意系統剪貼簿的隱私保護。"
+        isEnglish(locale) -> "Code copied. Be mindful of clipboard privacy."
+        else -> "验证码已复制；请注意系统剪贴板的隐私保护。"
+    }
     private val ignoredTokens = Regex("""\b(?:https?://|www\.)[^\s<>"']+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""", RegexOption.IGNORE_CASE)
     private val invisible = Regex("[\u200B-\u200D\u2060\uFEFF]")
     private fun scanText(value: String, limit: Int): String =
