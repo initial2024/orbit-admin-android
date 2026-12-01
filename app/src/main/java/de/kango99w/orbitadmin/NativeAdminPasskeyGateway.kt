@@ -24,7 +24,7 @@ import org.json.JSONObject
 class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     private val manager by lazy { CredentialManager.create(activity) }
     private var pending: CancellationSignal? = null
-    fun cancel() { pending?.cancel(); pending=null }
+    fun cancel() { val signal=pending; pending=null; signal?.cancel() }
     private fun startSignal(): CancellationSignal {
         cancel()
         return CancellationSignal().also { pending=it }
@@ -56,15 +56,20 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     data class Challenge(val id:String,val requestJson:String) {
         companion object {
             private val IDENTIFIER=Regex("^[A-Za-z0-9_-]{20,128}$")
-            fun parse(reply:JSONObject?):Challenge? {
+            fun parse(reply:JSONObject?, registration:Boolean):Challenge? {
                 if(reply==null)return null
                 val id=reply.optString("request_id")
                 val publicKey=reply.optJSONObject("public_key") ?: return null
                 val challenge=publicKey.optString("challenge")
-                val rpId=publicKey.optString("rpId").ifBlank {
-                    publicKey.optJSONObject("rp")?.optString("id").orEmpty()
-                }
-                if(rpId!="inbox.kango99w.de")return null
+                val rpId=if(registration) publicKey.optJSONObject("rp")?.optString("id")
+                    else publicKey.optString("rpId")
+                val verification=if(registration) publicKey.optJSONObject("authenticatorSelection")?.optString("userVerification")
+                    else publicKey.optString("userVerification")
+                if(rpId!="inbox.kango99w.de" || verification!="required")return null
+                if(registration && (publicKey.optJSONObject("user") == null ||
+                    publicKey.optJSONArray("pubKeyCredParams") == null ||
+                    publicKey.optJSONObject("authenticatorSelection")?.optString("residentKey")!="required"))return null
+                if(!registration && (publicKey.has("rp") || publicKey.has("user")))return null
                 if(!IDENTIFIER.matches(id) || challenge.length !in 22..2048 ||
                     !challenge.matches(Regex("^[A-Za-z0-9_-]+$")))
                     return null
