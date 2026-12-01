@@ -1,6 +1,8 @@
 package de.kango99w.orbitadmin
 
 import android.os.CancellationSignal
+import android.content.pm.PackageManager
+import java.security.MessageDigest
 import androidx.core.content.ContextCompat
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
@@ -23,6 +25,25 @@ import org.json.JSONObject
  */
 class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     private val manager by lazy { CredentialManager.create(activity) }
+    /** Only the currently installed, single-signer package can request native
+     * credentials against the server's independently approved release digest. */
+    fun matchesInstalledCertificate(response:JSONObject?):Boolean = try {
+        val approved=response?.optString("release_cert_sha256").orEmpty()
+        val info=activity.packageManager.getPackageInfo(activity.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+        val signers=info?.apkContentsSigners
+        val actual=signers?.singleOrNull()?.toByteArray()?.let {
+            MessageDigest.getInstance("SHA-256").digest(it)
+                .joinToString("") { byte -> "%02x".format(byte.toInt() and 255) }
+        }
+        certificateMatches(approved,actual)
+    } catch (_:Exception) { false }
+
+    companion object {
+        fun certificateMatches(approved:String,actual:String?):Boolean =
+            approved.matches(Regex("^[a-f0-9]{64}$")) && actual!=null && approved==actual
+    }
+
     private var pending: CancellationSignal? = null
     fun cancel() { val signal=pending; pending=null; signal?.cancel() }
     private fun startSignal(): CancellationSignal {
