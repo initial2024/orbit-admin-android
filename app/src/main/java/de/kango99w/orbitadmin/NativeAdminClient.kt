@@ -59,6 +59,7 @@ class NativeAdminClient(context: Context) {
         private val TRUSTED_REVOKE = Regex("^/api/admin/trusted-devices/$UUID/revoke$")
         private val GET_PATHS = setOf(
             "/api/admin/status",
+            "/api/admin/verification-center",
             "/api/admin/passkeys/capabilities",
             "/api/admin/pieterj-mail/mailboxes",
             "/api/admin/ordinary-inbox/mailboxes",
