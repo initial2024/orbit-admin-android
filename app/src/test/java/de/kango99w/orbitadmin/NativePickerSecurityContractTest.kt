@@ -22,6 +22,22 @@ class NativePickerSecurityContractTest {
         assertTrue(source.contains("onClick={launchNativeDocumentPicker(true)}"))
         assertFalse(source.contains("onClick = { nativeFilePicker.launch"))
     }
+    @Test fun webPickerCannotDeliverAfterLockOrNavigation() {
+        val result = source.substringAfter("private fun finishFilePick(")
+            .substringBefore("override fun onCreate(")
+        assertTrue(result.contains("owner !== browser"))
+        assertTrue(result.contains("owner.url != source"))
+        assertTrue(result.contains("!safeReturn || !unlocked"))
+        assertTrue(result.contains("it.scheme == \"content\""))
+        assertTrue(result.contains("cancelWebFileSelection()"))
+        assertFalse(source.contains("deferredFileUris"))
+        val lock = source.substringAfter("private fun lock()").substringBefore("@SuppressLint")
+        assertTrue(lock.contains("cancelWebFileSelection()"))
+        val navigation = source.substringAfter("override fun onPageStarted(")
+            .substringBefore("override fun onPageFinished(")
+        assertTrue(navigation.contains("if (webFileOwner === view)"))
+        assertTrue(navigation.contains("cancelWebFileSelection()"))
+    }
     @Test fun fileCallbackMustConsumePickerWindowAndRejectExpiredReturn() {
         val first=source.substringAfter("private val nativeFilePicker =")
             .substringBefore("private val privateMailFilePicker =")
