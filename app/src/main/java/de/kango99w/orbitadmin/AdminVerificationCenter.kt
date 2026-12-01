@@ -1,6 +1,8 @@
 package de.kango99w.orbitadmin
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,7 +109,7 @@ internal fun AdminVerificationCenterDialog(
                     "最近 24 小時 · 每類信箱最多掃描 30 封郵件 · 候選碼不代表寄件者可信。",
                     "Last 24 hours · Up to 30 messages per mailbox type · A code does not verify the sender."),
                     style=MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     listOf("all" to t("全部","全部","All"),
                         "private" to t("固定邮箱","固定信箱","Private"),
                         "ordinary" to t("临时邮箱","臨時信箱","Temporary")).forEach { (key,label)->
@@ -148,7 +150,7 @@ internal fun AdminVerificationCenterDialog(
                                     Text(row.address,style=MaterialTheme.typography.labelSmall)
                                     Text((if(row.realm=="private")t("固定邮箱","固定信箱","Private") else t("临时邮箱","臨時信箱","Temporary"))+" · "+formatTime(row.time),style=MaterialTheme.typography.labelSmall)
                                     Row(verticalAlignment=Alignment.CenterVertically){
-                                        Text(row.code,modifier=Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
+                                        Text(row.code,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                                         TextButton(onClick={if(stillAuthorized())onCopy(row.code)else onDismiss()}) {
                                             Text(t("复制","複製","Copy"))
                                         }

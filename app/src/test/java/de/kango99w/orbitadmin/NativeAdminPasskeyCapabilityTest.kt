@@ -21,6 +21,9 @@ class NativeAdminPasskeyCapabilityTest {
         }
         assertNull(NativeAdminPasskeyGateway.Capability.parse(JSONObject(good.toString())
             .put("rp_id","kango99w.de"),"de.kango99w.orbitadmin"))
+        for(key in listOf("enabled","assetlinks_ready","signing_ready","sign_in","registration")) {
+            assertNull(key,NativeAdminPasskeyGateway.Capability.parse(JSONObject(good.toString()).put(key,"true"),"de.kango99w.orbitadmin"))
+        }
     }
 
     @Test fun challengeMustCarryServerRequestIdAndPublicKey() {
@@ -29,6 +32,9 @@ class NativeAdminPasskeyCapabilityTest {
             .put("public_key",JSONObject().put("challenge","b".repeat(32))
                 .put("rpId","inbox.kango99w.de").put("userVerification","required"))
         assertNotNull(NativeAdminPasskeyGateway.Challenge.parse(good,false))
+        assertNull(NativeAdminPasskeyGateway.Challenge.parse(JSONObject(good.toString()).put("request_id",1234567890123456789L),false))
+        val bad=JSONObject(good.toString());bad.getJSONObject("public_key").put("challenge",JSONObject.NULL)
+        assertNull(NativeAdminPasskeyGateway.Challenge.parse(bad,false))
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(
             JSONObject(good.toString()).put("request_id","short"),false))
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(

@@ -63,12 +63,12 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     response.optString("protocol")!="webauthn-v1" ||
                     response.optString("rp_id")!="inbox.kango99w.de" ||
                     response.optString("android_package")!=packageId ||
-                    response.optBoolean("enabled")!=true ||
-                    response.optBoolean("assetlinks_ready")!=true ||
-                    response.optBoolean("signing_ready")!=true)
+                    response.opt("enabled")!=true ||
+                    response.opt("assetlinks_ready")!=true ||
+                    response.opt("signing_ready")!=true)
                     return null
-                val login=response.optBoolean("sign_in",false)
-                val register=response.optBoolean("registration",false)
+                val login=response.opt("sign_in") as? Boolean ?: return null
+                val register=response.opt("registration") as? Boolean ?: return null
                 return if(login||register)Capability(login,register) else null
             }
         }
@@ -79,9 +79,9 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
             private val IDENTIFIER=Regex("^[A-Za-z0-9_-]{20,128}$")
             fun parse(reply:JSONObject?, registration:Boolean):Challenge? {
                 if(reply==null)return null
-                val id=reply.optString("request_id")
+                val id=reply.opt("request_id") as? String ?: return null
                 val publicKey=reply.optJSONObject("public_key") ?: return null
-                val challenge=publicKey.optString("challenge")
+                val challenge=publicKey.opt("challenge") as? String ?: return null
                 val rpId=if(registration) publicKey.optJSONObject("rp")?.optString("id")
                     else publicKey.optString("rpId")
                 val verification=if(registration) publicKey.optJSONObject("authenticatorSelection")?.optString("userVerification")

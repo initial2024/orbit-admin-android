@@ -29,7 +29,7 @@ object NativeMailDetailPolicy {
         obj.keys().asSequence().toSet() == keys
 
     private fun text(value: String, max: Int, multiline: Boolean = false): String =
-        value.filter { ch ->
+        (if(multiline) value.replace("\r\n","\n").replace("\r","\n") else value).filter { ch ->
             (!ch.isISOControl() || (multiline && (ch == '\n' || ch == '\t'))) &&
                 Character.getType(ch) != Character.FORMAT.toInt()
         }.take(max)
@@ -38,14 +38,14 @@ object NativeMailDetailPolicy {
         if (input.isNullOrBlank() || input.length > 11000) return null
         return try {
             val obj=JSONObject(input)
-            if (obj.optInt("v") != 1) return null
+            if ((obj.opt("v") as? Number)?.toDouble() != 1.0) return null
             if (obj.optString("kind") == "clear") {
                 return if (hasExactKeys(obj,setOf("v","kind")))
                     NativeMailDetailEvent.Clear else null
             }
             if (obj.optString("kind") != "mail_detail" ||
                 obj.optString("scope") != "public" ||
-                !hasExactKeys(obj,keys)) return null
+                !hasExactKeys(obj,keys) || keys.minus("v").any { obj.opt(it) !is String }) return null
             val id=obj.optString("id")
             val mailbox=obj.optString("mailboxId")
             if (!NativeInboxPolicy.isSafeId(id) || !NativeInboxPolicy.isSafeId(mailbox)) return null
