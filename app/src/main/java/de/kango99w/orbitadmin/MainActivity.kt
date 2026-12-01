@@ -3698,7 +3698,7 @@ class MainActivity : FragmentActivity() {
         adminReadIo.execute {
             val response=nativeAdminClient.post(prefix+"/options",JSONObject(),epoch)
             val challenge=if(response.status==200)
-                NativeAdminPasskeyGateway.Challenge.parse(response.value)
+                NativeAdminPasskeyGateway.Challenge.parse(response.value,registration)
                 else null
             runOnUiThread {
                 if(!unlocked || workspace!=MailWorkspace.ADMIN ||
