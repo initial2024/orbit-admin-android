@@ -221,7 +221,7 @@ class NativeDeviceClient(context: Context) {
     }
 
     /** Execute off the Android main thread. No redirects and no Cookie header. */
-    fun fetch(path: String): Response = perform(path, "GET")
+    fun fetch(path: String, inboxSnapshot: String? = null): Response = perform(path, "GET", inboxSnapshot)
 
     /** Signed server-side revocation, only an explicit user action should call this. */
     fun revokeSelf(): Response = perform("/api/account/native-device/revoke-self", "POST")
@@ -296,7 +296,7 @@ class NativeDeviceClient(context: Context) {
         }
     }
 
-    private fun perform(path: String, method: String): Response {
+    private fun perform(path: String, method: String, inboxSnapshot: String? = null): Response {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Native mail HTTP on UI thread" }
         if (!((method == "GET" && ENDPOINT.matches(path)) ||
             (method == "POST" && path == "/api/account/native-device/revoke-self")))
@@ -320,6 +320,13 @@ class NativeDeviceClient(context: Context) {
             connection.setRequestProperty("X-Orbit-Stamp", stamp.toString())
             connection.setRequestProperty("X-Orbit-Nonce", n)
             connection.setRequestProperty("X-Orbit-Signature", sign(canonical))
+            // Transport validator only; signature and device authorization are unchanged.
+            connection.useCaches = false
+            if (method == "GET" && path.endsWith("/messages") &&
+                inboxSnapshot != null && (inboxSnapshot == "full" ||
+                    inboxSnapshot.matches(Regex("^[a-f0-9]{64}$")))) {
+                connection.setRequestProperty("X-Orbit-Inbox-Snapshot", inboxSnapshot)
+            }
             val code = connection.responseCode
             if (code !in 200..299) {
                 // Preserve status even when a proxy serves HTML rather than JSON.
