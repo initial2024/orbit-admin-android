@@ -82,7 +82,11 @@ fun NativeMailReadingContent(
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick={
                             val manager=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url))
+                            manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url).apply {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                }
+                            })
                             notice="已复制候选链接；注意剪贴板隐私。"
                         }) { Text("复制链接") }
                         Button(onClick={confirmLink=link}) { Text("查看链接") }
@@ -137,7 +141,11 @@ fun NativeMailReadingContent(
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={
                         val manager=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url))
+                        manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url).apply {
+                                description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                }
+                            })
                         notice="链接已复制；请注意剪贴板隐私。"
                     }) { Text("复制链接") }
                     OutlinedButton(onClick={confirmLink=link}) { Text("查看链接") }
