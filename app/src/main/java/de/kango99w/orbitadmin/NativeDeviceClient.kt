@@ -31,7 +31,7 @@ class NativeDeviceClient(context: Context) {
         private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         private val DEVICE_ID = Regex("^[a-fA-F0-9-]{36}$")
         private val ENDPOINT = Regex(
-            "^/api/account/native-device/(?:mailboxes(?:/[A-Za-z0-9_-]{1,128}/messages(?:/[A-Za-z0-9_-]{1,128})?)?|glyphs/(?:status|collections))$"
+            "^/api/account/native-device/(?:mailboxes(?:/[A-Za-z0-9_-]{1,128}/messages(?:/[A-Za-z0-9_-]{1,128}(?:/qr-images)?)?)?|glyphs/(?:status|collections))$"
         )
     }
 
@@ -339,7 +339,8 @@ class NativeDeviceClient(context: Context) {
                 return Response(code, null, error ?: "HTTP_$code")
             }
             val stream = connection.inputStream
-            val limit = 65536
+            // Only explicit signed QR-image reads may receive the larger bounded payload.
+            val limit = if (path.endsWith("/qr-images")) 1100000 else 65536
             val bytes = stream.use { input ->
                 val buf = ByteArray(limit + 1)
                 var count = 0
