@@ -38,4 +38,39 @@ class StableSigningWorkflowContractTest {
         assertTrue(workflow.contains("refusing overwrite"))
         assertFalse(workflow.contains("--insecure"))
     }
+
+    @Test fun signingSecretsAreScopedToAnIsolatedStepAndJob() {
+        val path=sequenceOf(
+            File("../.github/workflows/android-stable-release.yml"),
+            File(".github/workflows/android-stable-release.yml")
+        ).first { it.isFile }
+        val workflow=path.readText()
+        val build=workflow.substringAfter("\n  build:\n").substringBefore("\n  sign:\n")
+        val sign=workflow.substringAfter("\n  sign:\n").substringBefore("\n  publish:\n")
+        val publish=workflow.substringAfter("\n  publish:\n")
+        assertTrue(build.contains(":app:assembleRelease"))
+        assertFalse(build.contains("environment: Production"))
+        assertFalse(build.contains("secrets."))
+        assertFalse(build.contains("contents: write"))
+        assertTrue(sign.contains("needs: build"))
+        assertTrue(sign.contains("environment: Production"))
+        assertFalse(sign.contains("gradle --"))
+        assertFalse(sign.contains("actions/checkout"))
+        assertFalse(sign.contains("contents: write"))
+        val keyStep=sign.substringAfter("      - name: Sign isolated APK")
+            .substringBefore("\n      - name:")
+        assertEquals(4,Regex("secrets[.]ORBIT_RELEASE_").findAll(keyStep).count())
+        assertEquals(4,Regex("secrets[.]ORBIT_RELEASE_").findAll(sign).count())
+        assertTrue(keyStep.contains("trap 'rm -f"))
+        assertFalse(sign.contains("GITHUB_ENV"))
+        assertTrue(sign.contains("needs.build.outputs.apk_digest"))
+        assertTrue(sign.contains("needs.build.outputs.config_digest"))
+        assertTrue(publish.contains("needs: sign"))
+        assertFalse(publish.contains("secrets."))
+        assertFalse(publish.contains("environment: Production"))
+        assertTrue(publish.contains("sha256sum -c"))
+        for(line in workflow.lineSequence().filter { it.contains("uses:") }) {
+            assertTrue(line,Regex("@[0-9a-f]{40}(?:\\s|$)").containsMatchIn(line))
+        }
+    }
 }
