@@ -1398,6 +1398,7 @@ class MainActivity : FragmentActivity() {
         workspaceSwitcherExpanded = false
         adminQuickMenuOpen=false
         if (workspace == next) return
+        clearNativeCreateDraft()
         if (next == MailWorkspace.ADMIN) glyphBuyTarget = null
         else {
             privateMailGeneration.incrementAndGet()
@@ -1661,8 +1662,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val mailboxes = nativeDeviceClient.fetch("/api/account/native-device/mailboxes")
-            if (mailboxes.status != 200 || mailboxes.value == null ||
-                mailboxes.value.optJSONArray("mailboxes")==null) {
+            val parsedMailboxes = NativeInboxRows.mailboxes(mailboxes.value?.optJSONArray("mailboxes"))
+            if (mailboxes.status != 200 || parsedMailboxes == null) {
                 runOnUiThread {
                     if (nativeRequestGeneration.get() != generation) return@runOnUiThread
                     nativeApiLoading = false
@@ -1671,7 +1672,7 @@ class MainActivity : FragmentActivity() {
                             401 -> "设备授权未通过验证；本机凭据保留，请检查时间及网络后重试。"
                             503 -> "服务器原生接口尚未启用，现有数据未被更改。"
                             else -> if(mailboxes.status==200)
-                                "服务器邮箱列表格式不完整；未清空本地邮件。" else
+                                "服务器邮箱列表格式无效；已隐藏未验证的邮件。" else
                                 "原生邮箱同步失败：HTTP ${mailboxes.status}"
                         }
                         nativeApiActive = false
@@ -1693,17 +1694,7 @@ class MainActivity : FragmentActivity() {
                 }
                 return@execute
             }
-            val data = mailboxes.value.optJSONArray("mailboxes")
-            val rows = mutableListOf<NativeMailboxRow>()
-            if (data != null) {
-                for (i in 0 until minOf(data.length(), 25)) {
-                    val item = data.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    if (!NativeInboxPolicy.isSafeId(id)) continue
-                    rows.add(NativeMailboxRow(id, item.optString("address").take(254),
-                        item.optBoolean("protected", false)))
-                }
-            }
+            val rows = parsedMailboxes
             val prefs = getSharedPreferences("orbit_native_device_v1", Context.MODE_PRIVATE)
             val selected = rows.firstOrNull { it.id == prefs.getString("selected_mailbox_id", "") }
                 ?: rows.firstOrNull()
@@ -1727,22 +1718,15 @@ class MainActivity : FragmentActivity() {
                 it.matches(Regex("^[a-f0-9]{64}$"))
             }
             val responseKind = NativeInboxResponsePolicy.classify(
-                messageResult?.status ?: 0, selected?.id, payload?.optString("mailbox_id"),
+                messageResult?.status ?: 0, selected?.id, payload?.opt("mailbox_id") as? String,
                 payload?.opt("unchanged"), payload?.has("messages") == true, messages != null,
                 requestedValidator?.token, responseToken)
             val unchanged = responseKind == NativeInboxResponsePolicy.Kind.UNCHANGED
-            val messageListVerified = responseKind != NativeInboxResponsePolicy.Kind.INVALID
+            val parsedMessages = if(responseKind == NativeInboxResponsePolicy.Kind.FULL)
+                NativeInboxRows.messages(messages,::formatNativeMessageTime) else null
+            val messageListVerified = (unchanged && requestedValidator != null) || parsedMessages != null
             if (unchanged && requestedValidator != null) mail.addAll(requestedValidator.rows)
-            if (messageListVerified && !unchanged && messages != null) {
-                for (i in 0 until minOf(messages.length(), 30)) {
-                    val item = messages.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    if (!NativeInboxPolicy.isSafeId(id)) continue
-                    mail.add(NativeMailRow(id, item.optString("sender").take(160),
-                        item.optString("subject").take(160),
-                        formatNativeMessageTime(item.optLong("received_at", 0L))))
-                }
-            }
+            else if(parsedMessages != null) mail.addAll(parsedMessages)
             val snapshot = NativeInboxSnapshot(
                 currentId = selected?.id.orEmpty(),
                 currentAddress = selected?.address.orEmpty(),
@@ -1819,6 +1803,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        clearNativeCreateDraft()
         nativeListValidator = null
         nativeRequestGeneration.incrementAndGet()
         ordinaryReadGeneration.incrementAndGet()
@@ -1896,6 +1881,7 @@ class MainActivity : FragmentActivity() {
     /** Revocation is performed by signed request; failures never falsely claim success. */
     private fun revokeNativeDeviceOnServer() {
         if (!unlocked || !nativeDeviceClient.isBound() || nativeApiLoading) return
+        clearNativeCreateDraft()
         nativeRequestGeneration.incrementAndGet()
         ordinaryReadGeneration.incrementAndGet()
         ordinaryDetailCache.clear()
@@ -2270,15 +2256,22 @@ class MainActivity : FragmentActivity() {
                     "继续安全创建" else "创建") }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateMailbox = false }) { Text("取消") }
+                TextButton(onClick = { clearNativeCreateDraft() }) { Text("取消") }
             }
         )
     }
 
     /** Creating account-owned mailboxes still requires the existing server's CSRF/Turnstile checks. */
-    private fun requestMailboxCreation(snapshot: NativeInboxSnapshot) {
-        nativeCreateDomain = snapshot.selectedDomain
+    // Preserve draft through incidental dialog dismissal within the same
+    // unlocked workspace, never through lock/logout/realm or grant changes.
+    private fun clearNativeCreateDraft() {
+        showCreateMailbox = false
         nativeCreateLocal = ""
+        nativeCreateDomain = ""
+    }
+
+    private fun requestMailboxCreation(snapshot: NativeInboxSnapshot) {
+        if(nativeCreateDomain !in snapshot.availableDomains) nativeCreateDomain = snapshot.selectedDomain
         showCreateMailbox = true
         refreshAccountOverview()
     }
@@ -6549,6 +6542,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun clearLocalSession() {
+        clearNativeCreateDraft()
         showClearConfirm = false
         resetPrivateDraftIdentity()
         if (!privateDraftStore.clearAll()) message="部分本地草稿数据未确认清除。"
@@ -6611,6 +6605,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        clearNativeCreateDraft()
         showAdminVerificationCenter=false
         nativeListValidator = null
         SensitiveMailClipboard.clearOwned(this)
