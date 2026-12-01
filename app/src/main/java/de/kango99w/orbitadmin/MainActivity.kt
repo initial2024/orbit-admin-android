@@ -3663,7 +3663,7 @@ class MainActivity : FragmentActivity() {
         val epoch=nativeAdminClient.requestEpoch()
         adminReadIo.execute {
             val response=nativeAdminClient.get("/api/admin/passkeys/capabilities",epoch)
-            val capability=if(response.status==200)
+            val capability=if(response.status==200 && nativeAdminPasskeys.matchesInstalledCertificate(response.value))
                 NativeAdminPasskeyGateway.Capability.parse(
                     response.value,BuildConfig.APPLICATION_ID)
                 else null
