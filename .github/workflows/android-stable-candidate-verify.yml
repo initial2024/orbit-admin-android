@@ -48,13 +48,29 @@ jobs:
           grep -F 'isShrinkResources = true' app/build.gradle.kts
           test -z "${ORBIT_RELEASE_KEYSTORE_FILE:-}"
           echo "UNSIGNED browser-only AVENQIR preflight; Production keys are not exposed to this workflow"
-      - name: Build and unit test Debug plus minified Release
+      - name: Build and unit test Debug plus minified Release (retry transient Maven 429)
         shell: bash
         run: |
           set -euo pipefail
-          gradle --no-daemon --no-configuration-cache -Porbit.avenqirNativePasskey=false \
-            :app:testDebugUnitTest :app:testReleaseUnitTest \
-            :app:assembleDebug :app:assembleRelease
+          for attempt in 1 2 3; do
+            log="gradle-attempt-${attempt}.log"
+            set +e
+            gradle --no-daemon --no-configuration-cache -Porbit.avenqirNativePasskey=false \
+              :app:testDebugUnitTest :app:testReleaseUnitTest \
+              :app:assembleDebug :app:assembleRelease 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eqi 'HTTP 429|Too Many Requests|status code 429' "$log"; then
+              echo "Maven Central rate-limited this attempt; retrying after a short backoff (${attempt}/3)."
+              sleep $((attempt * 20))
+              continue
+            fi
+            exit "$status"
+          done
+          exit 1
       - name: Check unsigned release manifest and compact ratio
         shell: bash
         run: |
