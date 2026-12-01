@@ -6182,7 +6182,7 @@ class MainActivity : FragmentActivity() {
 
     private fun lock() {
         nativeListValidator = null
-        if (hasWindowFocus()) SensitiveMailClipboard.clearOwned(this)
+        SensitiveMailClipboard.clearOwned(this)
         nativeSearchQuery = ""
         nativeCodesOnly = false
         unlocked = false
