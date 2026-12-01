@@ -116,3 +116,38 @@ jobs:
             app/build/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  live-orbit-capability-readonly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Report public release dependency (no secrets, no production writes)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error, os
+          origin='https://inbox.kango99w.de'
+          pin='6e3e5b0837be9708238fec5b20bd80cf51a2aa63b244f1946257401f3aee0491'
+          package='de.kango99w.orbitadmin'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def check(path,predicate):
+              try:
+                  req=urllib.request.Request(origin+path,headers={'Accept':'application/json','User-Agent':'Orbit candidate release dependency audit'})
+                  with opener.open(req,timeout=20) as response:
+                      raw=response.read(65537)
+                      if response.status!=200 or response.headers.get_content_type()!='application/json' or len(raw)>65536:
+                          return 'DENY_HTTP_OR_MIME'
+                      return 'PASS' if predicate(json.loads(raw)) else 'DENY_CONTRACT'
+              except urllib.error.HTTPError as e: return 'DENY_HTTP_'+str(e.code)
+              except Exception as e: return 'INCONCLUSIVE_'+type(e).__name__
+          fingerprint=':'.join(pin.upper()[i:i+2] for i in range(0,64,2))
+          expected=[{'relation':['delegate_permission/common.get_login_creds'],'target':{'namespace':'android_app','package_name':package,'sha256_cert_fingerprints':[fingerprint]}}]
+          dal=check('/.well-known/assetlinks.json',lambda rows:rows==expected)
+          cap=check('/api/admin/passkeys/capabilities',lambda v:isinstance(v,dict) and v.get('protocol')=='webauthn-v1' and v.get('rp_id')=='inbox.kango99w.de' and v.get('android_package')==package and v.get('release_cert_sha256')==pin and all(v.get(k) is True for k in ('enabled','assetlinks_ready','signing_ready','sign_in','registration')))
+          report='ORBIT_LIVE_DAL='+dal+'\nORBIT_LIVE_PASSKEY_CAPABILITY='+cap+'\n'
+          print(report)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              out.write('### Public release dependencies (diagnostic only)\\n\\n'+report+'\\nNo signing, rollout or authentication performed. A successful diagnostic job is not release approval.\\n')
+          PY

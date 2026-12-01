@@ -27,6 +27,8 @@ object NativeLoginFeedback {
             "本机 Android Keystore 密钥不可用，尚未向服务器发送登录请求。请检查系统锁屏和设备安全状态；不要反复输入密码。"
         code == "NATIVE_NETWORK_UNAVAILABLE" ->
             "原生 HTTPS 请求失败。请检查网络或系统时间；没有发放设备授权。"
+        code == "NATIVE_LOGIN_UNAVAILABLE" || code == "NATIVE_RATE_LIMIT_UNAVAILABLE" ->
+            "服务器认证暂不可用，未发放设备授权。可先使用系统浏览器独立访问网页邮箱，不要反复提交密码。"
         status == 429 -> "服务器已限流（HTTP 429），请停止重复尝试。"
         code == "NATIVE_NON_JSON_RESPONSE" ->
             "服务器返回非 JSON 页面（HTTP $status），可能是安全验证页或网关异常；尚未确认设备授权，请勿反复提交密码。"

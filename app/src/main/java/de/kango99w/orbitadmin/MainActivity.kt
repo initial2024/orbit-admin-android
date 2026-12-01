@@ -31,6 +31,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebStorage
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.layout.imePadding
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
@@ -2895,7 +2899,7 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeLoginContent() {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Spacer(Modifier.height(18.dp))
@@ -2907,6 +2911,8 @@ class MainActivity : FragmentActivity() {
                 value = nativeLoginEmail,
                 onValueChange = { nativeLoginEmail = it.take(320) },
                 label = { Text("邮箱账号") },
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2915,6 +2921,8 @@ class MainActivity : FragmentActivity() {
                 onValueChange = { nativeLoginPassword = it.take(128) },
                 label = { Text("账号密码") },
                 visualTransformation = PasswordVisualTransformation(),
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2922,6 +2930,8 @@ class MainActivity : FragmentActivity() {
                 value = nativeLoginTotp,
                 onValueChange = { nativeLoginTotp = it.filter(Char::isDigit).take(8) },
                 label = { Text("2FA 动态码（仅开启 2FA 时填写）") },
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2938,6 +2948,20 @@ class MainActivity : FragmentActivity() {
                 Text(if (nativeLoginBusy) "正在安全验证…" else "登录并绑定这台设备")
             }
             Text("这里只允许普通账号绑定 account_mail_read 权限，不能取得管理员权限。",
+                style = MaterialTheme.typography.labelSmall)
+            OutlinedButton(enabled = !nativeLoginBusy, onClick = {
+                nativeLoginPassword = ""
+                nativeLoginTotp = ""
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE))
+                } catch (_: ActivityNotFoundException) {
+                    nativeLoginError = "没有可用浏览器，请手动打开官方邮箱网站。"
+                } catch (_: SecurityException) {
+                    nativeLoginError = "系统限制浏览器启动，请手动打开官方邮箱网站。"
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("使用系统浏览器打开邮箱") }
+            Text("原生接口尚未上线或暂不可用时，可独立使用网页邮箱；浏览器会话不会自动绑定本机设备。",
                 style = MaterialTheme.typography.labelSmall)
             OutlinedButton(
                 enabled = !nativeLoginBusy,
@@ -2960,6 +2984,7 @@ class MainActivity : FragmentActivity() {
                 style = MaterialTheme.typography.labelSmall)
             HorizontalDivider()
             OutlinedButton(
+                enabled = !nativeLoginBusy,
                 onClick = {
                     nativeLoginPassword = ""
                     nativeLoginTotp = ""

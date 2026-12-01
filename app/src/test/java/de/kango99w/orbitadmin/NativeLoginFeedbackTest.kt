@@ -62,6 +62,13 @@ class NativeLoginFeedbackTest {
         assertFalse(limit.contains("密码错误"))
     }
 
+    @Test fun unavailableCredentialBackendAllowsIndependentBrowserFallbackWithoutGrant() {
+        val result=NativeLoginFeedback.describe(503,"NATIVE_LOGIN_UNAVAILABLE")
+        assertTrue(result.contains("未发放设备授权"))
+        assertTrue(result.contains("系统浏览器"))
+        assertFalse(result.contains("密码错误"))
+    }
+
     @Test fun canceledLoginNeverSuggestsAnAcceptedGrant() {
         val message=NativeLoginFeedback.describe(499,"NATIVE_LOGIN_BINDING_REJECTED")
         assertTrue(message.contains("未接受"))
