@@ -63,4 +63,22 @@ class NativeLargeDropReceiverTest {
    NativeLargeDropReceiver.writeVerifiedPayload(NativeLargeDropReceiver.manifest(v),out,{true}){byteArrayOf(1,2,3)}
    assertArrayEquals(byteArrayOf(1,2,3),out.toByteArray())
  }
+ @Test fun fileCanSpanChunkBoundaryWithoutChangingItsBytes(){
+   val n=NativeLargeDropReceiver.CHUNK
+   val entries=listOf(NativeLargeDropReceiver.Entry("first.bin",n.toLong()-1),NativeLargeDropReceiver.Entry("second.bin",3))
+   val m=NativeLargeDropReceiver.Manifest("Orbit-files.zip",n.toLong()+2,2,listOf("a","b"),entries)
+   val out=ByteArrayOutputStream()
+   NativeLargeDropReceiver.writeVerifiedPayload(m,out,{true}) { index->
+      if(index==0)ByteArray(n){if(it==n-1)7 else 1} else byteArrayOf(8,9)
+   }
+   ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip->
+      assertEquals("01-first.bin",zip.nextEntry.name)
+      val first=zip.readBytes()
+      assertEquals(n-1,first.size)
+      assertTrue(first.all{it==1.toByte()})
+      assertEquals("02-second.bin",zip.nextEntry.name)
+      assertArrayEquals(byteArrayOf(7,8,9),zip.readBytes())
+      assertNull(zip.nextEntry)
+   }
+ }
 }
