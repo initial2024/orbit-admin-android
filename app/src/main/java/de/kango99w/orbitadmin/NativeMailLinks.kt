@@ -40,7 +40,10 @@ object NativeMailLinks {
                 host == "localhost" || host.endsWith(".localhost") ||
                 host.endsWith(".local") || host.endsWith(".internal") ||
                 !host.contains('.') || host.startsWith('.') || host.endsWith('.') ||
-                ipv4.matches(host) || host.split('.').any { it.isBlank() })
+                ipv4.matches(host) || host.substringAfterLast('.').none { it in 'a'..'z' } ||
+                host.split('.').any { it.isBlank() || it.length > 63 ||
+                    it.startsWith('-') || it.endsWith('-') } ||
+                host.split('.').all { it.matches(Regex("^(?:[0-9]+|0x[0-9a-f]+)$")) })
                 null
             else NativeSafeMailLink(url, host, host)
         } catch (_: Exception) { null }
