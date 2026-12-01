@@ -25,16 +25,18 @@ object AvenqirUrlPolicy {
             val uri = URI(url)
             uri.rawPath in setOf("/admin.php", "/feedback-admin.php") &&
                 uri.rawFragment == null &&
-                uri.rawQuery.orEmpty().split('&').any { part ->
-                    val key = part.substringBefore('=')
-                    val value = part.substringAfter('=', "")
-                    key == "export" || value == "export" || value == "export_json" ||
-                        value == "export_backup" || value == "backup_export"
-                }
+                uri.rawQuery == "export=1"
         } catch (_: Exception) {
             false
         }
     }
+
+    fun documentContinuationAllowed(
+        originalUrl: String?, currentUrl: String?, originalSerial: Long,
+        currentSerial: Long, launchedAtMs: Long, nowMs: Long
+    ): Boolean = originalUrl != null && originalUrl == currentUrl &&
+        isFirstParty(originalUrl) && originalSerial == currentSerial &&
+        PickerReturnPolicy.canResumeWithoutUnlock(launchedAtMs, nowMs, false)
 
     fun isExternalHttps(url: String): Boolean = try {
         val uri = URI(url)
