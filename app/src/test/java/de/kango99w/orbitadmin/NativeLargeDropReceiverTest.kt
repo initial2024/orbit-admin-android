@@ -4,6 +4,9 @@ import org.junit.Test
 import org.json.JSONObject
 import org.json.JSONArray
 import java.util.Base64
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import javax.crypto.spec.GCMParameterSpec
@@ -27,5 +30,37 @@ class NativeLargeDropReceiverTest {
    assertArrayEquals(byteArrayOf(1,2,3),NativeLargeDropReceiver.decrypt(packet,link,"chunk",0,1))
    assertThrows(Exception::class.java){NativeLargeDropReceiver.decrypt(packet,link,"chunk",1,1)}
    assertThrows(Exception::class.java){NativeLargeDropReceiver.decrypt(packet,link.copy(id="y".repeat(32)),"chunk",0,1)}
+ }
+ @Test fun multiFileManifestAndZipPreserveBoundariesAndDuplicateNames(){
+   val files=JSONArray().put(JSONObject().put("name","same.txt").put("size",2))
+     .put(JSONObject().put("name","same.txt").put("size",3))
+   val v=JSONObject().put("v",3).put("files",files).put("size",5)
+     .put("chunk_size",NativeLargeDropReceiver.CHUNK).put("chunk_count",1)
+     .put("chunk_plain_sha256",JSONArray().put("x".repeat(43)))
+   val m=NativeLargeDropReceiver.manifest(v)
+   assertEquals("Orbit-files.zip",m.name)
+   assertEquals(2,m.entries.size)
+   val out=ByteArrayOutputStream()
+   NativeLargeDropReceiver.writeVerifiedPayload(m,out,{true}){byteArrayOf(1,2,3,4,5)}
+   ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { zip->
+      assertEquals("01-same.txt",zip.nextEntry.name)
+      assertArrayEquals(byteArrayOf(1,2),zip.readBytes())
+      assertEquals("02-same.txt",zip.nextEntry.name)
+      assertArrayEquals(byteArrayOf(3,4,5),zip.readBytes())
+      assertNull(zip.nextEntry)
+   }
+   assertThrows(Exception::class.java){NativeLargeDropReceiver.manifest(JSONObject(v.toString()).put("size",6))}
+   val bad=JSONObject(v.toString())
+   bad.getJSONArray("files").getJSONObject(0).put("name","../escape")
+   assertThrows(Exception::class.java){NativeLargeDropReceiver.manifest(bad)}
+   assertThrows(Exception::class.java){NativeLargeDropReceiver.writeVerifiedPayload(m,ByteArrayOutputStream(),{false}){byteArrayOf(1,2,3,4,5)}}
+ }
+ @Test fun legacySingleFileRemainsRawNotZip(){
+   val v=JSONObject().put("v",2).put("name","test.bin").put("size",3)
+     .put("chunk_size",NativeLargeDropReceiver.CHUNK).put("chunk_count",1)
+     .put("chunk_plain_sha256",JSONArray().put("x".repeat(43)))
+   val out=ByteArrayOutputStream()
+   NativeLargeDropReceiver.writeVerifiedPayload(NativeLargeDropReceiver.manifest(v),out,{true}){byteArrayOf(1,2,3)}
+   assertArrayEquals(byteArrayOf(1,2,3),out.toByteArray())
  }
 }
