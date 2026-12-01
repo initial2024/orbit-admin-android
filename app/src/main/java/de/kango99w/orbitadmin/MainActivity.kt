@@ -503,6 +503,7 @@ class MainActivity : FragmentActivity() {
     private val nativeTransferIo=Executors.newSingleThreadExecutor()
     private val transferEpoch=AtomicLong(0)
     private var transferLink by mutableStateOf("")
+    private var transferShare by mutableStateOf("")
     private var transferBusy by mutableStateOf(false)
     private var transferNotice by mutableStateOf("")
     private var transferPrepared:NativeLargeDropReceiver.Prepared?=null
@@ -513,8 +514,29 @@ class MainActivity : FragmentActivity() {
     private fun invalidateTransferReceive(){
         transferEpoch.incrementAndGet()
         val p=transferPrepared;transferPrepared=null
-        transferLink="";transferBusy=false;transferFilename="";transferSize=0L;transferNotice=""
+        transferLink="";transferShare="";transferBusy=false;transferFilename="";transferSize=0L;transferNotice=""
         if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+    }
+    private fun uploadNativeTransfer(ttl:Int,downloads:Int,password:String,totp:String){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        val files=nativePickedFiles.map{file->NativeLargeDropUploader.Source(file.displayName,file.sizeBytes){contentResolver.openInputStream(file.uri)}}
+        if(NativeLargeDropUploader.total(files)==null){transferNotice="请选择大小已知且合计不超过100 MiB的文件。";return}
+        transferShare="";transferBusy=true;transferNotice="正在复核身份及传输额度…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val result=NativeLargeDropUploader.upload(files,ttl,downloads,password,totp,
+                {payload->nativeDeviceClient.createTransfer(payload)},
+                {transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device},
+                {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已加密上传分片 $done / $total"}})
+            runOnUiThread{
+                if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                    transferBusy=false;transferNotice=result.notice
+                    if(result.unauthorized){rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(result.link!=null){transferShare=result.link;nativePickedFiles=emptyList()}
+                }
+            }
+        }
     }
     private fun prepareTransferReceive(){
         if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
@@ -3300,11 +3322,11 @@ class MainActivity : FragmentActivity() {
                     )
                     Text("文件传输", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "使用 Android 系统文件选择器，文件仅保留在本机，不会传到网页或服务器。原生加密上传与分享链接正在接线，未上线前不声称传输完成。",
+                        "选择文件后主动确认加密上传。文件名和正文均在本机加密，服务器只接收密文。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(
-                        onClick = { launchNativeDocumentPicker(false) },
+                        enabled=!transferBusy,onClick = { launchNativeDocumentPicker(false) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("从手机选择文件") }
                     if (nativePickedFiles.isNotEmpty()) {
@@ -3315,9 +3337,10 @@ class MainActivity : FragmentActivity() {
                                 (if(file.sizeBytes >= 0) " · ${file.sizeBytes} B" else " · 大小未知"),
                                 style=MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedButton(onClick={nativePickedFiles = emptyList()}) {
+                        OutlinedButton(enabled=!transferBusy,onClick={nativePickedFiles = emptyList()}) {
                             Text("清空本机选择")
                         }
+                        if(workspace==MailWorkspace.ORDINARY&&nativeDeviceClient.isBound()) NativeTransferUploadConfirm(enabled=!transferBusy&&transferFilename.isBlank(),files=nativePickedFiles,onConfirm=::uploadNativeTransfer)
                     }
                 }
             }
@@ -3341,7 +3364,11 @@ class MainActivity : FragmentActivity() {
                     if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消接收")}
-                    Text("原生上传、多文件分享尚未接通；不会自动上传已选择的本机文件。",style=MaterialTheme.typography.bodySmall)
+                    if(transferShare.isNotBlank()) {
+                        Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页将清除链接。",style=MaterialTheme.typography.bodySmall)
+                        Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
+                    }
+                    Text("多文件接收仍使用官方网页；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(enabled=!transferBusy,onClick={
                         try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://inbox.kango99w.de/transfer/"))) }
                         catch(_:Exception){transferNotice="无法打开官方文件传输网页。"}

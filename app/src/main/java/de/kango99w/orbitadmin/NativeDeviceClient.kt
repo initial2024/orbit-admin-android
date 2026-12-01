@@ -244,8 +244,17 @@ class NativeDeviceClient(context: Context) {
     private fun signedPushMutation(action: String, payload: JSONObject): Response {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Native push HTTP on UI thread" }
         if (action !in setOf("register", "revoke")) return Response(400, null, "PUSH_ACTION_INVALID")
+        return signedJsonMutation("/api/account/native-device/push/$action",payload)
+    }
+
+    fun createTransfer(payload:JSONObject):Response =
+        signedJsonMutation("/api/account/native-device/transfers/create",payload)
+
+    private fun signedJsonMutation(path:String,payload:JSONObject):Response {
+        check(Looper.myLooper()!=Looper.getMainLooper())
+        if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
+            "/api/account/native-device/transfers/create"))return Response(400,null,"NATIVE_PATH_INVALID")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
-        val path = "/api/account/native-device/push/$action"
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty() || bytes.size > 4800) return Response(400, null, "PUSH_BODY_TOO_LARGE")
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -292,6 +301,7 @@ class NativeDeviceClient(context: Context) {
         } catch (_: Exception) {
             Response(503, null, "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
+            bytes.fill(0)
             connection?.disconnect()
         }
     }
