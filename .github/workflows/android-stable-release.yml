@@ -18,11 +18,17 @@ concurrency:
   group: orbit-mail-stable-release
   cancel-in-progress: false
 jobs:
-  stable-android:
+  build:
     if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
-    environment: Production
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.prepare.outputs.version }}
+      version_code: ${{ steps.prepare.outputs.version_code }}
+      apk_digest: ${{ steps.prepare.outputs.apk_digest }}
+      config_digest: ${{ steps.prepare.outputs.config_digest }}
     env:
       # Never bundle optional FCM into an app while its server sender has
       # not passed independent acceptance. Missing/false = all IDs blank.
@@ -32,8 +38,6 @@ jobs:
       ORBIT_FIREBASE_API_KEY: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_API_KEY || '' }}
       ORBIT_FIREBASE_SENDER_ID: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_SENDER_ID || '' }}
       ORBIT_FIREBASE_PROJECT_ID: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_PROJECT_ID || '' }}
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -42,10 +46,115 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.13'
-      - name: Prepare Android SDK 36 before opening signing secrets
+          cache-disabled: true
+      - name: Prepare Android SDK 36 
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER" || {
+            echo "Android SDK manager unavailable; stop before loading signing secrets" >&2
+            exit 1
+          }
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0"
+      - name: Gate optional Production Firebase by reviewed backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${ORBIT_ENABLE_PRODUCTION_PUSH:-}" != "true" ]; then
+            # Explicitly disable FCM in the binary when the backend is not
+            # production-approved. Password / 2FA / email remain unaffected.
+            for key in ORBIT_FIREBASE_APP_ID ORBIT_FIREBASE_API_KEY ORBIT_FIREBASE_SENDER_ID ORBIT_FIREBASE_PROJECT_ID; do
+              test -z "${!key}" || { echo "FCM expected disabled, but $key was set" >&2; exit 1; }
+            done
+            echo "FCM_CLIENT_DISABLED: backend rollout is independently gated"
+          else
+            test "${ORBIT_PUSH_BACKEND_APPROVED:-}" = "true" || {
+              echo "Production push backend approval missing; refuse to bundle FCM" >&2
+              exit 1
+            }
+            for key in ORBIT_FIREBASE_APP_ID ORBIT_FIREBASE_API_KEY ORBIT_FIREBASE_SENDER_ID ORBIT_FIREBASE_PROJECT_ID; do
+              test -n "${!key}" || {
+                echo "Production Firebase Android identifier missing: $key" >&2
+                exit 1
+              }
+            done
+            echo "FCM_CLIENT_ENABLED_WITH_BACKEND_APPROVAL"
+          fi
+      - name: Build and test unsigned release (no Production environment or signing secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in ORBIT_RELEASE_KEYSTORE_FILE ORBIT_RELEASE_KEYSTORE_PASSWORD ORBIT_RELEASE_KEY_ALIAS ORBIT_RELEASE_KEY_PASSWORD; do
+            test -z "${!key:-}"
+          done
+          gradle --no-daemon -Porbit.avenqirNativePasskey=${{ inputs.avenqir_passkey_mode == 'native' }} :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleRelease
+      - name: Prepare exact unsigned artifact and public configuration digest
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)"
+          VERSION_CODE="$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -1)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          SRC=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$SRC"
+          cp "$SRC" orbit-unsigned.apk
+          CONFIG_SHA="$(printf '%s\0' "$ORBIT_ENABLE_PRODUCTION_PUSH" "$ORBIT_PUSH_BACKEND_APPROVED" "$ORBIT_FIREBASE_APP_ID" "$ORBIT_FIREBASE_API_KEY" "$ORBIT_FIREBASE_SENDER_ID" "$ORBIT_FIREBASE_PROJECT_ID" | sha256sum | cut -d' ' -f1)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "apk_digest=$(sha256sum orbit-unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "config_digest=$CONFIG_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: orbit-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+    environment: Production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.seal.outputs.tag }}
+      apk: ${{ steps.seal.outputs.apk }}
+      sha: ${{ steps.seal.outputs.sha }}
+      zip: ${{ steps.seal.outputs.zip }}
+      zip_sha: ${{ steps.seal.outputs.zip_sha }}
+      apk_digest: ${{ steps.seal.outputs.apk_digest }}
+      zip_digest: ${{ steps.seal.outputs.zip_digest }}
+    env:
+      # Never bundle optional FCM into an app while its server sender has
+      # not passed independent acceptance. Missing/false = all IDs blank.
+      ORBIT_ENABLE_PRODUCTION_PUSH: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH }}
+      ORBIT_PUSH_BACKEND_APPROVED: ${{ vars.ORBIT_PUSH_BACKEND_APPROVED }}
+      ORBIT_FIREBASE_APP_ID: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_APP_ID || '' }}
+      ORBIT_FIREBASE_API_KEY: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_API_KEY || '' }}
+      ORBIT_FIREBASE_SENDER_ID: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_SENDER_ID || '' }}
+      ORBIT_FIREBASE_PROJECT_ID: ${{ vars.ORBIT_ENABLE_PRODUCTION_PUSH == 'true' && vars.ORBIT_FIREBASE_PROJECT_ID || '' }}
+    steps:
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: input
+      - name: Prepare Android SDK 36 
         shell: bash
         run: |
           set -euo pipefail
@@ -108,23 +217,6 @@ jobs:
               print('DAL_RELEASE_GATE=DENY_'+type(exc).__name__)
               sys.exit(1)
           PY
-      - name: Guard production keystore secrets
-        shell: bash
-        env:
-          RELEASE_KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE_BASE64 }}
-          ORBIT_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD }}
-          ORBIT_RELEASE_KEY_ALIAS: ${{ secrets.ORBIT_RELEASE_KEY_ALIAS }}
-          ORBIT_RELEASE_KEY_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$RELEASE_KEYSTORE_B64"
-          test -n "$ORBIT_RELEASE_KEYSTORE_PASSWORD"
-          test -n "$ORBIT_RELEASE_KEY_ALIAS"
-          test -n "$ORBIT_RELEASE_KEY_PASSWORD"
-          umask 077
-          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/orbit-release.jks"
-          test -s "$RUNNER_TEMP/orbit-release.jks"
-          echo "ORBIT_RELEASE_KEYSTORE_FILE=$RUNNER_TEMP/orbit-release.jks" >> "$GITHUB_ENV"
       - name: Gate optional Production Firebase by reviewed backend
         shell: bash
         run: |
@@ -149,25 +241,59 @@ jobs:
             done
             echo "FCM_CLIENT_ENABLED_WITH_BACKEND_APPROVAL"
           fi
-      - name: Build and test signed release
+      - name: Verify build provenance and Production configuration before signing
         shell: bash
         env:
+          EXPECTED_CONFIG: ${{ needs.build.outputs.config_digest }}
+          EXPECTED_APK: ${{ needs.build.outputs.apk_digest }}
+        run: |
+          set -euo pipefail
+          CONFIG_SHA="$(printf '%s\0' "$ORBIT_ENABLE_PRODUCTION_PUSH" "$ORBIT_PUSH_BACKEND_APPROVED" "$ORBIT_FIREBASE_APP_ID" "$ORBIT_FIREBASE_API_KEY" "$ORBIT_FIREBASE_SENDER_ID" "$ORBIT_FIREBASE_PROJECT_ID" | sha256sum | cut -d' ' -f1)"
+          test "$CONFIG_SHA" = "$EXPECTED_CONFIG" || { echo 'Build and Production public configuration differ; stop'; exit 1; }
+          test "$(sha256sum input/orbit-unsigned.apk | cut -d' ' -f1)" = "$EXPECTED_APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          TOOLS="$SDK_ROOT/build-tools/35.0.0"
+          test -x "$TOOLS/apksigner" && test -x "$TOOLS/zipalign"
+          if "$TOOLS/apksigner" verify input/orbit-unsigned.apk >/dev/null 2>&1; then
+            echo 'Build artifact is already signed; refuse'; exit 1
+          fi
+          "$TOOLS/zipalign" -P 16 -f 4 input/orbit-unsigned.apk "$RUNNER_TEMP/orbit-aligned.apk"
+      - name: Sign isolated APK using original protected key
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE_BASE64 }}
           ORBIT_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEYSTORE_PASSWORD }}
           ORBIT_RELEASE_KEY_ALIAS: ${{ secrets.ORBIT_RELEASE_KEY_ALIAS }}
           ORBIT_RELEASE_KEY_PASSWORD: ${{ secrets.ORBIT_RELEASE_KEY_PASSWORD }}
-        run: gradle --no-daemon -Porbit.avenqirNativePasskey=${{ inputs.avenqir_passkey_mode == 'native' }} :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleRelease
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$(mktemp "$RUNNER_TEMP/orbit-key.XXXXXX")"
+          trap 'rm -f "$KEY"' EXIT
+          test -n "$RELEASE_KEYSTORE_B64"
+          test -n "$ORBIT_RELEASE_KEYSTORE_PASSWORD"
+          test -n "$ORBIT_RELEASE_KEY_ALIAS"
+          test -n "$ORBIT_RELEASE_KEY_PASSWORD"
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 --decode > "$KEY"
+          test -s "$KEY"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" sign --ks "$KEY" \
+            --ks-key-alias "$ORBIT_RELEASE_KEY_ALIAS" \
+            --ks-pass env:ORBIT_RELEASE_KEYSTORE_PASSWORD --key-pass env:ORBIT_RELEASE_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/orbit-signed.apk" "$RUNNER_TEMP/orbit-aligned.apk"
       - name: Verify stable version, signature and SHA-256
         id: seal
         shell: bash
         env:
           ORBIT_EXPECTED_CERT_SHA256: ${{ vars.ORBIT_RELEASE_CERT_SHA256 }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           set -euo pipefail
-          VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
             echo 'Refuse unsigned/unreviewed -dev version' >&2; exit 1;
           }
-          SRC="app/build/outputs/apk/release/app-release.apk"
+          SRC="$RUNNER_TEMP/orbit-signed.apk"
           test -s "$SRC"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APK_SIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
@@ -179,7 +305,6 @@ jobs:
           # the archive name / Gradle version string without updating manifest.
           AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
           test -x "$AAPT"
-          VERSION_CODE="$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -1)"
           test -n "$VERSION_CODE" || { echo 'Missing Android versionCode'; exit 1; }
           BADGING="$("$AAPT" dump badging "$SRC")"
           printf '%s\n' "$BADGING" | grep -F "package: name='de.kango99w.orbitadmin'"
@@ -189,6 +314,7 @@ jobs:
             echo 'Unexpected additional signer; stable release denied' >&2
             exit 1
           fi
+          test "$(printf '%s\n' "$CERT_REPORT" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')" -eq 1
           ACTUAL_CERT="$(printf '%s\n' "$CERT_REPORT" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
           EXPECTED_CERT="$(printf '%s' "$ORBIT_EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
           test "${#ACTUAL_CERT}" -eq 64 || { echo 'APK certificate digest missing'; exit 1; }
@@ -223,17 +349,49 @@ jobs:
           echo "sha=$NAME.sha256" >> "$GITHUB_OUTPUT"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
           echo "zip_sha=$ZIP.sha256" >> "$GITHUB_OUTPUT"
+          echo "apk_digest=$(sha256sum "$NAME" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "zip_digest=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: orbit-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.seal.outputs.apk }}
+            ${{ steps.seal.outputs.sha }}
+            ${{ steps.seal.outputs.zip }}
+            ${{ steps.seal.outputs.zip_sha }}
+            INSTALL_NOTES.txt
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: sign
+    if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: orbit-signed-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish immutable signed APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.seal.outputs.tag }}
-          APK: ${{ steps.seal.outputs.apk }}
-          CHECKSUM: ${{ steps.seal.outputs.sha }}
-          ZIP: ${{ steps.seal.outputs.zip }}
-          ZIP_CHECKSUM: ${{ steps.seal.outputs.zip_sha }}
+          GH_REPO: ${{ github.repository }}
+          APK_DIGEST: ${{ needs.sign.outputs.apk_digest }}
+          ZIP_DIGEST: ${{ needs.sign.outputs.zip_digest }}
+          TAG: ${{ needs.sign.outputs.tag }}
+          APK: ${{ needs.sign.outputs.apk }}
+          CHECKSUM: ${{ needs.sign.outputs.sha }}
+          ZIP: ${{ needs.sign.outputs.zip }}
+          ZIP_CHECKSUM: ${{ needs.sign.outputs.zip_sha }}
         shell: bash
         run: |
           set -euo pipefail
+          test "$(sha256sum "$APK" | cut -d' ' -f1)" = "$APK_DIGEST"
+          test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_DIGEST"
+          sha256sum -c "$CHECKSUM"
+          sha256sum -c "$ZIP_CHECKSUM"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo 'Release already exists; refusing overwrite' >&2
             exit 1
@@ -244,6 +402,3 @@ jobs:
             --notes-file INSTALL_NOTES.txt
           echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
           echo "ZIP: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP"
-      - name: Remove local keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/orbit-release.jks"
