@@ -2199,21 +2199,21 @@ class MainActivity : FragmentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text(if (codeCandidate.local) "本机识别的候选验证码" else "邮件候选验证码", style = MaterialTheme.typography.labelMedium)
+                            Text(MailCodeCandidate.label(codeCandidate), style = MaterialTheme.typography.labelMedium)
                             Text(codeCandidate.value, style = MaterialTheme.typography.headlineMedium)
                         }
                         TextButton(onClick = {
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                                 as ClipboardManager
                             clipboard.setPrimaryClip(
-                                ClipData.newPlainText("验证码", codeCandidate.value).apply {
+                                ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value).apply {
                                     description.extras = android.os.PersistableBundle().apply {
                                         putBoolean("android.content.extra.IS_SENSITIVE", true)
                                     }
                                 }
                             )
-                            message = "验证码已复制；请注意系统剪贴板的隐私保护。"
-                        }) { Text("复制") }
+                            message = MailCodeCandidate.copiedNotice()
+                        }) { Text(MailCodeCandidate.copyAction()) }
                     }
                 }
             }
@@ -5019,7 +5019,7 @@ class MainActivity : FragmentActivity() {
                         if (codeCandidate != null)
                             Card(modifier=Modifier.fillMaxWidth()) {
                                 Column(modifier=Modifier.padding(14.dp)) {
-                                    Text(if (codeCandidate.local) "本机识别的候选验证码" else "邮件候选验证码",style=MaterialTheme.typography.labelSmall)
+                                    Text(MailCodeCandidate.label(codeCandidate),style=MaterialTheme.typography.labelSmall)
                                     SelectionContainer {
                                         Text(codeCandidate.value,
                                             style=MaterialTheme.typography.headlineMedium)
