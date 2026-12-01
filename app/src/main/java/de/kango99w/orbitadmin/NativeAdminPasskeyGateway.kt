@@ -1,5 +1,6 @@
 package de.kango99w.orbitadmin
 
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
@@ -22,6 +23,17 @@ import org.json.JSONObject
  */
 class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     private val manager by lazy { CredentialManager.create(activity) }
+    private var pending: CancellationSignal? = null
+    fun cancel() { pending?.cancel(); pending=null }
+    private fun startSignal(): CancellationSignal {
+        cancel()
+        return CancellationSignal().also { pending=it }
+    }
+    private fun complete(signal: CancellationSignal, done:(JSONObject?,String?)->Unit, value:JSONObject?, error:String?) {
+        if(pending !== signal || signal.isCanceled) return
+        pending=null
+        done(value,error)
+    }
 
     data class Capability(val signIn:Boolean, val registration:Boolean) {
         companion object {
@@ -62,39 +74,43 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     }
 
     fun signIn(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        manager.getCredentialAsync(
+        val signal=startSignal()
+        val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
+        try { manager.getCredentialAsync(
             context=activity,
             request=GetCredentialRequest(listOf(
                 GetPublicKeyCredentialOption(requestJson=challenge.requestJson)
             )),
-            cancellationSignal=null,
+            cancellationSignal=signal,
             executor=ContextCompat.getMainExecutor(activity),
             callback=object : CredentialManagerCallback<GetCredentialResponse,GetCredentialException> {
                 override fun onResult(result:GetCredentialResponse) {
                     val credential=result.credential as? PublicKeyCredential
                     if(credential==null) {
-                        done(null,"系统未返回通行密钥，请使用原有登录方式。")
+                        finish(null,"系统未返回通行密钥，请使用原有登录方式。")
                         return
                     }
                     val response=try {
                         JSONObject(credential.authenticationResponseJson)
                     } catch (_:Exception) { null }
-                    if(response==null) done(null,"通行密钥响应格式不正确。")
-                    else done(JSONObject().put("request_id",challenge.id)
+                    if(response==null) finish(null,"通行密钥响应格式不正确。")
+                    else finish(JSONObject().put("request_id",challenge.id)
                         .put("credential",response),null)
                 }
                 override fun onError(e:GetCredentialException) {
-                    done(null,"未完成通行密钥验证；可继续使用原管理员登录。")
+                    finish(null,"未完成通行密钥验证；可继续使用原管理员登录。")
                 }
             }
-        )
+        ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 
     fun register(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        manager.createCredentialAsync(
+        val signal=startSignal()
+        val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
+        try { manager.createCredentialAsync(
             context=activity,
             request=CreatePublicKeyCredentialRequest(requestJson=challenge.requestJson),
-            cancellationSignal=null,
+            cancellationSignal=signal,
             executor=ContextCompat.getMainExecutor(activity),
             callback=object : CredentialManagerCallback<CreateCredentialResponse,CreateCredentialException> {
                 override fun onResult(result:CreateCredentialResponse) {
@@ -102,14 +118,14 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         credential?.registrationResponseJson?.let { JSONObject(it) }
                     } catch (_:Exception) { null }
-                    if(response==null) done(null,"通行密钥注册响应格式不正确。")
-                    else done(JSONObject().put("request_id",challenge.id)
+                    if(response==null) finish(null,"通行密钥注册响应格式不正确。")
+                    else finish(JSONObject().put("request_id",challenge.id)
                         .put("credential",response),null)
                 }
                 override fun onError(e:CreateCredentialException) {
-                    done(null,"通行密钥尚未注册；原有管理员登录不受影响。")
+                    finish(null,"通行密钥尚未注册；原有管理员登录不受影响。")
                 }
             }
-        )
+        ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 }
