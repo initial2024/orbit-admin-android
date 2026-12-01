@@ -176,6 +176,7 @@ class MainActivity : FragmentActivity() {
     }
     private var message by mutableStateOf("使用设备生物识别或锁屏凭据解锁。")
     private var showClearConfirm by mutableStateOf(false)
+    private var showClearDeviceConfirm by mutableStateOf(false)
     private var showTools by mutableStateOf(false)
     private var appearanceMode by mutableStateOf(OrbitAppearanceMode.SYSTEM)
     private fun chooseAppearanceMode(next: OrbitAppearanceMode) {
@@ -2165,7 +2166,11 @@ class MainActivity : FragmentActivity() {
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                                 as ClipboardManager
                             clipboard.setPrimaryClip(
-                                ClipData.newPlainText("验证码", detail.possibleCode)
+                                ClipData.newPlainText("验证码", detail.possibleCode).apply {
+                                    description.extras = android.os.PersistableBundle().apply {
+                                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                    }
+                                }
                             )
                             message = "验证码已复制；请注意系统剪贴板的隐私保护。"
                         }) { Text("复制") }
@@ -5464,17 +5469,7 @@ class MainActivity : FragmentActivity() {
                             enabled = !nativeApiLoading,
                             onClick = ::revokeNativeDeviceOnServer
                         ) { Text(if (nativeApiLoading) "正在撤销…" else "安全解绑 · 撤销服务器授权") }
-                        OutlinedButton(onClick = {
-                            nativeRequestGeneration.incrementAndGet()
-                            nativeOfflineCache.clear()
-                            nativeLastSuccessfulSyncMs=0L
-                            nativeDeviceClient.clearLocalBinding()
-                            setPushOptIn(false)
-                            nativeApiActive = false
-                            nativeInbox = null
-                            backgroundPushStatus = "本机通知已关闭；服务器设备登记仍须单独撤销。"
-                            message = "仅本机密钥与通知许可已清除；须在网站设备管理撤销服务器授权。"
-                        }) { Text("只清除本机设备凭据") }
+                        OutlinedButton(onClick = { showClearDeviceConfirm = true }) { Text("只清除本机设备凭据") }
                     }
                     OutlinedButton(onClick = {
                         openSection(MailSection.ADMIN)
@@ -5602,6 +5597,31 @@ class MainActivity : FragmentActivity() {
                 activeSection != MailSection.INBOX -> openSection(MailSection.INBOX)
                 else -> lock()
             }
+        }
+        if (showClearDeviceConfirm && unlocked) {
+            AlertDialog(
+                onDismissRequest = { showClearDeviceConfirm = false },
+                title = { Text("清除本机设备凭据？") },
+                text = { Text("将删除本机设备密钥、离线邮件缓存及通知许可。下次需重新绑定。服务器设备授权仍需单独撤销。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showClearDeviceConfirm = false
+                        nativeRequestGeneration.incrementAndGet()
+                        nativeOfflineCache.clear()
+                        nativeLastSuccessfulSyncMs=0L
+                        nativeDeviceClient.clearLocalBinding()
+                        setPushOptIn(false)
+                        nativeApiActive = false
+                        nativeInbox = null
+                        nativeMailDetail = null
+                        pendingNativeMessageId = null
+                        ordinaryDetailCache.clear()
+                        backgroundPushStatus = "本机通知已关闭；服务器设备登记仍须单独撤销。"
+                        message = "仅本机密钥与通知许可已清除；须在网站设备管理撤销服务器授权。"
+                    }) { Text("确认清除") }
+                },
+                dismissButton = { TextButton(onClick = { showClearDeviceConfirm = false }) { Text("取消") } }
+            )
         }
         if (showClearConfirm) {
             AlertDialog(
@@ -5953,6 +5973,8 @@ class MainActivity : FragmentActivity() {
 
     private fun lock() {
         unlocked = false
+        showClearDeviceConfirm = false
+        showClearConfirm = false
         showProductChooser = true
         adminPasskeyGeneration.incrementAndGet()
         adminPasskeyCapability=null
@@ -6001,7 +6023,17 @@ class MainActivity : FragmentActivity() {
         privateMailNotice = ""
         // Keep the server-bound private cookie for next biometric unlock,
         // but never retain secret compose text in the locked UI.
+        privateMailTo = ""
+        privateMailCc = ""
+        privateMailBcc = ""
+        privateMailSubject = ""
         privateMailText = ""
+        privateMailScheduledAt = ""
+        privateMailFiles = emptyList()
+        privateMailExpandCc = false
+        privateMailSenderDropdown = false
+        privateMailLastScheduledId = ""
+        privateMailRequestId = UUID.randomUUID().toString()
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
         adminGlyphGeneration.incrementAndGet()
@@ -6552,6 +6584,9 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
+        accountOverviewGeneration.incrementAndGet()
+        accountOverviewClient.invalidate()
+        accountOverviewIo.shutdownNow()
         avenqirStatusIo.shutdownNow()
         adminIo.shutdownNow()
         adminReadIo.shutdownNow()
