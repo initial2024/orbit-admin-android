@@ -500,6 +500,77 @@ class MainActivity : FragmentActivity() {
     private var nativeCreateLocal by mutableStateOf("")
     private var nativeCreateDomain by mutableStateOf("")
     private var nativePickedFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
+    private val nativeTransferIo=Executors.newSingleThreadExecutor()
+    private val transferEpoch=AtomicLong(0)
+    private var transferLink by mutableStateOf("")
+    private var transferBusy by mutableStateOf(false)
+    private var transferNotice by mutableStateOf("")
+    private var transferPrepared:NativeLargeDropReceiver.Prepared?=null
+    private var transferFilename by mutableStateOf("")
+    private var transferSize by mutableStateOf(0L)
+    private var transferPickerEpoch=0L
+    private fun transferCurrent(epoch:Long)=unlocked&&activeSection==MailSection.TRANSFER&&transferEpoch.get()==epoch
+    private fun invalidateTransferReceive(){
+        transferEpoch.incrementAndGet()
+        val p=transferPrepared;transferPrepared=null
+        transferLink="";transferBusy=false;transferFilename="";transferSize=0L;transferNotice=""
+        if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+    }
+    private fun prepareTransferReceive(){
+        if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        val link=NativeLargeDropReceiver.parse(transferLink)
+        if(link==null){transferNotice="只接受官方单文件分享链接（完整包含 # 密钥）。";return}
+        transferLink="";transferBusy=true;transferNotice="正在验证加密文件清单…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val p=try{NativeLargeDropReceiver.prepare(link){transferEpoch.get()==epoch}}catch(_:Exception){null}
+            runOnUiThread{
+                if(!transferCurrent(epoch)){
+                    if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+                    return@runOnUiThread
+                }
+                transferBusy=false
+                if(p==null){transferNotice="无法打开分享：链接失效、密钥错误、超过100 MiB或多文件格式不支持。";return@runOnUiThread}
+                transferPrepared=p;transferFilename=p.manifest.name;transferSize=p.manifest.size
+                transferNotice="清单已验证。选择保存位置后才下载。"
+            }
+        }
+    }
+    private val transferReceivePicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){ uri->
+        val p=transferPrepared;transferPrepared=null
+        val epoch=transferPickerEpoch
+        documentPickerOutstanding=false
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L
+        if(!safe||!transferCurrent(epoch)||uri==null||uri.scheme!="content"||p==null){
+            if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+            invalidateTransferReceive()
+            if(!safe)lock()
+            return@registerForActivityResult
+        }
+        transferBusy=true;transferNotice="下载并校验密文分片…"
+        nativeTransferIo.execute{
+            val ok=NativeLargeDropReceiver.save(p,cacheDir,{transferEpoch.get()==epoch},{done,total->
+                runOnUiThread{if(transferCurrent(epoch))transferNotice="已验证分片 $done / $total"}
+            },{contentResolver.openOutputStream(uri,"w")})
+            runOnUiThread{
+                if(transferCurrent(epoch)){
+                    transferBusy=false;transferFilename="";transferSize=0L
+                    transferNotice=if(ok)"文件已保存，分片完整性核验通过。" else "下载或保存失败；请检查目标文件。若服务器已计次，不会自动重试。"
+                }
+            }
+        }
+    }
+    private fun chooseTransferDestination(){
+        val p=transferPrepared?:return
+        if(transferBusy||pickerPending||documentPickerOutstanding||!unlocked||activeSection!=MailSection.TRANSFER)return
+        transferPickerEpoch=transferEpoch.get();transferBusy=true;documentPickerOutstanding=true;pickerPending=true
+        pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        try{transferReceivePicker.launch(p.manifest.name)}catch(_:Exception){
+            documentPickerOutstanding=false;pickerPending=false;pickerLaunchedAtMs=0L
+            invalidateTransferReceive();transferNotice="无法打开系统保存选择器。"
+        }
+    }
     private var activeSection by mutableStateOf(MailSection.INBOX)
     private var workspace by mutableStateOf(MailWorkspace.ORDINARY)
     // Only a presentation preference. Never treat the stored value as admin authorization.
@@ -1474,6 +1545,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun switchWorkspace(next: MailWorkspace) {
+        invalidateTransferReceive()
         invalidateAttachmentSave()
         showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
@@ -1577,6 +1649,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openSection(section: MailSection) {
+        invalidateTransferReceive()
         invalidateAttachmentSave()
         showAdminVerificationCenter=false
         showTools = false
@@ -3243,9 +3316,22 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("上传与下载", style = MaterialTheme.typography.titleMedium)
-                    Text("原生 API 尚未接通。这里不会显示虚构的进度、文件或完成状态。",
-                        style = MaterialTheme.typography.bodySmall)
+                    Text("接收加密文件", style = MaterialTheme.typography.titleMedium)
+                    Text("兼容官方 v2 单文件分享，最多100 MiB。密钥仅在本机内存中使用；不会上传分享链接的密钥。",style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value=transferLink,onValueChange={transferLink=it.take(512)},
+                        enabled=!transferBusy&&transferFilename.isEmpty(),label={Text("粘贴完整分享链接")},
+                        visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+                    if(transferFilename.isBlank())Button(enabled=!transferBusy&&transferLink.isNotBlank(),onClick=::prepareTransferReceive,modifier=Modifier.fillMaxWidth()){Text("验证分享链接")}
+                    else {
+                        Text(transferFilename,maxLines=2,style=MaterialTheme.typography.titleSmall)
+                        Text("${transferSize} B",style=MaterialTheme.typography.labelSmall)
+                        Button(enabled=!transferBusy,onClick=::chooseTransferDestination,modifier=Modifier.fillMaxWidth()){Text("确认下载并保存")}
+                        Text("完整校验后先确认服务端下载次数，再写入目标文件；保存失败可能仍消耗一次下载。",style=MaterialTheme.typography.labelSmall)
+                    }
+                    if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消接收")}
+                    Text("原生上传、多文件分享尚未接通；继续使用现有网页传输，不会自动上传已选择的本机文件。",style=MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -6769,6 +6855,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun clearLocalSession() {
+        invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
         showClearConfirm = false
@@ -6836,6 +6923,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
         showAdminVerificationCenter=false
@@ -7490,6 +7578,8 @@ class MainActivity : FragmentActivity() {
         avenqirStatusIo.shutdownNow()
         adminIo.shutdownNow()
         adminReadIo.shutdownNow()
+        invalidateTransferReceive()
+        nativeTransferIo.shutdownNow()
         nativeReadIo.shutdownNow()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
