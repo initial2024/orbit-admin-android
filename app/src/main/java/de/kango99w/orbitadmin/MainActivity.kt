@@ -1972,6 +1972,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        invalidateAttachmentSave()
         clearNativeCreateDraft()
         nativeListValidator = null
         nativeRequestGeneration.incrementAndGet()
@@ -2529,6 +2530,8 @@ class MainActivity : FragmentActivity() {
                 horizontalArrangement=Arrangement.SpaceBetween,
                 verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={
+                    invalidateAttachmentSave()
+                    ordinaryReadGeneration.incrementAndGet()
                     pendingNativeMessageId=null
                     nativeMailDetail=null
                 }) { Text("‹ 返回收件箱") }
@@ -2661,6 +2664,8 @@ class MainActivity : FragmentActivity() {
                             return@launch
                         }
                         if (response.status == 423) {
+                            invalidateAttachmentSave()
+                            ordinaryReadGeneration.incrementAndGet()
                             ordinaryDetailCache.clear()
                             pendingNativeMessageId = null
                             nativeMailDetail = null
@@ -2771,6 +2776,8 @@ class MainActivity : FragmentActivity() {
         Column(modifier=Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
             TextButton(onClick={
+                invalidateAttachmentSave()
+                ordinaryReadGeneration.incrementAndGet()
                 pendingNativeMessageId=null
                 nativeMailDetail=null
             }) { Text("‹ 返回收件箱") }
@@ -6503,6 +6510,8 @@ class MainActivity : FragmentActivity() {
                 activeSection == MailSection.SETTINGS -> openSection(previousWebSection)
                 (activeSection == MailSection.INBOX || activeSection == MailSection.MAILBOXES) && showNativeMail -> {
                     if (pendingNativeMessageId != null || nativeMailDetail != null) {
+                        invalidateAttachmentSave()
+                        ordinaryReadGeneration.incrementAndGet()
                         pendingNativeMessageId=null
                         nativeMailDetail=null
                     } else if (activeSection == MailSection.MAILBOXES) openSection(MailSection.INBOX)
