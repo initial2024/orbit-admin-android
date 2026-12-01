@@ -250,7 +250,8 @@ class MainActivity : FragmentActivity() {
     private val nativeAdminPasskeys by lazy { NativeAdminPasskeyGateway(this) }
     private var adminPasskeyCapability by mutableStateOf<NativeAdminPasskeyGateway.Capability?>(null)
     private var adminPasskeyProbeAtMs=0L
-    private var adminPasskeyProbeBusy=false
+    private var adminPasskeyProbeBusy by mutableStateOf(false)
+    private var adminPasskeyAvailability by mutableStateOf("尚未核验通行密钥服务")
     private var adminPasskeyBusy by mutableStateOf(false)
     private var adminPasskeyNotice by mutableStateOf("")
     private var adminPasskeySheetAtMs=0L
@@ -1401,6 +1402,14 @@ class MainActivity : FragmentActivity() {
             privateMailBusy=false
             resetPrivateDraftIdentity()
             clearPrivateCompose()
+            adminPasskeyGeneration.incrementAndGet()
+            nativeAdminPasskeys.cancel()
+            adminPasskeyCapability=null
+            adminPasskeyProbeAtMs=0L
+            adminPasskeyProbeBusy=false
+            adminPasskeyBusy=false
+            adminPasskeySheetAtMs=0L
+            adminPasskeyAvailability="尚未核验通行密钥服务"
             // Leaving admin is a presentation change, not server logout.
             // Clear all in-memory privileged rows; a return requires checking
             // the still-valid independent admin session via /api/admin/status.
@@ -3639,13 +3648,14 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Unknown server or missing domain association = no Passkey button. */
-    private fun probeNativeAdminPasskeys() {
+    /** Unverified capabilities remain disabled; offer a visible retry instead of hiding the feature. */
+    private fun probeNativeAdminPasskeys(force:Boolean=false) {
         if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyProbeBusy) return
         val now=SystemClock.elapsedRealtime()
-        if(adminPasskeyProbeAtMs>0L && now-adminPasskeyProbeAtMs in 0..300_000L)
+        if(!force && adminPasskeyProbeAtMs>0L && now-adminPasskeyProbeAtMs in 0..300_000L)
             return
         adminPasskeyProbeBusy=true
+        adminPasskeyAvailability="正在核验通行密钥服务…"
         adminPasskeyProbeAtMs=now
         val token=adminPasskeyGeneration.get()
         val epoch=nativeAdminClient.requestEpoch()
@@ -3658,8 +3668,15 @@ class MainActivity : FragmentActivity() {
             runOnUiThread {
                 adminPasskeyProbeBusy=false
                 if(unlocked && workspace==MailWorkspace.ADMIN &&
-                    adminPasskeyGeneration.get()==token)
+                    adminPasskeyGeneration.get()==token) {
                     adminPasskeyCapability=capability
+                    adminPasskeyAvailability=when {
+                        capability!=null -> "通行密钥服务已核验"
+                        response.status!=200 -> "通行密钥服务暂不可用（HTTP ${response.status}）"
+                        response.value?.optString("reason")=="PASSKEY_VERIFIER_NOT_READY" -> "服务端验证尚未启用；请使用密码及 2FA"
+                        else -> "服务端或应用签名关联尚未核验；请使用原登录方式"
+                    }
+                }
             }
         }
     }
@@ -5052,6 +5069,17 @@ class MainActivity : FragmentActivity() {
                 }
             }
             HorizontalDivider()
+            if(adminPane=="security") {
+                Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
+                    shape=RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
+                        Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
+                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
+                    }
+                }
+            }
             if(adminPane=="security" && adminPasskeyCapability?.registration==true) {
                 OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
                     onClick={beginNativeAdminPasskey(true)},
@@ -5377,6 +5405,12 @@ class MainActivity : FragmentActivity() {
                         TextButton(enabled=!adminBusy,onClick=::refreshNativeAdmin) {
                             Text("检测当前已登录的管理员会话")
                         }
+                    }
+                    if(!adminTotpRequired && adminPasskeyCapability?.signIn!=true) {
+                        Text("通行密钥 · "+adminPasskeyAvailability,
+                            style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
+                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新检测通行密钥") }
                     }
                     if(adminPasskeyCapability?.signIn==true && !adminTotpRequired &&
                         !adminSessionUnknown)
@@ -6494,10 +6528,13 @@ class MainActivity : FragmentActivity() {
         showClearConfirm = false
         showProductChooser = true
         adminPasskeyGeneration.incrementAndGet()
+        nativeAdminPasskeys.cancel()
         adminPasskeyCapability=null
         adminPasskeyProbeAtMs=0L
+        adminPasskeyProbeBusy=false
         adminPasskeyBusy=false
         adminPasskeySheetAtMs=0L
+        adminPasskeyAvailability="尚未核验通行密钥服务"
         // An explicit lock, logout or failure must never preserve fast return.
         // onStop() may install a new short-lived ticket AFTER scrubbing state.
         adminFastResumeBackgroundAtMs = 0L
