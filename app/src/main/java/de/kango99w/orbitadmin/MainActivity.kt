@@ -243,6 +243,7 @@ class MainActivity : FragmentActivity() {
     private var showNativeToolsPanel by mutableStateOf(true)
     private var adminSearchQuery by mutableStateOf("")
     private var adminQuickMenuOpen by mutableStateOf(false)
+    private var showAdminVerificationCenter by mutableStateOf(false)
     // Administrator authentication never consumes ordinary-account native grants.
     // The existing first-party admin session is read by a separate native client.
     private val nativeAdminClient by lazy { NativeAdminClient(applicationContext) }
@@ -1379,6 +1380,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun switchWorkspace(next: MailWorkspace) {
+        showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
         // registration detail on an ordinary-account screen.
         adminSelectedRegistration = null
@@ -1479,6 +1481,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openSection(section: MailSection) {
+        showAdminVerificationCenter=false
         showTools = false
         if (section == MailSection.SETTINGS) {
             if (activeSection != MailSection.SETTINGS) previousWebSection = activeSection
@@ -4181,6 +4184,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun logoutNativeAdmin() {
+        showAdminVerificationCenter=false
         if (!unlocked || adminBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
         val requestEpoch = nativeAdminClient.requestEpoch()
@@ -4462,6 +4466,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openAdminNativePane(pane: String,force:Boolean=false) {
+        showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy ||
             pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
         val cacheKey=if(pane=="records")"records:"+adminLedgerTab else pane
@@ -5327,6 +5332,22 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeAdminContent() {
+        if(showAdminVerificationCenter && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN) {
+            val epoch=androidx.compose.runtime.remember { nativeAdminClient.requestEpoch() }
+            AdminVerificationCenterDialog(
+                load={nativeAdminClient.get("/api/admin/verification-center",epoch)},
+                stillAuthorized={showAdminVerificationCenter && unlocked && adminAuthenticated &&
+                    workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN &&
+                    epoch==nativeAdminClient.requestEpoch()},
+                onUnauthorized={showAdminVerificationCenter=false;lock()},
+                onDismiss={showAdminVerificationCenter=false},
+                onCopy={code->
+                    if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText(MailCodeCandidate.clipboardLabel(),code)))
+                        message=MailCodeCandidate.copiedNotice()
+                },
+                formatTime={formatNativeMessageTime(it)}
+            )
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 11.dp),
@@ -5353,6 +5374,8 @@ class MainActivity : FragmentActivity() {
                             onClick={adminQuickMenuOpen=true}){Text("更多 ▾")}
                         DropdownMenu(expanded=adminQuickMenuOpen,
                             onDismissRequest={adminQuickMenuOpen=false}) {
+                            DropdownMenuItem(text={Text("验证码中心")},
+                                onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
                             DropdownMenuItem(text={Text("字符图鉴")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("glyphs")})
                             DropdownMenuItem(text={Text("邮箱使用记录")},
@@ -6571,6 +6594,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        showAdminVerificationCenter=false
         nativeListValidator = null
         SensitiveMailClipboard.clearOwned(this)
         nativeSearchQuery = ""
