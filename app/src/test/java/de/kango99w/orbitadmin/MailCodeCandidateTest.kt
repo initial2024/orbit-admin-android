@@ -2,6 +2,7 @@ package de.kango99w.orbitadmin
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.Locale
 
 class MailCodeCandidateTest {
     @Test fun serverCandidateWinsAndIsNotRelabeled() {
@@ -19,6 +20,19 @@ class MailCodeCandidateTest {
         assertEquals("456789", MailCodeCandidate.find("", "安全認證碼 456789", "")?.value)
         assertEquals("321098", MailCodeCandidate.find("", "", "請輸入您的驗證碼：321098")?.value)
         assertEquals("987654", MailCodeCandidate.find("", "", "您的帳戶驗證碼是：987654")?.value)
+    }
+    @Test fun traditionalChineseSystemLocaleLocalizesVerificationFeedback() {
+        val traditional = Locale.forLanguageTag("zh-Hant-TW")
+        val simplified = Locale.forLanguageTag("zh-Hans-CN")
+        val candidate = MailCodeCandidate.Candidate("012345", true)
+        assertTrue(MailCodeCandidate.isTraditionalChinese(traditional))
+        assertTrue(MailCodeCandidate.isTraditionalChinese(Locale.forLanguageTag("zh-HK")))
+        assertFalse(MailCodeCandidate.isTraditionalChinese(simplified))
+        assertEquals("本機辨識的候選驗證碼", MailCodeCandidate.label(candidate, traditional))
+        assertEquals("驗證碼", MailCodeCandidate.clipboardLabel(traditional))
+        assertEquals("複製", MailCodeCandidate.copyAction(traditional))
+        assertEquals("驗證碼已複製；請留意系統剪貼簿的隱私保護。", MailCodeCandidate.copiedNotice(traditional))
+        assertEquals("本机识别的候选验证码", MailCodeCandidate.label(candidate, simplified))
     }
     @Test fun ambiguousOrUnlabeledNumbersAreNotPromoted() {
         assertNull(MailCodeCandidate.find("","Order 123456","Phone 12345678"))
