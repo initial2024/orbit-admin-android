@@ -17,6 +17,7 @@ object SensitiveMailClipboard {
     private var token: String? = null
     private var expires = 0L
     private var pending: Runnable? = null
+    private var clearRequested = false
 
     fun copy(context: Context, clip: ClipData): Boolean {
         val app = context.applicationContext
@@ -29,6 +30,7 @@ object SensitiveMailClipboard {
         try { manager.setPrimaryClip(clip) } catch (_: RuntimeException) { return false }
         pending?.let(handler::removeCallbacks)
         token = marker
+        clearRequested = false
         expires = SystemClock.elapsedRealtime() + TTL_MS
         val task = Runnable { clearExpired(app) }
         pending = task
@@ -37,17 +39,19 @@ object SensitiveMailClipboard {
     }
 
     fun clearExpired(context: Context) {
-        if (token != null && SystemClock.elapsedRealtime() >= expires) clearOwned(context)
+        if (token != null && (clearRequested || SystemClock.elapsedRealtime() >= expires)) clearOwned(context)
     }
 
     fun clearOwned(context: Context) {
         val marker = token ?: return
+        clearRequested = true
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         try {
             // Android may deny access in the background; retry when the window gains focus.
             val description = manager.primaryClipDescription ?: return
             if (description.extras?.getString(OWNER) == marker) manager.clearPrimaryClip()
             token = null
+            clearRequested = false
             expires = 0
             pending?.let(handler::removeCallbacks)
             pending = null
