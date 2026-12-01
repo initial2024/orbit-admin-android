@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.Locale
 
 internal data class AdminVerificationItem(val realm:String,val id:String,val mailboxId:String,
     val address:String,val sender:String,val subject:String,val code:String,val time:Long) {
@@ -47,6 +48,15 @@ internal data class AdminVerificationFeed(val rows:List<AdminVerificationItem>,v
     }
 }
 
+private fun adminVerificationText(simplified:String,traditional:String,english:String):String {
+    val locale=Locale.getDefault()
+    return when {
+        MailCodeCandidate.isTraditionalChinese(locale) -> traditional
+        locale.language.equals("en",ignoreCase=true) -> english
+        else -> simplified
+    }
+}
+
 @Composable
 internal fun AdminVerificationCenterDialog(
     load:()->NativeAdminClient.Reply,
@@ -56,6 +66,7 @@ internal fun AdminVerificationCenterDialog(
     onCopy:(String)->Unit,
     formatTime:(Long)->String
 ) {
+    val t:(String,String,String)->String={zh,hant,en->adminVerificationText(zh,hant,en)}
     var refresh by remember { mutableIntStateOf(0) }
     var feed by remember { mutableStateOf<AdminVerificationFeed?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -67,16 +78,23 @@ internal fun AdminVerificationCenterDialog(
         if(!stillAuthorized()){onDismiss();return@LaunchedEffect}
         if(response.status in listOf(401,403,423)){onUnauthorized();return@LaunchedEffect}
         feed=if(response.status==200) AdminVerificationFeed.parse(response.value) else null
-        if(feed==null)error="验证码中心暂不可用（HTTP ${response.status}），未显示旧结果。"
+        if(feed==null)error=t("验证码中心暂不可用（HTTP ${response.status}），未显示旧结果。",
+            "驗證碼中心暫時無法使用（HTTP ${response.status}），未顯示舊結果。",
+            "Verification center unavailable (HTTP ${response.status}); stale results were not shown.")
         loading=false
     }
     AlertDialog(onDismissRequest=onDismiss,
-        title={Text("验证码中心",style=MaterialTheme.typography.titleLarge)},
+        title={Text(t("验证码中心","驗證碼中心","Verification codes"),style=MaterialTheme.typography.titleLarge)},
         text={
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text("最近 24 小时 · 每类邮箱最多扫描 30 封邮件 · 候选码不代表发件人可信。",style=MaterialTheme.typography.bodySmall)
+                Text(t("最近 24 小时 · 每类邮箱最多扫描 30 封邮件 · 候选码不代表发件人可信。",
+                    "最近 24 小時 · 每類信箱最多掃描 30 封郵件 · 候選碼不代表寄件者可信。",
+                    "Last 24 hours · Up to 30 messages per mailbox type · A code does not verify the sender."),
+                    style=MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf("all" to "全部","private" to "固定","ordinary" to "临时").forEach { (key,label)->
+                    listOf("all" to t("全部","全部","All"),
+                        "private" to t("固定邮箱","固定信箱","Private"),
+                        "ordinary" to t("临时邮箱","臨時信箱","Temporary")).forEach { (key,label)->
                         FilterChip(selected=realm==key,onClick={realm=key},label={Text(label)})
                     }
                 }
@@ -84,21 +102,31 @@ internal fun AdminVerificationCenterDialog(
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
                 val snapshot=feed
                 if(snapshot!=null){
-                    Text("已扫描 ${snapshot.scanned} 封"+if(snapshot.unavailable>0)" · ${snapshot.unavailable} 封读取失败" else "",
+                    Text(t("已扫描 ${snapshot.scanned} 封","已掃描 ${snapshot.scanned} 封","Scanned ${snapshot.scanned}")+
+                        if(snapshot.unavailable>0)t(" · ${snapshot.unavailable} 封读取失败",
+                            " · ${snapshot.unavailable} 封讀取失敗"," · ${snapshot.unavailable} unreadable") else "",
                         style=MaterialTheme.typography.labelSmall)
                     val rows=snapshot.rows.filter { realm=="all"||it.realm==realm }
-                    if(rows.isEmpty())Text("当前范围没有可确认的候选验证码。")
+                    if(rows.isEmpty())Text(if(snapshot.rows.isEmpty())
+                        t("最近 24 小时没有可确认的候选验证码。","最近 24 小時沒有可確認的候選驗證碼。",
+                            "No confirmed code candidates in the last 24 hours.")
+                        else t("当前范围没有可确认的候选验证码。","目前範圍沒有可確認的候選驗證碼。",
+                            "No confirmed code candidates in this filter."))
                     else LazyColumn(Modifier.fillMaxWidth().heightIn(max=380.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         items(rows,key={it.key}) { row->
                             Card(shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()){
                                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                    Text(row.subject.ifBlank{"（无主题）"},maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
-                                    Text(row.sender.ifBlank{"未知发件人"},maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                                    Text(row.subject.ifBlank{t("（无主题）","（無主旨）","(No subject)")},
+                                        maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleSmall)
+                                    Text(row.sender.ifBlank{t("未知发件人","未知寄件者","Unknown sender")},
+                                        maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
                                     Text(row.address,style=MaterialTheme.typography.labelSmall)
                                     Text(formatTime(row.time),style=MaterialTheme.typography.labelSmall)
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Text(row.code,modifier=Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-                                        TextButton(onClick={if(stillAuthorized())onCopy(row.code)else onDismiss()}){Text(MailCodeCandidate.copyAction())}
+                                        TextButton(onClick={if(stillAuthorized())onCopy(row.code)else onDismiss()}) {
+                                            Text(t("复制","複製","Copy"))
+                                        }
                                     }
                                 }
                             }
@@ -106,6 +134,6 @@ internal fun AdminVerificationCenterDialog(
                     }
                 }
             }
-        },confirmButton={TextButton(enabled=!loading,onClick={refresh++}){Text("刷新")}},
-        dismissButton={TextButton(onClick=onDismiss){Text("关闭")}})
+        },confirmButton={TextButton(enabled=!loading,onClick={refresh++}){Text(t("刷新","重新整理","Refresh"))}},
+        dismissButton={TextButton(onClick=onDismiss){Text(t("关闭","關閉","Close"))}})
 }
