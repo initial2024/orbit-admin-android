@@ -64,6 +64,38 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
           set -o pipefail
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0"
+      - name: Require live Orbit Mail Passkey association and capability before loading signing keys
+        env:
+          ORBIT_EXPECTED_CERT_SHA256: ${{ vars.ORBIT_RELEASE_CERT_SHA256 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          pin=os.environ['ORBIT_EXPECTED_CERT_SHA256'].lower()
+          fixed='6e3e5b0837be9708238fec5b20bd80cf51a2aa63b244f1946257401f3aee0491'
+          assert re.fullmatch(r'[a-f0-9]{64}',pin) and pin==fixed
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect)
+          def read_json(path):
+              req=urllib.request.Request('https://inbox.kango99w.de'+path,headers={'Accept':'application/json','User-Agent':'Orbit release DAL audit'})
+              with opener.open(req,timeout=25) as response:
+                  assert response.status==200 and response.headers.get_content_type()=='application/json'
+                  raw=response.read(65537)
+                  assert len(raw)<=65536
+                  return json.loads(raw)
+          try:
+              rows=read_json('/.well-known/assetlinks.json')
+              expected=[{'relation':['delegate_permission/common.get_login_creds'],'target':{'namespace':'android_app','package_name':'de.kango99w.orbitadmin','sha256_cert_fingerprints':[':'.join(pin.upper()[i:i+2] for i in range(0,64,2))]}}]
+              assert rows==expected
+              cap=read_json('/api/admin/passkeys/capabilities')
+              assert cap['protocol']=='webauthn-v1' and cap['rp_id']=='inbox.kango99w.de'
+              assert cap['android_package']=='de.kango99w.orbitadmin' and cap['release_cert_sha256']==pin
+              assert all(cap.get(key) is True for key in ('enabled','assetlinks_ready','signing_ready','sign_in','registration'))
+              print('ORBIT_PASSKEY_RELEASE_GATE=PASS')
+          except Exception as exc:
+              print('ORBIT_PASSKEY_RELEASE_GATE=DENY_'+type(exc).__name__)
+              raise SystemExit(1)
+          PY
       - name: Gate optional Production Firebase by reviewed backend
         shell: bash
         run: |
