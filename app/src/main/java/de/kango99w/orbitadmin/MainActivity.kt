@@ -468,7 +468,9 @@ class MainActivity : FragmentActivity() {
     private var pendingPublicUrl: String? = null
     private var pendingFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var allowMultipleFiles = false
-    private var deferredFileUris: Array<Uri>? = null
+    private var webFileOwner: WebView? = null
+    private var webFileSourceUrl: String? = null
+    private var documentPickerOutstanding = false
     private var pickerPending = false
     private var pickerLaunchedAtMs = 0L
     private val notificationChannelId = "orbit_mail_notice"
@@ -488,6 +490,7 @@ class MainActivity : FragmentActivity() {
     // client-side encrypted file transfer protocol is accepted and deployed.
     private val nativeFilePicker =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            documentPickerOutstanding = false
             val safeReturn = pickerPending && pickerReturnAllowed()
             pickerPending = false
             pickerLaunchedAtMs = 0L
@@ -522,6 +525,7 @@ class MainActivity : FragmentActivity() {
 
     private val privateMailFilePicker =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            documentPickerOutstanding = false
             val safeReturn = pickerPending && pickerReturnAllowed()
             pickerPending = false
             pickerLaunchedAtMs = 0L
@@ -569,13 +573,15 @@ class MainActivity : FragmentActivity() {
 
     /** Only the Android system document picker receives a bounded lock exception. */
     private fun launchNativeDocumentPicker(privateSender: Boolean) {
-        if (!unlocked || pickerPending) return
+        if (!unlocked || pickerPending || documentPickerOutstanding) return
+        documentPickerOutstanding = true
         pickerPending = true
         pickerLaunchedAtMs = SystemClock.elapsedRealtime()
         try {
             if (privateSender) privateMailFilePicker.launch(arrayOf("*/*"))
             else nativeFilePicker.launch(arrayOf("*/*"))
         } catch (_: Exception) {
+            documentPickerOutstanding = false
             pickerPending = false
             pickerLaunchedAtMs = 0L
             message = "系统文件选择器未能启动，未读取或上传任何文件。"
@@ -599,27 +605,34 @@ class MainActivity : FragmentActivity() {
             finishFilePick(selected)
         }
 
+    private fun cancelWebFileSelection() {
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        webFileOwner = null
+        webFileSourceUrl = null
+        callback?.onReceiveValue(null)
+    }
+
     private fun finishFilePick(selected: List<Uri>) {
+        documentPickerOutstanding = false
         val safeReturn = pickerPending && pickerReturnAllowed()
         pickerPending = false
-        pickerLaunchedAtMs = 0
-        if (!safeReturn) lock()
-        val callback = pendingFileCallback ?: return
-        val accepted = selected.take(if (allowMultipleFiles) selected.size else 1).toTypedArray()
-        if (accepted.isEmpty()) {
-            pendingFileCallback = null
-            deferredFileUris = null
-            callback.onReceiveValue(null)
-        } else if (unlocked) {
-            pendingFileCallback = null
-            deferredFileUris = null
-            callback.onReceiveValue(accepted)
-        } else {
-            // A document picker can background the app. The file is only sent
-            // to the website after the device has been unlocked again.
-            deferredFileUris = accepted
-            message = "已选择文件；请重新解锁以继续上传。"
+        pickerLaunchedAtMs = 0L
+        val owner = webFileOwner
+        val source = webFileSourceUrl
+        if (!safeReturn || !unlocked || owner == null || owner !== browser ||
+            source == null || owner.url != source || !AdminUrlPolicy.isTrustedMainFrame(source)) {
+            cancelWebFileSelection()
+            lock()
+            return
         }
+        val callback = pendingFileCallback ?: return
+        pendingFileCallback = null
+        webFileOwner = null
+        webFileSourceUrl = null
+        val accepted = selected.filter { it.scheme == "content" }
+            .take(if (allowMultipleFiles) 10 else 1).toTypedArray()
+        callback.onReceiveValue(accepted.takeIf { it.isNotEmpty() })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -653,17 +666,13 @@ class MainActivity : FragmentActivity() {
                     unlocked = true
                     message = ""
                     refreshAvenqirPublicStatus()
-                    // Returning from Android's file picker must complete the
-                    // interrupted upload, not strand its callback behind a menu.
-                    val resumingPicker = deferredFileUris != null && pendingFileCallback != null
                     val now = SystemClock.elapsedRealtime()
                     val deviceLocked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
-                    val fastAdminReturn = !resumingPicker &&
-                        AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs,
+                    val fastAdminReturn = AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs,
                             adminFastResumeBackgroundAtMs, now, deviceLocked)
                     // A ticket is single-use and never survives the next unlock.
                     adminFastResumeBackgroundAtMs = 0L
-                    showProductChooser = !resumingPicker && !fastAdminReturn
+                    showProductChooser = !fastAdminReturn
                     if (fastAdminReturn) {
                         // No persisted role or password is trusted. This same
                         // process had server-confirmed admin rights before lock.
@@ -679,23 +688,12 @@ class MainActivity : FragmentActivity() {
                         // A server 401/expiry immediately removes admin access.
                         refreshNativeAdmin()
                         tryRegisterPush()
-                    } else if (resumingPicker) {
-                        browser?.resumeTimers()
-                        browser?.onResume()
-                        restoreWorkspaceAfterUnlock()
-                        tryRegisterPush()
                     }
                     if (showProductChooser && resumeOrbitEntry &&
                         workspacePrefs.getString("last_product", "") == "orbit") {
                         selectOrbitMail()
                     }
-                    deferredFileUris?.let { selection ->
-                        val callback = pendingFileCallback
-                        deferredFileUris = null
-                        pendingFileCallback = null
-                        callback?.onReceiveValue(selection)
-                    }
-                }
+                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     unlockPromptActive = false
@@ -6072,6 +6070,9 @@ class MainActivity : FragmentActivity() {
 
     private fun lock() {
         unlocked = false
+        cancelWebFileSelection()
+        pickerPending = false
+        pickerLaunchedAtMs = 0L
         showClearDeviceConfirm = false
         showClearConfirm = false
         showProductChooser = true
@@ -6450,6 +6451,11 @@ class MainActivity : FragmentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 if (view == null || sectionBrowsers[key] !== view) return
+                if (webFileOwner === view) {
+                    cancelWebFileSelection()
+                    pickerPending = false
+                    pickerLaunchedAtMs = 0L
+                }
                 // Do not display a stale native inbox during any new full-page navigation.
                 if (key == MailSection.INBOX) {
                     nativeInbox = null
@@ -6491,14 +6497,8 @@ class MainActivity : FragmentActivity() {
                 if (view == null || sectionBrowsers[key] !== view) return true
                 (view.parent as? ViewGroup)?.removeView(view)
                 view?.destroy()
-                pendingFileCallback?.onReceiveValue(null)
-                pendingFileCallback = null
-                deferredFileUris = null
-                pickerPending = false
-                pickerLaunchedAtMs = 0
                 sectionBrowsers.remove(key)
-                if (key == MailSection.INBOX) nativeInbox = null
-                unlocked = false
+                lock()
                 message = "网页进程意外退出，重新解锁后可恢复管理页面。"
                 return true
             }
@@ -6513,10 +6513,19 @@ class MainActivity : FragmentActivity() {
                 filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
                 fileChooserParams: FileChooserParams?
             ): Boolean {
-                if (!unlocked || webView == null ||
-                    sectionBrowsers[key] !== webView || filePathCallback == null) return false
-                pendingFileCallback?.onReceiveValue(null)
+                if (filePathCallback == null) return false
+                val source = webView?.url
+                if (!unlocked || webView == null || webView !== browser || pickerPending ||
+                    documentPickerOutstanding || source == null ||
+                    !AdminUrlPolicy.isTrustedMainFrame(source) ||
+                    sectionBrowsers[key] !== webView) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
                 pendingFileCallback = filePathCallback
+                webFileOwner = webView
+                webFileSourceUrl = source
+                documentPickerOutstanding = true
                 allowMultipleFiles = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                 val accepted = fileChooserParams?.acceptTypes.orEmpty().map { it.trim() }
                     .filter { it.matches(Regex("^[A-Za-z0-9.+*-]+/[A-Za-z0-9.+*-]+$")) }
@@ -6529,12 +6538,11 @@ class MainActivity : FragmentActivity() {
                     else singleFilePicker.launch(accepted)
                     true
                 } catch (_: Exception) {
-                    pendingFileCallback = null
-                    deferredFileUris = null
+                    documentPickerOutstanding = false
+                    cancelWebFileSelection()
                     pickerPending = false
-                    pickerLaunchedAtMs = 0
-                    filePathCallback.onReceiveValue(null)
-                    false
+                    pickerLaunchedAtMs = 0L
+                    true
                 }
             }
         }
@@ -6706,9 +6714,8 @@ class MainActivity : FragmentActivity() {
         nativeRequestGeneration.incrementAndGet()
         ordinaryReadGeneration.incrementAndGet()
         nativeIo.shutdownNow()
-        pendingFileCallback?.onReceiveValue(null)
-        pendingFileCallback = null
-        deferredFileUris = null
+        cancelWebFileSelection()
+        documentPickerOutstanding = false
         nativeInbox = null
         pickerPending = false
         pickerLaunchedAtMs = 0
