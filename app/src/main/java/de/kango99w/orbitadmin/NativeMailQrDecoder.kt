@@ -20,8 +20,14 @@ object NativeMailQrDecoder {
         if (width !in 1..MAX_DECODE_DIMENSION || height !in 1..MAX_DECODE_DIMENSION ||
             pixels.size != width * height) return null
         return try {
-            val image = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width,height,pixels)))
-            QRCodeReader().decode(image).text?.takeIf { it.isNotBlank() && it.length <= 4096 &&
+            val source = RGBLuminanceSource(width, height, pixels)
+            val result = try {
+                QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)))
+            } catch (_: com.google.zxing.ReaderException) {
+                // Dark-theme/inverted QR images use the same bounded pixel buffer.
+                QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source.invert())))
+            }
+            result.text?.takeIf { it.isNotBlank() && it.length <= 4096 &&
                 it.none { ch -> (ch.isISOControl() && ch != '\n' && ch != '\t') || Character.getType(ch) == Character.FORMAT.toInt() } }
         } catch (_: Exception) { null }
     }
