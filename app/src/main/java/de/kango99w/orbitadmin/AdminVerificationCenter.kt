@@ -72,6 +72,7 @@ internal fun AdminVerificationCenterDialog(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
     var realm by remember { mutableStateOf("all") }
+    var query by remember { mutableStateOf("") }
     LaunchedEffect(refresh) {
         loading=true;feed=null;error=""
         val response=withContext(Dispatchers.IO) { load() }
@@ -98,6 +99,9 @@ internal fun AdminVerificationCenterDialog(
                         FilterChip(selected=realm==key,onClick={realm=key},label={Text(label)})
                     }
                 }
+                OutlinedTextField(value=query,onValueChange={query=it.take(120)},
+                    modifier=Modifier.fillMaxWidth(),singleLine=true,
+                    label={Text(t("搜索邮箱、发件人、主题或验证码","搜尋信箱、寄件者、主旨或驗證碼","Search mailbox, sender, subject or code"))})
                 if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
                 val snapshot=feed
@@ -106,8 +110,14 @@ internal fun AdminVerificationCenterDialog(
                         if(snapshot.unavailable>0)t(" · ${snapshot.unavailable} 封读取失败",
                             " · ${snapshot.unavailable} 封讀取失敗"," · ${snapshot.unavailable} unreadable") else "",
                         style=MaterialTheme.typography.labelSmall)
-                    val rows=snapshot.rows.filter { realm=="all"||it.realm==realm }
-                    if(rows.isEmpty())Text(if(snapshot.rows.isEmpty())
+                    val needle=query.trim()
+                    val rows=snapshot.rows.filter { row ->
+                        (realm=="all"||row.realm==realm) && (needle.isBlank() ||
+                            listOf(row.address,row.sender,row.subject,row.code).any { it.contains(needle,ignoreCase=true) })
+                    }
+                    if(rows.isEmpty())Text(if(needle.isNotBlank())
+                        t("没有匹配的邮件或验证码。","找不到符合的郵件或驗證碼。","No matching mail or code.")
+                        else if(snapshot.rows.isEmpty())
                         t("最近 24 小时没有可确认的候选验证码。","最近 24 小時沒有可確認的候選驗證碼。",
                             "No confirmed code candidates in the last 24 hours.")
                         else t("当前范围没有可确认的候选验证码。","目前範圍沒有可確認的候選驗證碼。",
