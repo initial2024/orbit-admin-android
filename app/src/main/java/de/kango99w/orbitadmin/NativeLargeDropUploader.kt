@@ -51,7 +51,11 @@ internal object NativeLargeDropUploader {
             }
             val status=connection.responseCode
             if(path=="complete"&&status in 200..299){
-                val data=connection.inputStream.use{it.readNBytes(8193)}
+                val data=connection.inputStream.use{ input->
+                    val buffer=ByteArray(8193);var n=0
+                    while(n<buffer.size){val k=input.read(buffer,n,buffer.size-n);if(k<0)break;if(k==0)throw IOException("TRANSFER_COMPLETE_RESPONSE");n+=k}
+                    buffer.copyOf(n)
+                }
                 if(data.size>8192)throw IOException("TRANSFER_COMPLETE_RESPONSE")
                 val v=JSONObject(String(data,Charsets.UTF_8))
                 if(v.opt("id")!=id||v.opt("status")!="ready")throw IOException("TRANSFER_COMPLETE_RESPONSE")
