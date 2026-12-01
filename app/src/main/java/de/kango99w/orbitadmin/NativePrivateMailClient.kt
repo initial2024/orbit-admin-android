@@ -105,14 +105,17 @@ class NativePrivateMailClient {
         return send("/api/scheduled/cancel", JSONObject().put("id", id), requestEpoch, false)
     }
 
-    private fun send(path: String, body: JSONObject, requestEpoch: Long,
+    fun usage(requestEpoch: Long): Reply = send("/api/usage", null, requestEpoch, false)
+
+    private fun send(path: String, body: JSONObject?, requestEpoch: Long,
                      acceptHandoffCookie: Boolean): Reply {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Private mail network on UI thread" }
         if (!epochGate.isCurrent(requestEpoch))
             return Reply(499, null, "PRIVATE_REQUEST_CANCELLED")
-        if (path !in setOf("/handoff", "/api/send", "/api/scheduled/cancel"))
+        if (path !in setOf("/handoff", "/api/send", "/api/scheduled/cancel", "/api/usage") ||
+            (path == "/api/usage") != (body == null))
             return Reply(400, null, "PRIVATE_ROUTE_DENIED")
-        val payload = body.toString().toByteArray(StandardCharsets.UTF_8)
+        val payload = body?.toString()?.toByteArray(StandardCharsets.UTF_8) ?: ByteArray(0)
         // 5 MiB of real file bytes expand to ~7 MiB of Base64 JSON.
         // The Worker independently enforces the same 3-file/5-MiB policy.
         if (payload.size > 8_000_000)
@@ -128,15 +131,17 @@ class NativePrivateMailClient {
             connection.connectTimeout = 9_000
             connection.readTimeout = 15_000
             connection.useCaches = false
-            connection.requestMethod = "POST"
+            connection.requestMethod = if(path=="/api/usage") "GET" else "POST"
             connection.setRequestProperty("Origin", origin)
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Cache-Control", "no-store")
             if (cookie != null) connection.setRequestProperty("Cookie", cookie)
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
+            if(body!=null) {
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(payload.size)
+                connection.outputStream.use { it.write(payload) }
+            }
             val status = connection.responseCode
             if (acceptHandoffCookie && status == 200) {
                 val headers = connection.headerFields
@@ -164,6 +169,7 @@ class NativePrivateMailClient {
                     output.write(chunk, 0, read)
                 }
             }
+            if(!epochGate.isCurrent(requestEpoch)) return Reply(499,null,"PRIVATE_REQUEST_CANCELLED")
             val data = JSONObject(output.toString(StandardCharsets.UTF_8.name()))
             return Reply(status, data, data.optString("error").ifBlank { null })
         } catch (_: Exception) {

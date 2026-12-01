@@ -395,6 +395,7 @@ class MainActivity : FragmentActivity() {
     private var privateMailFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
     private var privateMailLastScheduledId by mutableStateOf("")
     private val privateDraftStore by lazy { PrivateMailDraftStore(applicationContext) }
+    private val privateContactsStore by lazy { PrivateContactsStore(applicationContext) }
     private var privateDraftOwner by mutableStateOf<String?>(null)
     private var privateDraftLinked = false
     private var privateDraftAttempted by mutableStateOf(false)
@@ -405,6 +406,7 @@ class MainActivity : FragmentActivity() {
             PrivateMailDraftStore.validOwner(it) }
     private fun resetPrivateDraftIdentity() {
         privateDraftStore.invalidate()
+        privateContactsStore.invalidate()
         privateDraftOwner = null
         privateDraftLinked = false
         privateDraftAttempted = false
@@ -3364,6 +3366,23 @@ class MainActivity : FragmentActivity() {
                 }
             } else {
                 var draftExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                val contactOwner=privateDraftScope()
+                var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                if(contactOwner!=null) {
+                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
+                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
+                        sendBusy=privateMailBusy)
+                    if(showContacts) PrivateContactsDialog(owner=contactOwner,store=privateContactsStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},
+                        onDismiss={showContacts=false},onPick={email->
+                            if(privateDraftScope()==contactOwner && !privateMailBusy) {
+                                val updated=PrivateContactPolicy.append(privateMailTo,email)
+                                if(updated!=null)privateMailTo=updated
+                                else privateMailError="收件人格式或人数超出限制。"
+                                showContacts=false
+                            }
+                        })
+                }
                 var confirmSend by androidx.compose.runtime.remember { mutableStateOf(false) }
                 val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
                 val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
@@ -3427,6 +3446,10 @@ class MainActivity : FragmentActivity() {
                             })
                         }
                     }
+                }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text("收件人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={showContacts=true}) { Text("＋ 联系人") }
                 }
                 OutlinedTextField(value=privateMailTo,
                     enabled=!privateMailBusy,
@@ -6552,7 +6575,9 @@ class MainActivity : FragmentActivity() {
         clearNativeCreateDraft()
         showClearConfirm = false
         resetPrivateDraftIdentity()
-        if (!privateDraftStore.clearAll()) message="部分本地草稿数据未确认清除。"
+        val draftsCleared=privateDraftStore.clearAll()
+        val contactsCleared=privateContactsStore.clearAll()
+        if (!draftsCleared || !contactsCleared) message="部分本地草稿或联系人数据未确认清除。"
         clearPrivateCompose()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
