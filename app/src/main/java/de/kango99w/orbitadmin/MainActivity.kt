@@ -1966,6 +1966,7 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeCreateMailboxDialog(snapshot: NativeInboxSnapshot) {
+        val useWebsiteCreation = nativeApiActive || nativeDeviceClient.isBound()
         val domains = snapshot.availableDomains
         val chosen = nativeCreateDomain.takeIf { it in domains } ?: snapshot.selectedDomain
         val validPrefix = Regex("^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$")
@@ -1987,6 +1988,10 @@ class MainActivity : FragmentActivity() {
                     TextButton(onClick={requestHumanVerification()},modifier=Modifier.fillMaxWidth()) {
                         Text("安全验证 / Turnstile")
                     }
+                    if (useWebsiteCreation) {
+                        Text("将在网站创建页选择域名和自定义前缀，并完成服务端安全检查。",
+                            style = MaterialTheme.typography.bodyMedium)
+                    } else {
                     OutlinedButton(
                         onClick = { expanded = true },
                         modifier = Modifier.fillMaxWidth()
@@ -2010,6 +2015,7 @@ class MainActivity : FragmentActivity() {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    }
                     if (snapshot.statusText.isNotBlank()) {
                         Text(snapshot.statusText,style = MaterialTheme.typography.bodySmall)
                     }
@@ -2028,6 +2034,7 @@ class MainActivity : FragmentActivity() {
                     onClick = {
                         if(nativeApiActive || nativeDeviceClient.isBound()) {
                             showCreateMailbox=false
+                            nativeCreateLocal = ""
                             navigateTo("https://inbox.kango99w.de/?orbit_app=android#orbit-create")
                             message="已打开服务端创建流程；这里展示的容量快照不代表创建成功。"
                             return@TextButton
