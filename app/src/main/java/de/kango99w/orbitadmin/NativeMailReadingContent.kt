@@ -2,8 +2,6 @@ package de.kango99w.orbitadmin
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.Html
@@ -81,13 +79,7 @@ fun NativeMailReadingContent(
                         style=MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick={
-                            val manager=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url).apply {
-                                description.extras = android.os.PersistableBundle().apply {
-                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                }
-                            })
-                            notice="已复制候选链接；注意剪贴板隐私。"
+                            notice = if (SensitiveMailClipboard.copy(context, ClipData.newPlainText("邮件链接", link.url))) "链接已复制；90 秒后尝试自动清理。" else "复制失败，请重试。"
                         }) { Text("复制链接") }
                         Button(onClick={confirmLink=link}) { Text("查看链接") }
                     }
@@ -140,13 +132,7 @@ fun NativeMailReadingContent(
                 SelectionContainer { Text(link.url,style=MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={
-                        val manager=context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        manager.setPrimaryClip(ClipData.newPlainText("邮件链接",link.url).apply {
-                                description.extras = android.os.PersistableBundle().apply {
-                                    putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                }
-                            })
-                        notice="链接已复制；请注意剪贴板隐私。"
+                        notice = if (SensitiveMailClipboard.copy(context, ClipData.newPlainText("邮件链接", link.url))) "链接已复制；90 秒后尝试自动清理。" else "复制失败，请重试。"
                     }) { Text("复制链接") }
                     OutlinedButton(onClick={confirmLink=link}) { Text("查看链接") }
                 }
