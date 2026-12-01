@@ -5133,6 +5133,12 @@ class MainActivity : FragmentActivity() {
                         Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
                         TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
                             onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
+                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy,
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/")}) {
+                            Text("在系统浏览器管理通行密钥")
+                        }
+                        Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
+                            style=MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -5499,6 +5505,15 @@ class MainActivity : FragmentActivity() {
                             Text(if(adminPasskeyBusy)"正在通过系统通行密钥验证…" else
                                 "使用通行密钥免密码登录")
                         }
+                    if(!adminTotpRequired && !adminSessionUnknown) {
+                        OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&!adminSystemCredentialBusy,
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/")},
+                            modifier=Modifier.fillMaxWidth()) {
+                            Text("使用系统浏览器登录")
+                        }
+                        Text("系统通行密钥不可用时可在官方网页继续；网页会话不会自动迁入 App。",
+                            style=MaterialTheme.typography.bodySmall)
+                    }
                     if(adminPasskeyNotice.isNotBlank())
                         Text(adminPasskeyNotice,style=MaterialTheme.typography.bodySmall)
                     if(adminCredentialNotice.isNotBlank())
