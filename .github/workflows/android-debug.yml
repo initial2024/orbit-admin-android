@@ -37,7 +37,22 @@ jobs:
         with:
           gradle-version: '8.13'
       - name: Validate URL allowlist and compile debug APK
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            set +e
+            gradle --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "gradle-debug-${attempt}.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ] && grep -Eqi 'HTTP 429|Too Many Requests|status code 429' "gradle-debug-${attempt}.log"; then
+              sleep $((attempt * 20))
+            else
+              exit "$status"
+            fi
+          done
+          exit 1
       - name: Upload debug-only APK (not production signed)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

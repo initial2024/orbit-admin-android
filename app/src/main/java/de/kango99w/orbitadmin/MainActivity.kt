@@ -491,6 +491,8 @@ class MainActivity : FragmentActivity() {
     private var nativeCodesOnly by mutableStateOf(false)
     private var pendingNativeMessageId by mutableStateOf<String?>(null)
     private var nativeMailDetail by mutableStateOf<NativeMailDetail?>(null)
+    private data class AttachmentSave(val mailbox:String,val message:String,val device:String,val generation:Long,val file:NativeAttachment)
+    private var pendingAttachmentSave:AttachmentSave?=null
     private var nativeReadCommandUnavailable by mutableStateOf(false)
     private var showCreateMailbox by mutableStateOf(false)
     private var nativeCreateLocal by mutableStateOf("")
@@ -629,6 +631,60 @@ class MainActivity : FragmentActivity() {
                 } catch (_: Exception) { null }
             }
         }
+
+    private val nativeAttachmentPicker =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val request=pendingAttachmentSave
+            pendingAttachmentSave=null
+            documentPickerOutstanding=false
+            val safe=pickerPending&&pickerReturnAllowed()
+            pickerPending=false;pickerLaunchedAtMs=0L
+            if(!safe||!unlocked){lock();return@registerForActivityResult}
+            if(uri==null||uri.scheme!="content"||request==null||!attachmentCurrent(request))return@registerForActivityResult
+            privateMailIo.execute {
+                val response=nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${request.mailbox}/messages/${request.message}/attachments/${request.file.id}")
+                val bytes=if(response.status==200)NativeAttachmentPolicy.payload(response.value,request.mailbox,request.message,request.file) else null
+                runOnUiThread {
+                    if(!attachmentCurrent(request)){bytes?.fill(0);return@runOnUiThread}
+                    if(response.status==401){bytes?.fill(0);rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(bytes==null){message="附件未获有效服务器响应；未写入内容。";return@runOnUiThread}
+                    privateMailIo.execute {
+                        var ok=false
+                        try{
+                            if(ordinaryReadGeneration.get()==request.generation&&nativeDeviceClient.currentId()==request.device){
+                                contentResolver.openOutputStream(uri,"w")?.use { out->
+                                    var offset=0
+                                    while(offset<bytes.size){
+                                        if(ordinaryReadGeneration.get()!=request.generation)throw java.io.IOException("CANCELLED")
+                                        val count=minOf(8192,bytes.size-offset)
+                                        out.write(bytes,offset,count);offset+=count
+                                    }
+                                    out.flush();ok=true
+                                }
+                            }
+                        }catch(_:Exception){ok=false}finally{bytes.fill(0)}
+                        runOnUiThread{if(attachmentCurrent(request))message=if(ok)"附件已保存至所选位置，请自行核实文件安全。" else "保存未完成，目标位置可能有不完整文件。"}
+                    }
+                }
+            }
+        }
+
+    private fun attachmentCurrent(request:AttachmentSave):Boolean =
+        unlocked && nativeApiActive && ordinaryReadGeneration.get()==request.generation &&
+            nativeDeviceClient.currentId()==request.device &&
+            nativeMailDetail?.mailboxId==request.mailbox && nativeMailDetail?.id==request.message
+
+    private fun saveNativeAttachment(detail:NativeMailDetail,file:NativeAttachment){
+        val device=nativeDeviceClient.currentId()?:return
+        val request=AttachmentSave(detail.mailboxId,detail.id,device,ordinaryReadGeneration.get(),file)
+        if(!attachmentCurrent(request)||pickerPending||documentPickerOutstanding)return
+        pendingAttachmentSave=request;documentPickerOutstanding=true;pickerPending=true
+        pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        try{nativeAttachmentPicker.launch(file.name)}catch(_:Exception){
+            pendingAttachmentSave=null;documentPickerOutstanding=false;pickerPending=false;pickerLaunchedAtMs=0L
+            message="无法打开系统保存选择器。"
+        }
+    }
 
     private val privateMailFilePicker =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -2420,9 +2476,50 @@ class MainActivity : FragmentActivity() {
                 safeLinks=detail.safeLinks,
                 possibleCode=codeCandidate?.value.orEmpty()
             )
-            if (nativeApiActive) NativeMailQrPanel(detail)
+            if (nativeApiActive) {
+                NativeMailQrPanel(detail)
+                NativeAttachmentPanel(detail)
+            }
             OutlinedButton(onClick={showNativeMail=false}) {
                 Text("尚未原生支持的附件或高级内容（手动打开网站）")
+            }
+        }
+    }
+
+    @Composable
+    private fun NativeAttachmentPanel(detail:NativeMailDetail) {
+        val scope=rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(detail){mutableStateOf(false)}
+        var result by androidx.compose.runtime.remember(detail){mutableStateOf<NativeAttachmentList?>(null)}
+        var notice by androidx.compose.runtime.remember(detail){mutableStateOf("")}
+        OutlinedButton(enabled=!busy,onClick={
+            val device=nativeDeviceClient.currentId()
+            if(device!=null&&unlocked&&nativeApiActive&&nativeMailDetail===detail){
+                val generation=ordinaryReadGeneration.get()
+                busy=true;notice="";result=null
+                scope.launch{
+                    val r=withContext(Dispatchers.IO){nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${detail.mailboxId}/messages/${detail.id}/attachments")}
+                    if(!unlocked||ordinaryReadGeneration.get()!=generation||nativeMailDetail!==detail||nativeDeviceClient.currentId()!=device)return@launch
+                    busy=false
+                    if(r.status==401){rejectNativeReadAuthorization();return@launch}
+                    result=if(r.status==200)NativeAttachmentPolicy.list(r.value,detail.mailboxId,detail.id) else null
+                    notice=if(result==null)"附件服务暂不可用；未确认附件数量。" else ""
+                }
+            }
+        }){Text(if(busy)"查询附件…" else "查看附件")}
+        if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
+        result?.let{list->
+            if(!list.retained)Text("此邮件没有已保存的附件清单（历史邮件或存储未启用）。",style=MaterialTheme.typography.bodySmall)
+            else {
+                if(list.files.isEmpty())Text(if(list.omitted==0)"无附件" else "没有符合保存限制的附件")
+                if(list.omitted>0)Text("另有 ${list.omitted} 件未保存（大小或数量限制）",style=MaterialTheme.typography.bodySmall)
+                list.files.forEach{file->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){Text(file.name,maxLines=2);Text("${file.size} B",style=MaterialTheme.typography.labelSmall)}
+                        TextButton(onClick={saveNativeAttachment(detail,file)}){Text("保存")}
+                    }
+                }
+                Text("附件未经恶意软件扫描，不自动打开。",style=MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -6706,6 +6803,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        pendingAttachmentSave=null
         clearNativeCreateDraft()
         showAdminVerificationCenter=false
         nativeListValidator = null
