@@ -22,24 +22,33 @@ internal data class AdminVerificationItem(val realm:String,val id:String,val mai
 internal data class AdminVerificationFeed(val rows:List<AdminVerificationItem>,val scanned:Int,val unavailable:Int) {
     companion object {
         private val safeId=Regex("^[a-zA-Z0-9-]{8,64}$")
+        private val safeCode=Regex("^[A-Za-z0-9]{4,16}$")
+        private fun integer(value:JSONObject,key:String):Long? {
+            val number=value.opt(key) as? Number ?: return null
+            val d=number.toDouble()
+            return if(d.isFinite() && d >= 0 && d <= 8_640_000_000_000_000.0 && d % 1.0 == 0.0) d.toLong() else null
+        }
         fun parse(value:JSONObject?):AdminVerificationFeed? {
-            if(value==null || value.optInt("window_hours")!=24 || value.optInt("scan_limit_per_realm")!=30)return null
+            if(value==null || integer(value,"window_hours")!=24L || integer(value,"scan_limit_per_realm")!=30L)return null
             val items=value.optJSONArray("items")?:return null
-            val scanned=value.optInt("scanned",-1)
-            val unavailable=value.optInt("unavailable",-1)
-            if(scanned !in 0..60 || unavailable !in 0..scanned || items.length()>scanned-unavailable)return null
+            val scanCount=integer(value,"scanned")?:return null
+            val unreadable=integer(value,"unavailable")?:return null
+            if(scanCount !in 0L..60L || unreadable !in 0L..scanCount || items.length().toLong()>scanCount-unreadable)return null
+            val scanned=scanCount.toInt()
+            val unavailable=unreadable.toInt()
             val rows=mutableListOf<AdminVerificationItem>()
             val keys=mutableSetOf<String>()
             for(i in 0 until items.length()) {
                 val item=items.optJSONObject(i)?:return null
-                val realm=item.optString("realm")
-                val id=item.optString("id")
-                val mailbox=item.optString("mailbox_id")
-                val code=item.optString("code")
+                val realm=item.opt("realm") as? String ?:return null
+                val id=item.opt("id") as? String ?:return null
+                val mailbox=item.opt("mailbox_id") as? String ?:return null
+                val code=item.opt("code") as? String ?:return null
+                val received=integer(item,"received_at")?:return null
                 if(realm !in setOf("ordinary","private") || !safeId.matches(id)||!safeId.matches(mailbox)||
-                    MailCodeCandidate.find(code,"","")==null)return null
+                    !safeCode.matches(code))return null
                 val row=AdminVerificationItem(realm,id,mailbox,item.optString("mailbox_address").take(254),
-                    item.optString("sender").take(240),item.optString("subject").take(240),code,item.optLong("received_at"))
+                    item.optString("sender").take(240),item.optString("subject").take(240),code,received)
                 if(!keys.add(row.key))return null
                 rows.add(row)
             }
@@ -75,7 +84,13 @@ internal fun AdminVerificationCenterDialog(
     var query by remember { mutableStateOf("") }
     LaunchedEffect(refresh) {
         loading=true;feed=null;error=""
-        val response=withContext(Dispatchers.IO) { load() }
+        val response=try { withContext(Dispatchers.IO) { load() } }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){
+            if(!stillAuthorized()){onDismiss();return@LaunchedEffect}
+            error=t("验证码中心暂不可用，未显示旧结果。","驗證碼中心暫時無法使用，未顯示舊結果。","Verification center unavailable; stale results were not shown.")
+            loading=false;return@LaunchedEffect
+        }
         if(!stillAuthorized()){onDismiss();return@LaunchedEffect}
         if(response.status in listOf(401,403,423)){onUnauthorized();return@LaunchedEffect}
         feed=if(response.status==200) AdminVerificationFeed.parse(response.value) else null
@@ -131,7 +146,7 @@ internal fun AdminVerificationCenterDialog(
                                     Text(row.sender.ifBlank{t("未知发件人","未知寄件者","Unknown sender")},
                                         maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
                                     Text(row.address,style=MaterialTheme.typography.labelSmall)
-                                    Text(formatTime(row.time),style=MaterialTheme.typography.labelSmall)
+                                    Text((if(row.realm=="private")t("固定邮箱","固定信箱","Private") else t("临时邮箱","臨時信箱","Temporary"))+" · "+formatTime(row.time),style=MaterialTheme.typography.labelSmall)
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Text(row.code,modifier=Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
                                         TextButton(onClick={if(stillAuthorized())onCopy(row.code)else onDismiss()}) {

@@ -26,6 +26,20 @@ class AdminVerificationFeedTest {
         assertNull(AdminVerificationFeed.parse(payload(item("private")).put("unavailable",1)))
     }
 
+    @Test fun strictFeedTypesAndLeadingZeroPreservation() {
+        assertEquals("012345",AdminVerificationFeed.parse(payload(item("private").put("code","012345")))!!.rows.single().code)
+        assertEquals("AB12",AdminVerificationFeed.parse(payload(item("ordinary").put("code","AB12")))!!.rows.single().code)
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("code",123456))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("code","prefix 123456"))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("id",12345678))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("received_at","1000"))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("received_at",JSONObject.NULL))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("received_at",-1))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private").put("received_at",1.5))))
+        assertNull(AdminVerificationFeed.parse(payload(item("private")).put("scanned","1")))
+        assertNull(AdminVerificationFeed.parse(payload(item("private")).put("scanned",1.5)))
+    }
+
     @Test fun nativeClientAllowsOnlyExactReadOnlyVerificationRoute() {
         assertTrue(NativeAdminClient.allows("GET","/api/admin/verification-center"))
         assertFalse(NativeAdminClient.allows("POST","/api/admin/verification-center"))
