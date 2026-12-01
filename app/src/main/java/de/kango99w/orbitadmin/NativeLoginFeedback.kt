@@ -27,13 +27,19 @@ object NativeLoginFeedback {
             "本机 Android Keystore 密钥不可用，尚未向服务器发送登录请求。请检查系统锁屏和设备安全状态；不要反复输入密码。"
         code == "NATIVE_NETWORK_UNAVAILABLE" ->
             "原生 HTTPS 请求失败。请检查网络或系统时间；没有发放设备授权。"
+        status == 429 -> "服务器已限流（HTTP 429），请停止重复尝试。"
+        code == "NATIVE_NON_JSON_RESPONSE" ->
+            "服务器返回非 JSON 页面（HTTP $status），可能是安全验证页或网关异常；尚未确认设备授权，请勿反复提交密码。"
+        code == "NATIVE_RESPONSE_READ_FAILED" ->
+            "服务器响应读取失败（HTTP $status），尚未确认设备授权；请稍后重试。"
+        code == "NATIVE_LOGIN_CANCELLED" || code == "NATIVE_LOGIN_BINDING_REJECTED" ->
+            "本次登录已取消或授权结果不再有效，未接受新的设备绑定。"
         status == 400 -> "服务器拒绝原生登录请求格式（HTTP 400）；请核对客户端与接口版本。"
         status == 404 || status == 405 ->
             "服务器尚未提供当前版本的原生账号登录接口（HTTP $status）；不能通过重复登录修复。"
         status == 401 -> "普通账号认证未通过（HTTP 401）；管理员身份必须从独立入口验证。"
         status == 403 -> "原生设备证明或请求来源遭到拒绝（HTTP 403），未发放授权。"
         status == 409 -> "原生设备授权冲突（HTTP 409），请检查设备上限。"
-        status == 429 -> "服务器已限流（HTTP 429），请停止重复尝试。"
         status == 503 -> "原生登录服务暂不可用（HTTP 503），请检查生产部署。"
         else -> "普通账号绑定未完成（HTTP $status）；尚未获得设备授权。"
     }
