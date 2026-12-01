@@ -50,7 +50,7 @@ jobs:
         with:
           gradle-version: '8.13'
           cache-disabled: true
-      - name: Prepare Android SDK 36 
+      - name: Prepare Android SDK 36
         shell: bash
         run: |
           set -euo pipefail
@@ -154,7 +154,7 @@ jobs:
         with:
           name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: input
-      - name: Prepare Android SDK 36 
+      - name: Prepare Android SDK 36
         shell: bash
         run: |
           set -euo pipefail
@@ -246,6 +246,8 @@ jobs:
         env:
           EXPECTED_CONFIG: ${{ needs.build.outputs.config_digest }}
           EXPECTED_APK: ${{ needs.build.outputs.apk_digest }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           set -euo pipefail
           CONFIG_SHA="$(printf '%s\0' "$ORBIT_ENABLE_PRODUCTION_PUSH" "$ORBIT_PUSH_BACKEND_APPROVED" "$ORBIT_FIREBASE_APP_ID" "$ORBIT_FIREBASE_API_KEY" "$ORBIT_FIREBASE_SENDER_ID" "$ORBIT_FIREBASE_PROJECT_ID" | sha256sum | cut -d' ' -f1)"
@@ -253,7 +255,12 @@ jobs:
           test "$(sha256sum input/orbit-unsigned.apk | cut -d' ' -f1)" = "$EXPECTED_APK"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           TOOLS="$SDK_ROOT/build-tools/35.0.0"
-          test -x "$TOOLS/apksigner" && test -x "$TOOLS/zipalign"
+          test -x "$TOOLS/apksigner" && test -x "$TOOLS/zipalign" && test -x "$TOOLS/aapt"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          BADGING="$("$TOOLS/aapt" dump badging input/orbit-unsigned.apk)"
+          printf '%s\n' "$BADGING" | grep -F "package: name='de.kango99w.orbitadmin'"
+          printf '%s\n' "$BADGING" | grep -F "versionCode='$VERSION_CODE' versionName='$VERSION'"
           if "$TOOLS/apksigner" verify input/orbit-unsigned.apk >/dev/null 2>&1; then
             echo 'Build artifact is already signed; refuse'; exit 1
           fi
@@ -296,14 +303,14 @@ jobs:
           SRC="$RUNNER_TEMP/orbit-signed.apk"
           test -s "$SRC"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APK_SIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          APK_SIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
           test -x "$APK_SIGNER"
           test -n "$ORBIT_EXPECTED_CERT_SHA256" || { echo 'Missing pinned Production certificate'; exit 1; }
           case "$ORBIT_EXPECTED_CERT_SHA256" in *[!0-9a-fA-F]* ) echo 'Invalid certificate hex'; exit 1;; esac
           test "${#ORBIT_EXPECTED_CERT_SHA256}" -eq 64 || { echo 'Certificate pin must be 64 hex characters'; exit 1; }
           # Reject a mismatched package or version even if someone only changed
           # the archive name / Gradle version string without updating manifest.
-          AAPT="$(find "$SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
           test -x "$AAPT"
           test -n "$VERSION_CODE" || { echo 'Missing Android versionCode'; exit 1; }
           BADGING="$("$AAPT" dump badging "$SRC")"
@@ -332,7 +339,7 @@ jobs:
           Source commit: $GITHUB_SHA
           Build: release R8 minification and resource shrink.
           Cert SHA-256 (pinned Production): $ACTUAL_CERT
-          APK remains signed as built; ZIP -9 contains the exact same APK.
+          APK was signed in the isolated Production job; ZIP -9 contains the exact same signed APK.
           If this first Production certificate differs from an installed debug
           APK's certificate, direct upgrade is impossible. Back up device data
           before any intentional uninstall and new sign-in.
