@@ -382,6 +382,7 @@ class MainActivity : FragmentActivity() {
 
     private var webLoginInProgress by mutableStateOf(false)
     private var nativeSearchQuery by mutableStateOf("")
+    private var nativeCodesOnly by mutableStateOf(false)
     private var pendingNativeMessageId by mutableStateOf<String?>(null)
     private var nativeMailDetail by mutableStateOf<NativeMailDetail?>(null)
     private var nativeReadCommandUnavailable by mutableStateOf(false)
@@ -1383,6 +1384,7 @@ class MainActivity : FragmentActivity() {
                 showNativeMail = true
                 webLoginInProgress = false
                 nativeSearchQuery = ""
+                nativeCodesOnly = false
             }
             MailSection.ADMIN, MailSection.TRANSFER, MailSection.PRIVATE,
             MailSection.DECOR -> showNativeToolsPanel = true
@@ -2181,6 +2183,7 @@ class MainActivity : FragmentActivity() {
             nativeInbox = nativeInbox?.copy(currentId = id, currentAddress = item.address,
                 locked = item.isProtected, messages = emptyList())
             nativeSearchQuery=""
+            nativeCodesOnly=false
             pendingNativeMessageId = null
             nativeMailDetail = null
             showNativeMail = true
@@ -2384,9 +2387,11 @@ class MainActivity : FragmentActivity() {
         val query = nativeSearchQuery.trim()
         val mailboxes = if (query.isEmpty()) snapshot.mailboxes else
             snapshot.mailboxes.filter { it.address.contains(query,ignoreCase=true) }
-        val mails = if (query.isEmpty()) snapshot.messages else
-            snapshot.messages.filter { it.sender.contains(query,ignoreCase=true) ||
-                it.subject.contains(query,ignoreCase=true) }
+        val mails = androidx.compose.runtime.remember(snapshot.messages, query, nativeCodesOnly) {
+            snapshot.messages.filter {
+                NativeInboxFilter.matches(it.sender, it.subject, query, nativeCodesOnly)
+            }
+        }
         Column(modifier=Modifier.fillMaxSize()) {
             // Standard inbox layout: active account, search, summary, and
             // full-width tappable rows rather than multiple web-like panels.
@@ -2422,6 +2427,17 @@ class MainActivity : FragmentActivity() {
                 singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)
             )
+            if (!showMailboxes && !snapshot.locked) {
+                val traditional = MailCodeCandidate.isTraditionalChinese()
+                Column(modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+                    FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},
+                        label={Text(if(traditional) "疑似驗證碼郵件" else "疑似验证码邮件")})
+                    if (nativeCodesOnly) Text(
+                        if(traditional) "僅依主旨篩選，可能遺漏郵件。" else "仅按主题筛选，可能遗漏邮件。",
+                        style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Row(modifier=Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp,bottom=6.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Text(
@@ -6069,6 +6085,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        nativeSearchQuery = ""
+        nativeCodesOnly = false
         unlocked = false
         cancelWebFileSelection()
         pickerPending = false
