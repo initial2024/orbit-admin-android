@@ -44,7 +44,7 @@ fun AdminDomainManagement(
     var provider by remember { mutableStateOf("全部") }
     var order by remember { mutableStateOf("名称") }
     var shown by remember { mutableStateOf(25) }
-    val inventoryByName = inventory.associateBy { it.domain }
+    val inventoryByName = remember(inventory) { inventory.associateBy { it.domain } }
     Column(modifier=Modifier.fillMaxSize()) {
         OutlinedTextField(value=search,onValueChange={setSearch(it.take(100))},
             label={Text("搜索域名、来源、注册商、DNS")},singleLine=true,
@@ -89,7 +89,7 @@ fun AdminDomainManagement(
                 }
         }
         val q=search.trim()
-        val matching=rows.filter { item ->
+        val matching=remember(rows, q, source, state, provider, inventoryByName) { rows.filter { item ->
             val inv=inventoryByName[item.domain]
             (q.isBlank()||listOf(item.domain,item.source,item.ingress,
                 inv?.registrar.orEmpty(),inv?.dnsProvider.orEmpty(),
@@ -99,10 +99,12 @@ fun AdminDomainManagement(
             (state=="全部"||item.state==state) &&
             (provider=="全部"||inv?.registrar==provider||inv?.dnsProvider==provider)
         }
-        val filtered=when(order) {
+        }
+        val filtered=remember(matching, order) { when(order) {
             "状态"->matching.sortedWith(compareBy<AdminManagedDomain>{it.state}.thenBy{it.domain})
             "来源"->matching.sortedWith(compareBy<AdminManagedDomain>{it.source}.thenBy{it.domain})
             else->matching.sortedWith(compareBy<AdminManagedDomain>{it.domain}.thenBy{it.source})
+        }
         }
         val mailboxRegistry=rows.count {
             "管理员邮箱" in it.sources || "临时邮箱" in it.sources
@@ -125,7 +127,7 @@ fun AdminDomainManagement(
             if(filtered.isEmpty()&&!busy) item {
                 Text("没有匹配的域名，请清除搜索或筛选。",modifier=Modifier.padding(14.dp))
             }
-            items(filtered.take(shown)) { item ->
+            items(filtered.take(shown),key={it.domain}) { item ->
                 val evidence=inventoryByName[item.domain]
                 AdminSummaryCard(glyph=item.domain.take(1).uppercase(),
                     primary=item.domain,
@@ -182,8 +184,8 @@ fun AdminAddressRecords(
             if(source!="全部"||state!="全部")
                 TextButton(onClick={setSource("全部");setState("全部")}){Text("清空筛选")}
         }
-        val base=AdminRecordFilters.addresses(rows,search,source,
-            if(state=="可激活")"全部" else state)
+        val base=remember(rows, search, source, state) { AdminRecordFilters.addresses(rows,search,source,
+            if(state=="可激活")"全部" else state) }
         val filtered=if(state=="可激活"||activationOnly)base.filter {
             AdminMailboxActivationPolicy.forRecord(it,allowedDomains,activeMailboxes)!=null
         } else base
@@ -199,7 +201,7 @@ fun AdminAddressRecords(
                 Text("没有可恢复的邮箱或匹配记录。未验证的域名不允许一键激活。",
                     modifier=Modifier.padding(14.dp))
             }
-            items(filtered.take(shown),key={it.address}) { item ->
+            items(filtered.distinct().take(shown),key={it.presentationKey()}) { item ->
                 val live=activeMailboxes.firstOrNull {
                     !it.privateMailbox && it.status=="active" &&
                     it.expiresAt>System.currentTimeMillis() &&
