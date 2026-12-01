@@ -2188,7 +2188,10 @@ class MainActivity : FragmentActivity() {
                 }
             }
             HorizontalDivider()
-            if (detail.possibleCode.isNotBlank()) {
+            val codeCandidate = androidx.compose.runtime.remember(detail.possibleCode, detail.subject, detail.textBody) {
+                MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.textBody)
+            }
+            if (codeCandidate != null) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -2196,14 +2199,14 @@ class MainActivity : FragmentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("识别到的验证码", style = MaterialTheme.typography.labelMedium)
-                            Text(detail.possibleCode, style = MaterialTheme.typography.headlineMedium)
+                            Text(if (codeCandidate.local) "本机识别的候选验证码" else "邮件候选验证码", style = MaterialTheme.typography.labelMedium)
+                            Text(codeCandidate.value, style = MaterialTheme.typography.headlineMedium)
                         }
                         TextButton(onClick = {
                             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
                                 as ClipboardManager
                             clipboard.setPrimaryClip(
-                                ClipData.newPlainText("验证码", detail.possibleCode).apply {
+                                ClipData.newPlainText("验证码", codeCandidate.value).apply {
                                     description.extras = android.os.PersistableBundle().apply {
                                         putBoolean("android.content.extra.IS_SENSITIVE", true)
                                     }
@@ -2219,7 +2222,7 @@ class MainActivity : FragmentActivity() {
                 plainText=detail.textBody,
                 htmlBody=detail.htmlBody,
                 safeLinks=detail.safeLinks,
-                possibleCode=detail.possibleCode
+                possibleCode=codeCandidate?.value.orEmpty()
             )
             OutlinedButton(onClick={showNativeMail=false}) {
                 Text("尚未原生支持的附件或高级内容（手动打开网站）")
@@ -5010,14 +5013,25 @@ class MainActivity : FragmentActivity() {
                         Text(formatNativeMessageTime(detail.time),
                             style=MaterialTheme.typography.labelSmall)
                         HorizontalDivider()
-                        if (detail.possibleCode.matches(Regex("^[A-Za-z0-9-]{4,16}$")))
+                        val codeCandidate = androidx.compose.runtime.remember(detail.possibleCode, detail.subject, detail.text, detail.htmlText) {
+                            MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.text.ifBlank { detail.htmlText })
+                        }
+                        if (codeCandidate != null)
                             Card(modifier=Modifier.fillMaxWidth()) {
                                 Column(modifier=Modifier.padding(14.dp)) {
-                                    Text("可能的验证码",style=MaterialTheme.typography.labelSmall)
+                                    Text(if (codeCandidate.local) "本机识别的候选验证码" else "邮件候选验证码",style=MaterialTheme.typography.labelSmall)
                                     SelectionContainer {
-                                        Text(detail.possibleCode,
+                                        Text(codeCandidate.value,
                                             style=MaterialTheme.typography.headlineMedium)
                                     }
+                                    TextButton(onClick = {
+                                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("验证码", codeCandidate.value).apply {
+                                            description.extras = android.os.PersistableBundle().apply {
+                                                putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                            }
+                                        })
+                                    }) { Text("复制") }
                                 }
                             }
                         NativeMailReadingContent(
@@ -5025,7 +5039,7 @@ class MainActivity : FragmentActivity() {
                             plainText=detail.text.ifBlank{detail.htmlText},
                             htmlBody=detail.htmlBody,
                             safeLinks=detail.safeLinks,
-                            possibleCode=detail.possibleCode
+                            possibleCode=codeCandidate?.value.orEmpty()
                         )
                     }
                 } else if (adminSelectedMessageId != null) {
