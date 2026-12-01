@@ -5630,7 +5630,7 @@ class MainActivity : FragmentActivity() {
                 text = {
                     Text("将清除本 APK 中所有网站页面（含管理员）的 Cookie 和网站存储。"
                         + "普通账号的 Android Keystore 原生设备授权保留，不会重新绑定。"
-                        + "网站服务器会话与可信设备授权并未撤销；需要时请在各自安全中心单独撤销。")
+                        + "同时清除本机管理员可信设备凭据，下次可能需要 2FA。服务器授权并未撤销；需在安全中心单独撤销。")
                 },
                 confirmButton = {
                     TextButton(onClick = ::clearLocalSession) { Text("清除并锁定") }
@@ -5923,6 +5923,9 @@ class MainActivity : FragmentActivity() {
         privateMailBusy = false
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
+        // Explicit local data erasure also forgets the native-only admin trust token.
+        // Normal biometric locking still preserves the trusted-device credential.
+        nativeAdminClient.clearNativeTrustedDevice()
         glyphGeneration.incrementAndGet()
         glyphClient.invalidate()
         glyphSnapshot = null
@@ -5965,7 +5968,7 @@ class MainActivity : FragmentActivity() {
                     web.loadUrl(scope.address ?: MailSection.INBOX.address!!)
                 }
                 nativeInbox = null
-                message = "网站 Cookie 与页面存储已清除；原生账号设备授权仍保留，管理员网站需重新登录。"
+                message = "网站数据与本机管理员可信凭据已清除；普通原生设备授权保留，管理员需重新登录。"
             }
         }
         lock()
