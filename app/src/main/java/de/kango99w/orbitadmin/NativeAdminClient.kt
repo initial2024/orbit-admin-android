@@ -49,6 +49,8 @@ class NativeAdminClient(context: Context) {
             "^/api/admin/(?:pieterj-mail|ordinary-inbox)/mailboxes/$UUID/messages(?:/$UUID)?$"
         )
         private val PRIVATE_MESSAGE = Regex("^/api/admin/pieterj-mail/messages/$UUID$")
+        private val QR_IMAGES = Regex("^/api/admin/(?:pieterj-mail|ordinary-inbox)/mailboxes/$UUID/messages/$UUID/qr-images$")
+        private val ORDINARY_MESSAGE = Regex("^/api/admin/ordinary-inbox/mailboxes/$UUID/messages/$UUID$")
         private val EXTERNAL_EMAIL_DETAIL = Regex("^/api/admin/external-emails/$UUID$")
         private val PRIVATE_MAILBOX = Regex("^/api/admin/pieterj-mail/mailboxes/$UUID$")
         private val ORDINARY_RENEW = Regex("^/api/admin/ordinary-inbox/mailboxes/$UUID/renew$")
@@ -95,7 +97,7 @@ class NativeAdminClient(context: Context) {
                     it == '\n' || it == '\r' }) return false
             return when (method) {
                 "GET" -> path in GET_PATHS || MAILBOX_MESSAGES.matches(path) ||
-                    PRIVATE_MESSAGE.matches(path) || EXTERNAL_EMAIL_DETAIL.matches(path)
+                    PRIVATE_MESSAGE.matches(path) || QR_IMAGES.matches(path) || EXTERNAL_EMAIL_DETAIL.matches(path)
                 "POST" -> path in POST_PATHS || ORDINARY_RENEW.matches(path) ||
                     REGISTERED_REVIVE.matches(path) ||
                     TRUSTED_REVOKE.matches(path)
@@ -191,6 +193,8 @@ class NativeAdminClient(context: Context) {
             connection.readTimeout = 10_000
             connection.requestMethod = method
             connection.setRequestProperty("Accept", "application/json")
+            if (method == "GET" && (PRIVATE_MESSAGE.matches(path) || ORDINARY_MESSAGE.matches(path)))
+                connection.setRequestProperty("X-Orbit-Defer-QR", "1")
             // The Worker binds native trusted-device rotation to the exact UA.
             connection.setRequestProperty("User-Agent",
                 NativeAdminTrustedCookieStore.NATIVE_USER_AGENT)
@@ -243,8 +247,11 @@ class NativeAdminClient(context: Context) {
                 while (true) {
                     val n = input.read(chunk)
                     if (n < 0) break
-                    val maxResponse = if(path=="/api/admin/account-registry/registrations?limit=500")
-                        1_048_576 else 262_144
+                    val maxResponse = when {
+                        method == "GET" && QR_IMAGES.matches(path) -> 1_100_000
+                        path == "/api/admin/account-registry/registrations?limit=500" -> 1_048_576
+                        else -> 262_144
+                    }
                     if (output.size() + n > maxResponse)
                         return Reply(503, null, "ADMIN_NATIVE_RESPONSE_TOO_LARGE")
                     output.write(chunk, 0, n)
