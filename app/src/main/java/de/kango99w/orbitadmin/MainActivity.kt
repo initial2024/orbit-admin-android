@@ -392,6 +392,7 @@ class MainActivity : FragmentActivity() {
     private var workspace by mutableStateOf(MailWorkspace.ORDINARY)
     // Only a presentation preference. Never treat the stored value as admin authorization.
     private val workspacePrefs by lazy { getSharedPreferences("orbit_workspace_v1",MODE_PRIVATE) }
+    private var resumeOrbitEntry by mutableStateOf(false)
     private val adminRestoreGeneration=AtomicLong(0)
     private var adminRestoreChecking by mutableStateOf(false)
     // These timestamps only live in this Activity's RAM. Never persist them as
@@ -479,6 +480,8 @@ class MainActivity : FragmentActivity() {
     private var lastNativeSnapshotRequestAtMs = 0L
 
     private lateinit var biometricPrompt: BiometricPrompt
+    private var initialUnlockPending = false
+    private var unlockPromptActive by mutableStateOf(false)
 
     // Native SAF picker is local-only until a first-party, account-authorized,
     // client-side encrypted file transfer protocol is accepted and deployed.
@@ -620,6 +623,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initialUnlockPending = savedInstanceState == null
+        resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         createNotificationChannel()
         avenqirAutoCheck = avenqirStatusPrefs.getBoolean("enabled", false)
@@ -643,6 +648,7 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    unlockPromptActive = false
                     unlocked = true
                     message = ""
                     refreshAvenqirPublicStatus()
@@ -678,6 +684,10 @@ class MainActivity : FragmentActivity() {
                         restoreWorkspaceAfterUnlock()
                         tryRegisterPush()
                     }
+                    if (showProductChooser && resumeOrbitEntry &&
+                        workspacePrefs.getString("last_product", "") == "orbit") {
+                        selectOrbitMail()
+                    }
                     deferredFileUris?.let { selection ->
                         val callback = pendingFileCallback
                         deferredFileUris = null
@@ -687,6 +697,7 @@ class MainActivity : FragmentActivity() {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    unlockPromptActive = false
                     unlocked = false
                     message = "未解锁：请重新验证设备身份。"
                 }
@@ -713,6 +724,7 @@ class MainActivity : FragmentActivity() {
     private fun selectOrbitMail() {
         if (!unlocked) return
         showProductChooser = false
+        workspacePrefs.edit().putString("last_product", "orbit").apply()
         browser?.resumeTimers()
         browser?.onResume()
         restoreWorkspaceAfterUnlock() // Retains server admin/session verification.
@@ -722,6 +734,7 @@ class MainActivity : FragmentActivity() {
     private fun selectAvenqir() {
         if (!unlocked) return
         // AVENQIR never triggers ordinary/admin account restoration.
+        workspacePrefs.edit().remove("last_product").apply()
         showProductChooser = true
         openAvenqirTools()
     }
@@ -828,11 +841,22 @@ class MainActivity : FragmentActivity() {
             Text("两项服务独立登录，互不共享账号数据",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = resumeOrbitEntry, onCheckedChange = ::setResumeOrbitEntry)
+                Text("下次验证后直接进入 Orbit Mail", style = MaterialTheme.typography.bodySmall)
+            }
             TextButton(onClick = ::lock) { Text("立即锁定") }
         }
     }
 
+    private fun setResumeOrbitEntry(enabled: Boolean) {
+        resumeOrbitEntry = enabled
+        workspacePrefs.edit().putBoolean("resume_orbit_entry", enabled).apply()
+    }
+
     private fun requestUnlock() {
+        if (unlocked || unlockPromptActive || isFinishing || isDestroyed) return
+        initialUnlockPending = false
         val available = BiometricManager.from(this).canAuthenticate(authenticators)
         if (available != BiometricManager.BIOMETRIC_SUCCESS) {
             message = "当前设备尚不能安全验证身份。请先设置屏幕锁定。"
@@ -843,7 +867,13 @@ class MainActivity : FragmentActivity() {
             .setSubtitle("指纹、其他强生物识别或设备锁屏凭据")
             .setAllowedAuthenticators(authenticators)
             .build()
-        biometricPrompt.authenticate(prompt)
+        unlockPromptActive = true
+        try {
+            biometricPrompt.authenticate(prompt)
+        } catch (_: IllegalStateException) {
+            unlockPromptActive = false
+            message = "暂时无法打开系统验证，请重试。"
+        }
     }
 
     /** On first use, probe the FIRST-PARTY admin session before choosing UI.
@@ -918,7 +948,7 @@ class MainActivity : FragmentActivity() {
             Spacer(modifier = Modifier.padding(8.dp))
             Text("本机解锁不代替网站的账号密码和双重验证。")
             Spacer(modifier = Modifier.padding(10.dp))
-            Button(onClick = ::requestUnlock) { Text("使用指纹 / 锁屏密码解锁") }
+            Button(onClick = ::requestUnlock, enabled = !unlockPromptActive) { Text("使用指纹 / 锁屏密码解锁") }
             OutlinedButton(onClick = {
                 try {
                     startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
@@ -5740,6 +5770,10 @@ class MainActivity : FragmentActivity() {
                                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            TextButton(onClick = {
+                                setResumeOrbitEntry(false)
+                                lock()
+                            }) { Text("入口") }
                             TextButton(onClick={openSection(MailSection.SETTINGS)}) {
                                 Icon(painterResource(R.drawable.ic_settings),
                                     contentDescription="应用设置")
@@ -6473,6 +6507,12 @@ class MainActivity : FragmentActivity() {
         // Leaving through the trusted Android document picker is not a new login,
         // unless the device was locked or the bounded return window has expired.
         if (pickerPending && !pickerReturnAllowed()) lock()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        // Once per fresh Activity launch; never automatically reprompt after cancellation.
+        if (initialUnlockPending && !unlocked) requestUnlock()
     }
 
     override fun onResume() {
