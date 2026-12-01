@@ -254,6 +254,7 @@ class MainActivity : FragmentActivity() {
     private var adminPasskeyAvailability by mutableStateOf("尚未核验通行密钥服务")
     private var adminPasskeyBusy by mutableStateOf(false)
     private var adminPasskeyNotice by mutableStateOf("")
+    private var adminPasskeyReauthAction by mutableStateOf("")
     private var adminPasskeySheetAtMs=0L
     private val adminPasskeyGeneration=AtomicLong(0)
     private fun hasPasskeySheet():Boolean {
@@ -1410,6 +1411,7 @@ class MainActivity : FragmentActivity() {
             adminPasskeyBusy=false
             adminPasskeySheetAtMs=0L
             adminPasskeyAvailability="尚未核验通行密钥服务"
+            adminPasskeyReauthAction=""
             // Leaving admin is a presentation change, not server logout.
             // Clear all in-memory privileged rows; a return requires checking
             // the still-valid independent admin session via /api/admin/status.
@@ -3683,7 +3685,7 @@ class MainActivity : FragmentActivity() {
 
     /** No private key or raw biometric data enters the APK or its cache.
      * Registration requires an authenticated admin session; sign-in does not. */
-    private fun beginNativeAdminPasskey(registration:Boolean) {
+    private fun beginNativeAdminPasskey(registration:Boolean, reauth:JSONObject=JSONObject()) {
         val enabled=if(registration)adminPasskeyCapability?.registration==true
             else adminPasskeyCapability?.signIn==true
         if(!enabled || !unlocked || workspace!=MailWorkspace.ADMIN ||
@@ -3696,7 +3698,8 @@ class MainActivity : FragmentActivity() {
         adminPasskeyBusy=true
         adminPasskeyNotice=""
         adminReadIo.execute {
-            val response=nativeAdminClient.post(prefix+"/options",JSONObject(),epoch)
+            val response=try { nativeAdminClient.post(prefix+"/options",reauth,epoch) }
+                finally { reauth.remove("current_password"); reauth.remove("current_totp") }
             val challenge=if(response.status==200)
                 NativeAdminPasskeyGateway.Challenge.parse(response.value,registration)
                 else null
@@ -3747,6 +3750,54 @@ class MainActivity : FragmentActivity() {
                 }
                 if(registration) nativeAdminPasskeys.register(challenge,callback)
                 else nativeAdminPasskeys.signIn(challenge,callback)
+            }
+        }
+    }
+
+    @Composable
+    private fun NativePasskeyReauthDialog() {
+        val action=adminPasskeyReauthAction
+        var password by androidx.compose.runtime.remember(action) { mutableStateOf("") }
+        var totp by androidx.compose.runtime.remember(action) { mutableStateOf("") }
+        fun dismiss() { password="";totp="";adminPasskeyReauthAction="" }
+        AlertDialog(onDismissRequest={dismiss()},
+            title={Text(if(action=="revoke") "撤销所有通行密钥" else "安全登记通行密钥")},
+            text={
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text(if(action=="revoke") "撤销后管理员会话将退出，需要重新登录。"
+                        else "请再次输入管理员密码和当前动态码。二者只用于本次服务端校验，不保存。")
+                    OutlinedTextField(value=password,onValueChange={password=it.take(128)},
+                        label={Text("当前管理员密码")},singleLine=true,
+                        visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(value=totp,onValueChange={totp=it.filter { ch->ch in '0'..'9' }.take(6)},
+                        label={Text("当前 2FA 动态码")},singleLine=true)
+                }
+            },confirmButton={TextButton(enabled=password.isNotBlank()&&totp.length==6,onClick={
+                val payload=JSONObject().put("current_password",password).put("current_totp",totp)
+                dismiss()
+                if(action=="register") beginNativeAdminPasskey(true,payload)
+                else revokeNativeAdminPasskeys(payload)
+            }) { Text("确认") }},
+            dismissButton={TextButton(onClick={dismiss()}){Text("取消")}})
+    }
+
+    private fun revokeNativeAdminPasskeys(payload:JSONObject) {
+        if(!unlocked || workspace!=MailWorkspace.ADMIN || !adminAuthenticated ||
+            adminPasskeyCapability?.registration!=true || adminBusy || adminPasskeyBusy) return
+        val generation=adminPasskeyGeneration.incrementAndGet()
+        val epoch=nativeAdminClient.requestEpoch()
+        adminPasskeyBusy=true
+        adminReadIo.execute {
+            val response=try { nativeAdminClient.post("/api/admin/passkeys/revoke-all",payload,epoch) }
+                finally { payload.remove("current_password");payload.remove("current_totp") }
+            runOnUiThread {
+                if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyGeneration.get()!=generation)
+                    return@runOnUiThread
+                adminPasskeyBusy=false
+                if(response.status==200 && response.value?.optBoolean("revoked")==true) {
+                    lock()
+                    message="所有通行密钥已撤销，请重新登录管理员账号。"
+                } else adminPasskeyNotice="撤销未完成（HTTP ${response.status}）；请重新核验。"
             }
         }
     }
@@ -5082,15 +5133,19 @@ class MainActivity : FragmentActivity() {
             }
             if(adminPane=="security" && adminPasskeyCapability?.registration==true) {
                 OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
-                    onClick={beginNativeAdminPasskey(true)},
+                    onClick={adminPasskeyReauthAction="register"},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp)) {
                     Text(if(adminPasskeyBusy)"正在登记通行密钥…" else
                         "为管理员账号创建通行密钥")
                 }
+                TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
+                    onClick={adminPasskeyReauthAction="revoke"}) { Text("撤销全部通行密钥") }
                 if(adminPasskeyNotice.isNotBlank())
                     Text(adminPasskeyNotice,modifier=Modifier.padding(14.dp),
                         style=MaterialTheme.typography.bodySmall)
             }
+            if(adminPane=="security" && adminPasskeyReauthAction.isNotBlank())
+                NativePasskeyReauthDialog()
             when (adminPane) {
                 "domains" -> AdminDomainManagement(
                     rows=AdminDomainInventoryModels.combine(
@@ -6535,6 +6590,7 @@ class MainActivity : FragmentActivity() {
         adminPasskeyBusy=false
         adminPasskeySheetAtMs=0L
         adminPasskeyAvailability="尚未核验通行密钥服务"
+            adminPasskeyReauthAction=""
         // An explicit lock, logout or failure must never preserve fast return.
         // onStop() may install a new short-lived ticket AFTER scrubbing state.
         adminFastResumeBackgroundAtMs = 0L
