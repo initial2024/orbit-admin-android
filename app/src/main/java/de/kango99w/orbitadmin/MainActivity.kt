@@ -2711,7 +2711,7 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.labelSmall,
                         color=MaterialTheme.colorScheme.primary)
                 }
-                TextButton(onClick={
+                TextButton(enabled=!nativeApiLoading && !snapshot.busy,onClick={
                     if (nativeDeviceClient.isBound()) refreshNativeApi()
                     else sendNativeMailboxCommand("refresh")
                 }) {
@@ -2851,45 +2851,13 @@ class MainActivity : FragmentActivity() {
                     verticalArrangement=Arrangement.spacedBy(6.dp)
                 ) {
                     items(mails,key={it.id},contentType={ "mail" }) { mail ->
-                        Card(
-                            modifier=Modifier.fillMaxWidth()
-                                .clickable { openNativeMessage(mail.id) },
-                            shape=RoundedCornerShape(18.dp),
-                            colors=CardDefaults.cardColors(
-                                containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))
-                        ) {
-                            Row(modifier=Modifier.fillMaxWidth()
-                                .padding(horizontal=14.dp,vertical=14.dp),
-                                verticalAlignment=Alignment.CenterVertically) {
-                                MailAvatar(mail.sender,44)
-                                Spacer(Modifier.padding(horizontal=7.dp))
-                                Column(modifier=Modifier.weight(1f),
-                                    verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    Row(modifier=Modifier.fillMaxWidth(),
-                                        horizontalArrangement=Arrangement.SpaceBetween) {
-                                        Text(mail.sender.ifBlank{"未知发件人"},maxLines=1,
-                                            style=MaterialTheme.typography.titleSmall,
-                                            modifier=Modifier.weight(1f))
-                                        Text(mail.receivedAt.take(16),
-                                            style=MaterialTheme.typography.labelSmall,
-                                            color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text(mail.subject.ifBlank{"（无主题）"},maxLines=2,
-                                        style=MaterialTheme.typography.bodyMedium)
-                                    if (NativeInboxFilter.matches(mail.sender,mail.subject,"",true)) {
-                                        Surface(shape=RoundedCornerShape(10.dp),
-                                            color=MaterialTheme.colorScheme.secondaryContainer) {
-                                            Text(if(MailCodeCandidate.isTraditionalChinese()) "疑似驗證郵件" else "疑似验证邮件",
-                                                modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp),
-                                                style=MaterialTheme.typography.labelSmall,
-                                                color=MaterialTheme.colorScheme.onSecondaryContainer)
-                                        }
-                                    }
-                                }
-                                Text("›",style=MaterialTheme.typography.titleLarge,
-                                    color=MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                        OrbitInboxMailRow(sender=mail.sender,subject=mail.subject,
+                            receivedAt=mail.receivedAt,unread=null,
+                            possibleCode=NativeInboxFilter.matches(mail.sender,mail.subject,"",true),
+                            historical=!snapshot.nativeReadSupported,
+                            enabled=snapshot.nativeReadSupported,
+                            onOpen={openNativeMessage(mail.id)},
+                            avatar={MailAvatar(mail.sender,42)})
                     }
                 }
             }
@@ -5651,9 +5619,12 @@ class MainActivity : FragmentActivity() {
                     }
                 } else {
                     val query=adminSearchQuery.trim()
-                    val messages=if (query.isBlank()) adminMessages else
-                        adminMessages.filter { it.subject.contains(query,ignoreCase=true) ||
-                            it.sender.contains(query,ignoreCase=true) }
+                    var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
+                    val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly) {
+                        adminMessages.filter { (!unreadOnly || !it.read) &&
+                            (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
+                                it.sender.contains(query,ignoreCase=true)) }
+                    }
                     OutlinedTextField(value=adminSearchQuery,
                         onValueChange={adminSearchQuery=it.take(70)},
                         label={Text("搜索发件人或主题")},
@@ -5661,9 +5632,15 @@ class MainActivity : FragmentActivity() {
                         modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=7.dp))
                     Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
                         verticalAlignment=Alignment.CenterVertically) {
-                        Text("邮件 · ${messages.size} / ${adminMessages.size}",
-                            modifier=Modifier.weight(1f),
-                            style=MaterialTheme.typography.labelLarge)
+                        Column(modifier=Modifier.weight(1f)) {
+                            Text("邮件 · ${messages.size} / ${adminMessages.size}",
+                                style=MaterialTheme.typography.labelLarge)
+                            Text("未读 · ${adminMessages.count{!it.read}}",
+                                style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},
+                            label={Text("未读")})
                         TextButton(enabled=!adminBusy,
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
@@ -5676,6 +5653,7 @@ class MainActivity : FragmentActivity() {
                     if(messages.isEmpty() && !adminBusy) {
                         Text(when {
                             !adminMessagesLoaded -> "邮件列表尚未验证，不能判定为空邮箱。"
+                            unreadOnly && adminMessages.isNotEmpty() -> "没有匹配的未读邮件，可关闭未读筛选。"
                             adminMessages.isNotEmpty() -> "搜索过滤了当前邮件，请清除搜索词。"
                             selected.messageCount>0 ->
                                 "服务器邮箱统计为 "+selected.messageCount+
@@ -5690,43 +5668,13 @@ class MainActivity : FragmentActivity() {
                         verticalArrangement=Arrangement.spacedBy(8.dp)
                     ) {
                         items(messages.distinctBy { it.id },key={it.id},contentType={ "mail" }) { item ->
-                            Card(
-                                modifier=Modifier.fillMaxWidth()
-                                    .clickable(enabled=adminAuthenticated) {
-                                        openNativeAdminMessage(item.id)
-                                    },
-                                shape=RoundedCornerShape(18.dp),
-                                colors=CardDefaults.cardColors(
-                                    containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))
-                            ) {
-                                Row(modifier=Modifier.fillMaxWidth()
-                                    .padding(horizontal=14.dp,vertical=14.dp),
-                                    verticalAlignment=Alignment.CenterVertically) {
-                                    MailAvatar(item.sender,44)
-                                    Spacer(Modifier.padding(horizontal=7.dp))
-                                    Column(modifier=Modifier.weight(1f),
-                                        verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                                        Row(verticalAlignment=Alignment.CenterVertically) {
-                                            Text(item.sender.ifBlank{"未知发件人"},maxLines=1,
-                                                style=if(item.read) MaterialTheme.typography.bodyMedium
-                                                else MaterialTheme.typography.titleSmall,
-                                                modifier=Modifier.weight(1f))
-                                            if(!item.read) {
-                                                Box(Modifier.size(8.dp)
-                                                    .background(MaterialTheme.colorScheme.primary,CircleShape))
-                                            }
-                                        }
-                                        Text(item.subject.ifBlank{"（无主题）"},maxLines=2,
-                                            style=MaterialTheme.typography.bodyMedium)
-                                        Text(formatNativeMessageTime(item.time),
-                                            style=MaterialTheme.typography.labelSmall,
-                                            color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Spacer(Modifier.padding(horizontal=4.dp))
-                                    Text("›",style=MaterialTheme.typography.titleLarge,
-                                        color=MaterialTheme.colorScheme.primary)
-                                }
-                            }
+                            OrbitInboxMailRow(sender=item.sender,subject=item.subject,
+                                receivedAt=formatNativeMessageTime(item.time),unread=!item.read,
+                                possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
+                                historical=!adminMessagesLoaded,
+                                enabled=adminAuthenticated && adminMessagesLoaded && !adminInboxLoading,
+                                onOpen={openNativeAdminMessage(item.id)},
+                                avatar={MailAvatar(item.sender,42)})
                         }
                     }
                 }

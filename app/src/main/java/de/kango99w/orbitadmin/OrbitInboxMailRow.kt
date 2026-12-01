@@ -1,0 +1,71 @@
+package de.kango99w.orbitadmin
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/** Shared native mail presentation only. Caller owns read permission and navigation.
+ * null unread means the ordinary read-only API did not supply a read state. */
+@Composable
+internal fun OrbitInboxMailRow(
+    sender:String, subject:String, receivedAt:String,
+    unread:Boolean?, possibleCode:Boolean, historical:Boolean=false,
+    enabled:Boolean=true, onOpen:()->Unit, avatar:@Composable ()->Unit
+) {
+    val palette=MaterialTheme.colorScheme
+    val traditional=MailCodeCandidate.isTraditionalChinese()
+    val shape=RoundedCornerShape(17.dp)
+    Surface(
+        modifier=Modifier.fillMaxWidth().clip(shape)
+            .clickable(enabled=enabled,role=Role.Button,onClick=onOpen),
+        shape=shape,
+        color=if(unread==true)palette.primaryContainer.copy(alpha=0.32f)
+            else palette.surfaceVariant.copy(alpha=0.36f)
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min=84.dp).padding(horizontal=12.dp,vertical=10.dp),
+            horizontalArrangement=Arrangement.spacedBy(11.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            avatar()
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(sender.ifBlank{if(traditional)"未知寄件者" else "未知发件人"},
+                        modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        style=if(unread==true||unread==null)MaterialTheme.typography.titleSmall
+                            else MaterialTheme.typography.bodyMedium)
+                    if(unread==true) Surface(shape=CircleShape,color=palette.primary) {
+                        Text(if(traditional)"未讀" else "未读",Modifier.padding(horizontal=6.dp,vertical=2.dp),
+                            style=MaterialTheme.typography.labelSmall,color=palette.onPrimary)
+                    }
+                }
+                Text(subject.ifBlank{if(traditional)"（無主旨）" else "（无主题）"},
+                    maxLines=2,overflow=TextOverflow.Ellipsis,
+                    style=if(unread==true)MaterialTheme.typography.titleSmall
+                        else MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(receivedAt,modifier=Modifier.weight(1f),maxLines=1,
+                        overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,
+                        color=palette.onSurfaceVariant)
+                    if(possibleCode && !historical) Surface(shape=RoundedCornerShape(8.dp),
+                        color=palette.secondaryContainer) {
+                        Text(if(traditional)"疑似驗證" else "疑似验证",
+                            Modifier.padding(horizontal=6.dp,vertical=3.dp),
+                            style=MaterialTheme.typography.labelSmall,color=palette.onSecondaryContainer)
+                    }
+                    if(historical)Text(if(traditional)"未核驗" else "未核验",
+                        style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
