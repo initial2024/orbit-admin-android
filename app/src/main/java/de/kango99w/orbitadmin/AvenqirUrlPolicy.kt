@@ -18,6 +18,24 @@ object AvenqirUrlPolicy {
         false
     }
 
+    /** Only exact authenticated backup endpoints, never path/query lookalikes. */
+    fun isBackupExport(url: String): Boolean {
+        if (!isFirstParty(url)) return false
+        return try {
+            val uri = URI(url)
+            uri.rawPath in setOf("/admin.php", "/feedback-admin.php") &&
+                uri.rawFragment == null &&
+                uri.rawQuery.orEmpty().split('&').any { part ->
+                    val key = part.substringBefore('=')
+                    val value = part.substringAfter('=', "")
+                    key == "export" || value == "export" || value == "export_json" ||
+                        value == "export_backup" || value == "backup_export"
+                }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun isExternalHttps(url: String): Boolean = try {
         val uri = URI(url)
         uri.scheme.equals("https", ignoreCase = true) &&
