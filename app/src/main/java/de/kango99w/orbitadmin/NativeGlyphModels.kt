@@ -38,11 +38,11 @@ object NativeGlyphModels {
         val catalog = status.optJSONArray("catalog")
         val catalogItems=(0 until minOf(catalog?.length() ?: 0, 130)).mapNotNull {
             catalog?.optJSONObject(it)?.let { item -> glyph(item) }
-        }
+        }.distinctBy { it.id }
         val shop = status.optJSONObject("shop")?.optJSONArray("items")
         val shopItems=(0 until minOf(shop?.length() ?: 0, 12)).mapNotNull {
             shop?.optJSONObject(it)?.let { row -> glyph(row,row.optInt("price_points",0)) }
-        }
+        }.distinctBy { it.id }
         val equipped = status.optJSONObject("equipped_glyph")?.let { glyph(it) }
         val collection=status.optJSONObject("collection")
         val extras = arrayListOf<String>()
