@@ -62,7 +62,7 @@ object NativeInboxPolicy {
         if (raw.isNullOrBlank() || raw.length > 20_000) return null
         return try {
             val obj = JSONObject(raw)
-            if (obj.optInt("v") != 1) return null
+            if ((obj.opt("v") as? Number)?.toDouble() != 1.0) return null
             if (obj.optString("kind") == "clear") {
                 return if (exactFields(obj, setOf("v", "kind"))) NativeInboxEvent.Clear else null
             }
@@ -72,27 +72,27 @@ object NativeInboxPolicy {
             ) return null
             if (obj.has("nativeReadSupported") && obj.opt("nativeReadSupported") !is Boolean) return null
             val active = obj.optJSONObject("current") ?: return null
-            if (!exactFields(active, currentKeys)) return null
+            if (!exactFields(active, currentKeys) || active.opt("id") !is String || active.opt("address") !is String || active.opt("locked") !is Boolean) return null
             val activeId = active.optString("id")
             if (activeId.isNotEmpty() && !isSafeId(activeId)) return null
             val availableDomainJson = obj.optJSONArray("availableDomains") ?: return null
             if (availableDomainJson.length() > 24) return null
             val availableDomains = (0 until availableDomainJson.length()).map { i ->
-                val domain = availableDomainJson.optString(i)
+                val domain = availableDomainJson.opt(i) as? String ?: return null
                 if (!domainPattern.matches(domain)) return null
                 domain
             }
             if (availableDomains.distinct().size != availableDomains.size) return null
-            val selectedDomain = obj.optString("selectedDomain")
+            val selectedDomain = obj.opt("selectedDomain") as? String ?: return null
             if (selectedDomain.isNotEmpty() && selectedDomain !in availableDomains) return null
             if (obj.opt("canCreate") !is Boolean || obj.opt("busy") !is Boolean) return null
-            if (obj.optString("statusText").length > 160) return null
+            if (obj.opt("statusText") !is String || obj.optString("statusText").length > 160) return null
             val mailboxJson = obj.optJSONArray("mailboxes") ?: return null
             val messagesJson = obj.optJSONArray("messages") ?: return null
             if (mailboxJson.length() > 25 || messagesJson.length() > 30) return null
             val mailboxes = (0 until mailboxJson.length()).map { i ->
                 val item = mailboxJson.optJSONObject(i) ?: return null
-                if (!exactFields(item, mailboxKeys) || !isSafeId(item.optString("id"))) return null
+                if (!exactFields(item, mailboxKeys) || item.opt("id") !is String || item.opt("address") !is String || item.opt("protected") !is Boolean || !isSafeId(item.optString("id"))) return null
                 NativeMailboxRow(
                     item.getString("id"),
                     safeText(item.optString("address"), 254),
@@ -101,7 +101,7 @@ object NativeInboxPolicy {
             }
             val messages = (0 until messagesJson.length()).map { i ->
                 val item = messagesJson.optJSONObject(i) ?: return null
-                if (!exactFields(item, mailKeys) || !isSafeId(item.optString("id"))) return null
+                if (!exactFields(item, mailKeys) || mailKeys.any { item.opt(it) !is String } || !isSafeId(item.optString("id"))) return null
                 NativeMailRow(
                     item.getString("id"),
                     safeText(item.optString("sender"), 160),
@@ -109,6 +109,8 @@ object NativeInboxPolicy {
                     safeText(item.optString("receivedAt"), 48)
                 )
             }
+            // Duplicate identity is ambiguous and can crash a keyed LazyColumn.
+            if(mailboxes.map { it.id }.distinct().size != mailboxes.size || messages.map { it.id }.distinct().size != messages.size) return null
             NativeInboxEvent.Snapshot(
                 NativeInboxSnapshot(
                     activeId,

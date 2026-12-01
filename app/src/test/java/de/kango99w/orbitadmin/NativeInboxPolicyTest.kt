@@ -57,6 +57,22 @@ class NativeInboxPolicyTest {
             .replace("\"id\":\"a-123\"","\"id\":\"\"")
         assertTrue(NativeInboxPolicy.parse(empty) is NativeInboxEvent.Snapshot)
     }
+    @Test fun rejectsDuplicateKeysAndCoercedFields() {
+        val base=org.json.JSONObject(json)
+        for(key in listOf("mailboxes","messages")) {
+            val obj=org.json.JSONObject(json)
+            val rows=obj.getJSONArray(key)
+            rows.put(rows.getJSONObject(0))
+            assertNull(key,NativeInboxPolicy.parse(obj.toString()))
+        }
+        assertNull(NativeInboxPolicy.parse(base.put("v","1").toString()))
+        val bad=org.json.JSONObject(json)
+        bad.getJSONObject("current").put("locked","false")
+        assertNull(NativeInboxPolicy.parse(bad.toString()))
+        val badId=org.json.JSONObject(json)
+        badId.getJSONArray("messages").getJSONObject(0).put("id",1234)
+        assertNull(NativeInboxPolicy.parse(badId.toString()))
+    }
     @Test fun rejectsInvalidCreationMetadata() {
         assertNull(NativeInboxPolicy.parse(json.replace("\"canCreate\":true","\"canCreate\":\"yes\"")))
         assertNull(NativeInboxPolicy.parse(json.replace("\"selectedDomain\":\"example.test\"",

@@ -2683,10 +2683,12 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
         val query = nativeSearchQuery.trim()
-        val mailboxes = if (query.isEmpty()) snapshot.mailboxes else
-            snapshot.mailboxes.filter { it.address.contains(query,ignoreCase=true) }
+        val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
+            val rows=snapshot.mailboxes.distinctBy { it.id }
+            if (query.isEmpty()) rows else rows.filter { it.address.contains(query,ignoreCase=true) }
+        }
         val mails = androidx.compose.runtime.remember(snapshot.messages, query, nativeCodesOnly) {
-            snapshot.messages.filter {
+            snapshot.messages.distinctBy { it.id }.filter {
                 NativeInboxFilter.matches(it.sender, it.subject, query, nativeCodesOnly)
             }
         }
@@ -5669,7 +5671,7 @@ class MainActivity : FragmentActivity() {
                         contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
                         verticalArrangement=Arrangement.spacedBy(8.dp)
                     ) {
-                        items(messages,key={it.id},contentType={ "mail" }) { item ->
+                        items(messages.distinctBy { it.id },key={it.id},contentType={ "mail" }) { item ->
                             Card(
                                 modifier=Modifier.fillMaxWidth()
                                     .clickable(enabled=adminAuthenticated) {
@@ -5764,7 +5766,7 @@ class MainActivity : FragmentActivity() {
                     "暂无管理员邮箱，或尚未获得列表权限。",
                     modifier=Modifier.padding(20.dp))
                 LazyColumn(modifier=Modifier.weight(1f)) {
-                    items(boxes,key={"${if(it.privateMailbox) "p" else "o"}:${it.id}"}) { box ->
+                    items(boxes.distinctBy { it.privateMailbox to it.id },key={"${if(it.privateMailbox) "p" else "o"}:${it.id}"}) { box ->
                         val isActive=box.status=="active" &&
                             (box.privateMailbox || box.expiresAt>System.currentTimeMillis())
                         val activation=AdminMailboxActivationPolicy.forMailbox(
