@@ -11,7 +11,9 @@ class NativeMailEmptyStateIntegrityTest {
 
     @Test fun nativeMailboxReadMustNotPassOffErrorsAsEmpty() {
         assertTrue(src.contains("val responseKind = NativeInboxResponsePolicy.classify("))
-        assertTrue(src.contains("val messageListVerified = responseKind != NativeInboxResponsePolicy.Kind.INVALID"))
+        assertTrue(src.contains("NativeInboxRows.messages(messages,::formatNativeMessageTime)"))
+        assertTrue(src.contains("val messageListVerified = (unchanged && requestedValidator != null) || parsedMessages != null"))
+        assertTrue(src.contains("else if(parsedMessages != null) mail.addAll(parsedMessages)"))
         assertTrue(src.contains("nativeApiActive = true"))
         assertTrue(src.contains("nativeLastSuccessfulSyncMs=if(messageListVerified"))
         assertTrue(src.contains("nativeReadSupported = messageListVerified && !locked"))
