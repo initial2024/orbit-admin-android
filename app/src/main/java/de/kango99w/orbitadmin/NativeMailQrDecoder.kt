@@ -13,6 +13,7 @@ object NativeMailQrDecoder {
     private const val MAX_BYTES = 256 * 1024
     private const val MAX_DIMENSION = 4096
     private const val MAX_DECODE_DIMENSION = 1600
+    private val pngSignature = byteArrayOf(-119,80,78,71,13,10,26,10)
     private val uri = Regex("^data:image/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$", RegexOption.IGNORE_CASE)
 
     fun decodePixels(width: Int, height: Int, pixels: IntArray): String? {
@@ -21,7 +22,7 @@ object NativeMailQrDecoder {
         return try {
             val image = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width,height,pixels)))
             QRCodeReader().decode(image).text?.takeIf { it.isNotBlank() && it.length <= 4096 &&
-                it.none { ch -> ch.isISOControl() && ch != '\n' && ch != '\t' } }
+                it.none { ch -> (ch.isISOControl() && ch != '\n' && ch != '\t') || Character.getType(ch) == Character.FORMAT.toInt() } }
         } catch (_: Exception) { null }
     }
 
@@ -36,8 +37,8 @@ object NativeMailQrDecoder {
             val bytes = try { Base64.decode(match.groupValues[2], Base64.NO_WRAP) }
                 catch (_: IllegalArgumentException) { continue }
             if (bytes.isEmpty() || bytes.size > MAX_BYTES) continue
-            val png = bytes.size >= 8 && byteArrayOf(-119,80,78,71,13,10,26,10)
-                .indices.all { bytes[it] == byteArrayOf(-119,80,78,71,13,10,26,10)[it] }
+            val png = bytes.size >= pngSignature.size &&
+                pngSignature.indices.all { bytes[it] == pngSignature[it] }
             val jpeg = bytes.size >= 4 && bytes[0] == (-1).toByte() &&
                 bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte()
             if (!(match.groupValues[1].equals("png",true) && png) &&
