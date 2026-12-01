@@ -93,6 +93,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -2264,8 +2268,83 @@ class MainActivity : FragmentActivity() {
                 safeLinks=detail.safeLinks,
                 possibleCode=codeCandidate?.value.orEmpty()
             )
+            if (nativeApiActive) NativeMailQrPanel(detail)
             OutlinedButton(onClick={showNativeMail=false}) {
                 Text("尚未原生支持的附件或高级内容（手动打开网站）")
+            }
+        }
+    }
+
+    @Composable
+    private fun NativeMailQrPanel(detail: NativeMailDetail) {
+        val scope = rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(detail) { mutableStateOf(false) }
+        var status by androidx.compose.runtime.remember(detail) { mutableStateOf("") }
+        var results by androidx.compose.runtime.remember(detail) { mutableStateOf(emptyList<String>()) }
+        val traditional = MailCodeCandidate.isTraditionalChinese()
+        OutlinedButton(enabled=!busy, onClick={
+            val device = nativeDeviceClient.currentId()
+            if (unlocked && nativeApiActive && device != null && nativeMailDetail === detail &&
+                NativeInboxPolicy.isSafeId(detail.mailboxId) && NativeInboxPolicy.isSafeId(detail.id)) {
+                val generation = ordinaryReadGeneration.get()
+                busy = true
+                results = emptyList()
+                status = ""
+                scope.launch {
+                    try {
+                        val (response, decoded) = withContext(Dispatchers.IO) {
+                            val r = nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${detail.mailboxId}/messages/${detail.id}/qr-images")
+                            val value = r.value
+                            val codes = if (r.status == 200 && value != null &&
+                                value.optString("id") == detail.id && value.optString("mailbox_id") == detail.mailboxId)
+                                NativeMailQrDecoder.decode(value.optJSONArray("qr_images")) else emptyList()
+                            r to codes
+                        }
+                        if (!unlocked || !nativeApiActive || nativeMailDetail !== detail ||
+                            ordinaryReadGeneration.get() != generation || nativeDeviceClient.currentId() != device) return@launch
+                        if (response.status == 401) {
+                            rejectNativeReadAuthorization()
+                            return@launch
+                        }
+                        if (response.status == 423) {
+                            ordinaryDetailCache.clear()
+                            pendingNativeMessageId = null
+                            nativeMailDetail = null
+                            refreshNativeApi()
+                            return@launch
+                        }
+                        val validResponse = response.status == 200 &&
+                            response.value?.optString("id") == detail.id &&
+                            response.value?.optString("mailbox_id") == detail.mailboxId
+                        if (validResponse) {
+                            results = decoded
+                            status = if (decoded.isEmpty()) {
+                                if (traditional) "未辨識到內嵌二維碼" else "未识别到内嵌二维码"
+                            } else {
+                                if (traditional) "已辨識；內容不代表來源可信，不會自動開啟。" else "已识别；内容不代表来源可信，不会自动打开。"
+                            }
+                        } else status = if (traditional) "二維碼讀取失敗" else "二维码读取失败"
+                    } finally { busy = false }
+                }
+            }
+        }) { Text(if (traditional) "辨識郵件內嵌二維碼" else "识别邮件内嵌二维码") }
+        if (busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        if (status.isNotEmpty()) Text(status, style=MaterialTheme.typography.bodySmall)
+        results.forEach { decoded ->
+            Card(modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    SelectionContainer { Text(decoded, style=MaterialTheme.typography.bodyMedium) }
+                    TextButton(onClick={
+                        if (unlocked && nativeApiActive && nativeMailDetail === detail) {
+                            val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("QR",decoded).apply {
+                                description.extras=android.os.PersistableBundle().apply {
+                                    putBoolean("android.content.extra.IS_SENSITIVE",true)
+                                }
+                            })
+                        }
+                    }) { Text(MailCodeCandidate.copyAction()) }
+                }
             }
         }
     }
