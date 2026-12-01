@@ -3197,6 +3197,24 @@ class MainActivity : FragmentActivity() {
         return items
     }
 
+    /** Only an explicitly selected, verified administrator message may seed the
+     * independent private sender. Never overwrite a live draft or retry ID. */
+    private fun openPrivateQuickCompose(seed:PrivateMailSeed,owner:String) {
+        if(privateDraftScope()!=owner || privateMailBusy || activeSection!=MailSection.ADMIN ||
+            adminSelectedMessage==null || adminSelectedMessageId!=adminSelectedMessage?.id)return
+        if(privateDraftAttempted || privateDraftLinked || privateMailFiles.isNotEmpty() ||
+            listOf(privateMailTo,privateMailCc,privateMailBcc,privateMailSubject,privateMailText,privateMailScheduledAt).any{it.isNotBlank()}) {
+            message="写信页已有内容或未确认发送，请先处理原邮件。"
+            return
+        }
+        clearPrivateCompose()
+        privateMailTo=seed.to
+        privateMailSubject=seed.subject
+        privateMailText=seed.body
+        privateMailNotice="已预填新邮件；请确认发件身份、收件人和内容。未自动发送。"
+        openSection(MailSection.PRIVATE)
+    }
+
     private fun sendNativePrivateMail() {
         if (!unlocked || privateMailBusy || !privateMailReady) return
         if (privateMailFrom !in NativePrivateMailClient.SENDERS ||
@@ -3367,6 +3385,7 @@ class MainActivity : FragmentActivity() {
             } else {
                 var draftExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
                 val contactOwner=privateDraftScope()
+                if(contactOwner==null) OutlinedButton(enabled=!privateMailBusy && adminAuthenticated,onClick=::connectPrivateMail,modifier=Modifier.fillMaxWidth()){Text("核验发信身份以启用额度及联系人")}
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
                     PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
@@ -5644,6 +5663,21 @@ class MainActivity : FragmentActivity() {
                                 stillAuthorized={privateDraftScope()==contactOwner},onDismiss={saveSender=false},
                                 onPick={},initialContact=senderContact,allowPick=false)
                         }
+                        var quickAction by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf("")}
+                        val replySeed=PrivateMailQuickAction.reply(detail.sender,detail.subject)
+                        val forwardSeed=PrivateMailQuickAction.forward(detail.sender,detail.subject,detail.text.ifBlank{detail.htmlText})
+                        if(contactOwner!=null) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && replySeed!=null,onClick={quickAction="reply"},modifier=Modifier.weight(1f)){Text("回复")}
+                                OutlinedButton(enabled=!privateMailBusy && forwardSeed!=null,onClick={quickAction="forward"},modifier=Modifier.weight(1f)){Text("转发")}
+                            }
+                            val seed=if(quickAction=="reply")replySeed else if(quickAction=="forward")forwardSeed else null
+                            if(seed!=null)AlertDialog(onDismissRequest={quickAction=""},title={Text(if(quickAction=="reply")"撰写回复？" else "转发纯文本？")},
+                                text={Text(if(quickAction=="reply")"仅预填邮件发件人（不是已核验的 Reply-To）：${seed.to}。将使用独立私人发信身份，请核对地址及发件身份。"
+                                    else "仅预填可读正文及主题，不携带附件、HTML 或原邮件授权；需手动选择收件人，并检查正文是否包含私密信息。")},
+                                confirmButton={TextButton(onClick={quickAction="";openPrivateQuickCompose(seed,contactOwner)}){Text("继续写信")}},
+                                dismissButton={TextButton(onClick={quickAction=""}){Text("取消")}})
+                        } else if(adminAuthenticated) TextButton(enabled=!privateMailBusy,onClick={openSection(MailSection.PRIVATE)}){Text("连接私人发信后使用回复与转发")}
                         Text("收件人：${detail.recipient}",
                             style=MaterialTheme.typography.bodySmall)
                         Text(formatNativeMessageTime(detail.time),
