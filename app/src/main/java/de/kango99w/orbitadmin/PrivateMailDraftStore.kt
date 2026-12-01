@@ -28,6 +28,9 @@ data class PrivateMailDraft(
 
 class PrivateMailDraftStore(context: Context) {
     private val directory = File(context.noBackupFilesDir, "orbit-private-drafts")
+    private var writeEpoch = 0L
+    @Synchronized fun epoch() = writeEpoch
+    @Synchronized fun invalidate() { writeEpoch++ }
     companion object {
         private const val ALIAS = "orbit_private_draft_aes_gcm_v1"
         private const val MAX_BYTES = 150_000
@@ -54,8 +57,8 @@ class PrivateMailDraftStore(context: Context) {
         }.generateKey()
     }
 
-    @Synchronized fun save(owner: String, draft: PrivateMailDraft): Boolean {
-        if (!validOwner(owner) || !draft.valid() || !draft.nonEmpty()) return false
+    @Synchronized fun save(owner: String, draft: PrivateMailDraft, expectedEpoch: Long): Boolean {
+        if (expectedEpoch != writeEpoch || !validOwner(owner) || !draft.valid() || !draft.nonEmpty()) return false
         return try {
             val payload = JSONObject().put("v", 1).put("saved", System.currentTimeMillis())
                 .put("from", draft.from).put("to", draft.to).put("cc", draft.cc)
@@ -121,6 +124,7 @@ class PrivateMailDraftStore(context: Context) {
 
     /** Remove key and all encrypted slots on explicit local data erasure. */
     @Synchronized fun clearAll(): Boolean {
+        writeEpoch++
         val keyRemoved = try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             ks.deleteEntry(ALIAS)
