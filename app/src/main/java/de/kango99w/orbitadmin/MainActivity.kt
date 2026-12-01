@@ -440,7 +440,7 @@ class MainActivity : FragmentActivity() {
             val loaded = if (action == "load") privateDraftStore.load(owner) else null
             val ok = when (action) {
                 "save" -> privateDraftStore.save(owner,draft,epoch)
-                "delete" -> privateDraftStore.delete(owner)
+                "delete" -> privateDraftStore.delete(owner,epoch)
                 else -> loaded != null
             }
             runOnUiThread {
@@ -3158,6 +3158,7 @@ class MainActivity : FragmentActivity() {
         val requestId = privateMailRequestId
         val files = privateMailFiles.toList()
         val linkedDraft = privateDraftLinked
+        val draftEpoch = privateDraftStore.epoch()
         val draftOwner = privateDraftScope()
         if (linkedDraft && draftOwner == null) {
             privateMailError = "请重新核验草稿所属管理员身份，再发送。"
@@ -3173,7 +3174,7 @@ class MainActivity : FragmentActivity() {
             try {
                 // Remove the submitted draft first: a timeout or killed process must
                 // not offer an old draft as a new unsent message.
-                if (linkedDraft && (draftOwner == null || !privateDraftStore.delete(draftOwner)))
+                if (linkedDraft && (draftOwner == null || !privateDraftStore.delete(draftOwner,draftEpoch)))
                     throw IllegalStateException("无法删除待提交草稿，已停止发送。")
                 val json = JSONObject().put("from",sender)
                     .put("to",to).put("cc",cc).put("bcc",bcc)
@@ -3445,6 +3446,15 @@ class MainActivity : FragmentActivity() {
                 val loginWasJustAccepted=adminLoginVerificationPending
                 adminLoginVerificationPending=false
                 adminSessionUnknown=status.status!=200 || status.value==null
+                val owner = privateDraftOwner
+                if (owner != null && (!authorized || status.value?.optString("username") != owner)) {
+                    privateMailGeneration.incrementAndGet()
+                    privateMailClient.clearLocalSession()
+                    privateMailBusy=false
+                    privateMailReady=false
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
+                }
                 adminAuthenticated=authorized
                 adminLastServerVerifiedAtMs = if (authorized)
                     SystemClock.elapsedRealtime() else 0L
