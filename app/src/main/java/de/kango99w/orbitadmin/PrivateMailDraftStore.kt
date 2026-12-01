@@ -115,12 +115,15 @@ class PrivateMailDraftStore(context: Context) {
         } catch (_: Exception) { null }
     }
 
-    @Synchronized fun delete(owner: String): Boolean = try {
+    @Synchronized fun delete(owner: String, expectedEpoch: Long): Boolean {
+        if (expectedEpoch != writeEpoch) return false
+        return try {
         val target = file(owner)
         target.delete()
         !target.baseFile.exists() && !File(target.baseFile.path + ".bak").exists() &&
             !File(target.baseFile.path + ".new").exists()
-    } catch (_: Exception) { false }
+        } catch (_: Exception) { false }
+    }
 
     /** Remove key and all encrypted slots on explicit local data erasure. */
     @Synchronized fun clearAll(): Boolean {
