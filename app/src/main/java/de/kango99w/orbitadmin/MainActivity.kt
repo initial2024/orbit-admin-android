@@ -2266,15 +2266,21 @@ class MainActivity : FragmentActivity() {
                 }) { Text("‹ 返回收件箱") }
                 TextButton(onClick={showNativeMail=false}) { Text("完整网页") }
             }
-            Text(detail.subject.ifBlank{"（无主题）"},
-                style=MaterialTheme.typography.headlineSmall)
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                MailAvatar(detail.sender,42)
-                Spacer(Modifier.padding(horizontal=7.dp))
-                Column {
-                    Text(detail.sender.ifBlank{"未知发件人"},style=MaterialTheme.typography.titleSmall)
-                    Text("收件人：${detail.recipient}",style=MaterialTheme.typography.bodySmall)
-                    Text(detail.receivedAt.take(28),style=MaterialTheme.typography.labelSmall)
+            Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
+                color=MaterialTheme.colorScheme.surface) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text(detail.subject.ifBlank{"（无主题）"},style=MaterialTheme.typography.headlineSmall)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        MailAvatar(detail.sender,44)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text(detail.sender.ifBlank{"未知发件人"},style=MaterialTheme.typography.titleSmall)
+                            Text("收件人：${detail.recipient}",style=MaterialTheme.typography.bodySmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(detail.receivedAt.take(28),style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
             HorizontalDivider()
@@ -2406,14 +2412,20 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun MailAvatar(label: String, sizeDp: Int = 44) {
-        val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "✉"
+        val clean = label.trim()
+        val initial = clean.firstOrNull()?.uppercaseChar()?.toString() ?: "✉"
+        // Stable local accent, based only on the real sender; no remote avatars.
+        val palette = when ((clean.hashCode() and Int.MAX_VALUE) % 3) {
+            0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+            1 -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        }
         Box(
             modifier = Modifier.size(sizeDp.dp)
-                .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+                .background(palette.first, RoundedCornerShape(15.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(initial,style=MaterialTheme.typography.titleMedium,
-                color=MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(initial,style=MaterialTheme.typography.titleMedium,color=palette.second)
         }
     }
 
@@ -2508,8 +2520,14 @@ class MainActivity : FragmentActivity() {
         Column(modifier=Modifier.fillMaxSize()) {
             // Standard inbox layout: active account, search, summary, and
             // full-width tappable rows rather than multiple web-like panels.
-            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp),
+            Surface(
+                modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),
+                shape=RoundedCornerShape(22.dp),color=MaterialTheme.colorScheme.primaryContainer
+            ) {
+            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=12.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                MailAvatar(snapshot.currentAddress,42)
+                Spacer(Modifier.width(10.dp))
                 Column(modifier=Modifier.weight(1f)) {
                     Text(if (showMailboxes) "邮箱管理" else "收件箱",
                         style=MaterialTheme.typography.headlineSmall)
@@ -2532,11 +2550,16 @@ class MainActivity : FragmentActivity() {
                     requestMailboxCreation(snapshot)
                 }) { Text("＋ 新建") }
             }
+            }
+            if (nativeApiLoading) LinearProgressIndicator(
+                modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
             OutlinedTextField(
                 value=nativeSearchQuery,
                 onValueChange={nativeSearchQuery=it.take(80)},
                 label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索发件人或主题")},
                 leadingIcon={Icon(painterResource(R.drawable.ic_mail),contentDescription=null)},
+                trailingIcon={if (nativeSearchQuery.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}) { Text("×") }},
+                shape=RoundedCornerShape(24.dp),
                 singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)
             )
@@ -2641,11 +2664,19 @@ class MainActivity : FragmentActivity() {
                         Text("检查新邮件")
                     }
                 }
+            } else if (mails.isEmpty()) {
+                Column(modifier=Modifier.fillMaxWidth().padding(28.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text("没有匹配的邮件",style=MaterialTheme.typography.titleMedium)
+                    Text("请调整搜索词或关闭验证码筛选。",style=MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick={nativeSearchQuery=""; nativeCodesOnly=false}) { Text("清除筛选") }
+                }
             } else {
                 LazyColumn(
                     modifier=Modifier.fillMaxSize(),
                     contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
-                    verticalArrangement=Arrangement.spacedBy(8.dp)
+                    verticalArrangement=Arrangement.spacedBy(6.dp)
                 ) {
                     items(mails,key={it.id},contentType={ "mail" }) { mail ->
                         Card(
@@ -2673,9 +2704,15 @@ class MainActivity : FragmentActivity() {
                                     }
                                     Text(mail.subject.ifBlank{"（无主题）"},maxLines=2,
                                         style=MaterialTheme.typography.bodyMedium)
-                                    Text("查看正文、验证码与邮件链接",
-                                        style=MaterialTheme.typography.labelSmall,
-                                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (NativeInboxFilter.matches(mail.sender,mail.subject,"",true)) {
+                                        Surface(shape=RoundedCornerShape(10.dp),
+                                            color=MaterialTheme.colorScheme.secondaryContainer) {
+                                            Text(if(MailCodeCandidate.isTraditionalChinese()) "疑似驗證郵件" else "疑似验证邮件",
+                                                modifier=Modifier.padding(horizontal=8.dp,vertical=3.dp),
+                                                style=MaterialTheme.typography.labelSmall,
+                                                color=MaterialTheme.colorScheme.onSecondaryContainer)
+                                        }
+                                    }
                                 }
                                 Text("›",style=MaterialTheme.typography.titleLarge,
                                     color=MaterialTheme.colorScheme.primary)
