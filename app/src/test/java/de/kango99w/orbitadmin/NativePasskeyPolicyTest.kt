@@ -7,6 +7,14 @@ import org.junit.Test
 
 class NativePasskeyPolicyTest {
     private val pkg="de.kango99w.orbitadmin"
+    @Test fun rejectsMissingOrWrongReleaseCertificate() {
+        val cert="a".repeat(64)
+        assertTrue(NativeAdminPasskeyGateway.certificateMatches(cert,cert))
+        assertFalse(NativeAdminPasskeyGateway.certificateMatches(cert,"b".repeat(64)))
+        assertFalse(NativeAdminPasskeyGateway.certificateMatches(cert,null))
+        assertFalse(NativeAdminPasskeyGateway.certificateMatches("",""))
+        assertFalse(NativeAdminPasskeyGateway.certificateMatches("A".repeat(64),cert))
+    }
     @Test fun capabilityRequiresEveryReadinessGate() {
         fun fixture()=JSONObject().put("protocol","webauthn-v1")
             .put("rp_id","inbox.kango99w.de").put("android_package",pkg)
