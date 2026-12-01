@@ -140,6 +140,33 @@ class NativeDeviceSecurityContractTest {
         assertTrue(render.contains("ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value)"))
     }
 
+    @Test fun rejectedReadDoesNotEraseDeviceBindingAndCannotExposeStaleDetails() {
+        val activity = source("MainActivity.kt")
+        val rejection = activity.substringAfter("private fun rejectNativeReadAuthorization()")
+            .substringBefore("private fun readMessageViaNativeApi(")
+        assertTrue(rejection.contains("nativeRequestGeneration.incrementAndGet()"))
+        assertTrue(rejection.contains("ordinaryReadGeneration.incrementAndGet()"))
+        assertTrue(rejection.contains("nativeOfflineCache.cancelPendingWrites()"))
+        assertTrue(rejection.contains("nativeOfflineCache.clear()"))
+        assertTrue(rejection.contains("ordinaryDetailCache.clear()"))
+        assertTrue(rejection.contains("nativeApiActive = false"))
+        assertTrue(rejection.contains("nativeInbox = null"))
+        assertTrue(rejection.contains("nativeMailDetail = null"))
+        assertFalse(rejection.contains("clearLocalBinding("))
+        assertFalse(rejection.contains("setPushOptIn("))
+        val read = activity.substringAfter("private fun readMessageViaNativeApi(")
+            .substringBefore("private fun revokeNativeDeviceOnServer()")
+        assertTrue(read.contains("ordinaryReadGeneration.get() != readGeneration"))
+        assertTrue(read.contains("nativeDeviceClient.currentId() != deviceId"))
+        assertTrue(read.contains("if (result.status == 401)"))
+        assertTrue(read.contains("rejectNativeReadAuthorization()"))
+        val sync = activity.substringAfter("private fun refreshNativeApi()")
+            .substringBefore("private fun rejectNativeReadAuthorization()")
+        assertTrue(sync.contains("if (mailboxes.status == 401)"))
+        assertTrue(sync.contains("if (messageResult?.status == 401)"))
+        assertFalse(sync.contains("clearLocalBinding("))
+    }
+
     @Test fun signedSelfRevocationRequiresRealServerAcknowledgment() {
         val client = source("NativeDeviceClient.kt")
         val screen = source("MainActivity.kt")
