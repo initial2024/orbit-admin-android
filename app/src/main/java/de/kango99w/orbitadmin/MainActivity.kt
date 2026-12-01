@@ -189,6 +189,10 @@ class MainActivity : FragmentActivity() {
             .edit().putString("mode",next.name).apply()
     }
     private var nativeInbox by mutableStateOf<NativeInboxSnapshot?>(null)
+    private data class NativeListValidator(val device: String, val mailbox: String,
+        val token: String, val rows: List<NativeMailRow>)
+    // Memory only; never reuse encrypted offline history as a conditional validator.
+    private var nativeListValidator: NativeListValidator? = null
     private val nativeDeviceClient by lazy { NativeDeviceClient(applicationContext) }
     private val nativeIo = Executors.newSingleThreadExecutor()
     // Mail detail reads must not queue behind mailbox sync, transfers or FCM calls.
@@ -1533,6 +1537,12 @@ class MainActivity : FragmentActivity() {
         val deviceId = nativeDeviceClient.currentId() ?: return
         val generation = nativeRequestGeneration.incrementAndGet()
         val cacheEpoch = nativeOfflineCache.epoch()
+        val validator = nativeListValidator?.takeIf {
+            nativeApiActive && nativeInbox?.nativeReadSupported == true &&
+                it.device == deviceId && it.mailbox == nativeInbox?.currentId &&
+                it.rows === nativeInbox?.messages
+        }
+        nativeListValidator = null
         nativeApiLoading = true
         nativeIo.execute {
             val cached = nativeOfflineCache.restore(deviceId)
@@ -1593,8 +1603,10 @@ class MainActivity : FragmentActivity() {
             val selected = rows.firstOrNull { it.id == prefs.getString("selected_mailbox_id", "") }
                 ?: rows.firstOrNull()
             val locked = selected?.isProtected == true
+            val requestedValidator = validator?.takeIf { it.mailbox == selected?.id }
+            val requestedToken = requestedValidator?.token ?: "full"
             val messageResult = if (selected != null && !locked)
-                nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${selected.id}/messages")
+                nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${selected.id}/messages", requestedToken)
                 else null
             if (messageResult?.status == 401) {
                 runOnUiThread {
@@ -1604,9 +1616,20 @@ class MainActivity : FragmentActivity() {
                 return@execute
             }
             val mail = mutableListOf<NativeMailRow>()
-            val messages = messageResult?.value?.optJSONArray("messages")
-            val messageListVerified=messageResult?.status==200 && messages!=null
-            if (messageListVerified && messages != null) {
+            val payload = messageResult?.value
+            val messages = payload?.optJSONArray("messages")
+            val responseToken = payload?.optString("snapshot")?.takeIf {
+                it.matches(Regex("^[a-f0-9]{64}$"))
+            }
+            val correctMailbox = messageResult?.status == 200 && selected != null &&
+                payload?.optString("mailbox_id") == selected.id
+            val unchanged = correctMailbox && payload?.opt("unchanged") == true &&
+                payload?.has("messages") == false && requestedValidator != null &&
+                responseToken == requestedValidator.token
+            val messageListVerified = correctMailbox &&
+                (unchanged || (payload?.opt("unchanged") != true && messages != null))
+            if (unchanged && requestedValidator != null) mail.addAll(requestedValidator.rows)
+            if (messageListVerified && !unchanged && messages != null) {
                 for (i in 0 until minOf(messages.length(), 30)) {
                     val item = messages.optJSONObject(i) ?: continue
                     val id = item.optString("id")
@@ -1633,7 +1656,7 @@ class MainActivity : FragmentActivity() {
             )
             // Only successful, unprotected metadata is persisted. UI state remains
             // guarded by a generation and the non-exportable Keystore binding.
-            if(selected != null && !locked && messageResult?.status == 200 &&
+            if(selected != null && !locked && messageListVerified &&
                 nativeRequestGeneration.get()==generation &&
                 nativeDeviceClient.currentId()==deviceId) {
                 nativeOfflineCache.store(deviceId,snapshot,cacheEpoch)
@@ -1656,7 +1679,12 @@ class MainActivity : FragmentActivity() {
                 } else if(selected==null)
                     "此普通账号尚未返回可访问的邮箱。管理员收件箱需在独立管理员入口查看。"
                 else ""
-                if (nativeInbox?.currentId != snapshot.currentId || locked || !messageListVerified) {
+                val detailMissing = nativeMailDetail?.let { detail ->
+                    detail.mailboxId == snapshot.currentId && mail.none { it.id == detail.id }
+                } == true
+                val pendingMissing = pendingNativeMessageId?.let { id -> mail.none { it.id == id } } == true
+                if (nativeInbox?.currentId != snapshot.currentId || locked || !messageListVerified ||
+                    detailMissing || pendingMissing) {
                     ordinaryReadGeneration.incrementAndGet()
                     ordinaryDetailCache.clear()
                     pendingNativeMessageId = null
@@ -1675,6 +1703,10 @@ class MainActivity : FragmentActivity() {
                         nativeReadSupported=false,
                         statusText="邮件列表读取失败；保留本机历史元数据，未核实最新邮件")
                 else NativeIncrementalMerge.snapshot(prior,snapshot)
+                val rendered = nativeInbox?.messages
+                nativeListValidator = if (messageListVerified && !locked && selected != null &&
+                    responseToken != null && rendered != null && rendered == mail)
+                    NativeListValidator(deviceId, selected.id, responseToken, rendered) else null
                 showNativeMail = true
             }
         }
@@ -1683,6 +1715,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        nativeListValidator = null
         nativeRequestGeneration.incrementAndGet()
         ordinaryReadGeneration.incrementAndGet()
         nativeOfflineCache.cancelPendingWrites()
@@ -2179,6 +2212,7 @@ class MainActivity : FragmentActivity() {
         }
         if (nativeApiActive) {
             val item = nativeInbox?.mailboxes?.firstOrNull { it.id == id } ?: return
+            nativeListValidator = null
             nativeRequestGeneration.incrementAndGet()
             ordinaryReadGeneration.incrementAndGet()
             nativeApiLoading = false
@@ -6148,6 +6182,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        nativeListValidator = null
         if (hasWindowFocus()) SensitiveMailClipboard.clearOwned(this)
         nativeSearchQuery = ""
         nativeCodesOnly = false
