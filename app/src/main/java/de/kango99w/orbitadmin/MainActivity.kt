@@ -541,7 +541,7 @@ class MainActivity : FragmentActivity() {
     private fun prepareTransferReceive(){
         if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
         val link=NativeLargeDropReceiver.parse(transferLink)
-        if(link==null){transferNotice="只接受官方单文件分享链接（完整包含 # 密钥）。";return}
+        if(link==null){transferNotice="只接受官方加密分享链接（完整包含 # 密钥）。";return}
         transferLink="";transferBusy=true;transferNotice="正在验证加密文件清单…"
         val epoch=transferEpoch.incrementAndGet()
         nativeTransferIo.execute{
@@ -552,9 +552,9 @@ class MainActivity : FragmentActivity() {
                     return@runOnUiThread
                 }
                 transferBusy=false
-                if(p==null){transferNotice="无法打开分享：链接失效、密钥错误、超过100 MiB或多文件格式不支持。";return@runOnUiThread}
+                if(p==null){transferNotice="无法打开分享：链接失效、密钥错误、超出100 MiB或清单无效。";return@runOnUiThread}
                 transferPrepared=p;transferFilename=p.manifest.name;transferSize=p.manifest.size
-                transferNotice="清单已验证。选择保存位置后才下载。"
+                transferNotice=if(p.manifest.entries.size>1)"已验证 ${p.manifest.entries.size} 个文件。选择 ZIP 保存位置后才下载。" else "清单已验证。选择保存位置后才下载。"
             }
         }
     }
@@ -3350,7 +3350,7 @@ class MainActivity : FragmentActivity() {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("接收加密文件", style = MaterialTheme.typography.titleMedium)
-                    Text("兼容官方 v2 单文件分享，最多100 MiB。密钥仅在本机内存中使用；不会上传分享链接的密钥。",style=MaterialTheme.typography.bodySmall)
+                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP，密钥仅在本机内存中使用。",style=MaterialTheme.typography.bodySmall)
                     OutlinedTextField(value=transferLink,onValueChange={transferLink=it.take(512)},
                         enabled=!transferBusy&&transferFilename.isEmpty(),label={Text("粘贴完整分享链接")},
                         visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -3363,12 +3363,12 @@ class MainActivity : FragmentActivity() {
                     }
                     if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消接收")}
+                    OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消传输")}
                     if(transferShare.isNotBlank()) {
                         Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页将清除链接。",style=MaterialTheme.typography.bodySmall)
                         Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
                     }
-                    Text("多文件接收仍使用官方网页；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
+                    Text("单文件直接保存，多文件保存为 ZIP；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(enabled=!transferBusy,onClick={
                         try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://inbox.kango99w.de/transfer/"))) }
                         catch(_:Exception){transferNotice="无法打开官方文件传输网页。"}
