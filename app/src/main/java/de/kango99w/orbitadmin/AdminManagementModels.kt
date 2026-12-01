@@ -21,7 +21,12 @@ data class AdminRecordedAddress(
     val privateId: String? = null,
     val ordinaryRegistrationId: String? = null,
     val privateRegistrationId: String? = null
-)
+) {
+    // Preserve distinct provenance and activation identities for the same address.
+    fun presentationKey(): String = listOf(address, source, reserved.toString(),
+        externalId.orEmpty(), privateId.orEmpty(), ordinaryRegistrationId.orEmpty(),
+        privateRegistrationId.orEmpty()).joinToString("") { "${it.length}:$it" }
+}
 data class AdminTrustedDevice(
     val id: String,
     val label: String,
@@ -97,7 +102,7 @@ object AdminManagementModels {
                 id("ordinary_registration_id"),
                 id("private_registration_id")
             )
-        }
+        }.distinct()
     }
 
     fun security(totp: JSONObject?, devices: JSONObject?): AdminSecurityState {
