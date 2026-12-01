@@ -680,12 +680,12 @@ class MainActivity : FragmentActivity() {
                         workspace = MailWorkspace.ADMIN
                         activeSection = MailSection.ADMIN
                         showNativeToolsPanel = true
-                        adminAuthenticated = true
-                        adminSessionUnknown = false
+                        adminAuthenticated = false
+                        adminSessionUnknown = true
                         browser?.resumeTimers()
                         browser?.onResume()
-                        // Background validation cannot block the unlocked UI.
-                        // A server 401/expiry immediately removes admin access.
+                        // Return directly to the administrator workspace, but grant
+                        // no administrator capabilities before a fresh server check.
                         refreshNativeAdmin()
                         tryRegisterPush()
                     }
@@ -6495,9 +6495,10 @@ class MainActivity : FragmentActivity() {
                 // A renderer can report termination after its old WebView was
                 // already evicted. It may not invalidate a newly created page.
                 if (view == null || sectionBrowsers[key] !== view) return true
+                if (webFileOwner === view) cancelWebFileSelection()
                 (view.parent as? ViewGroup)?.removeView(view)
-                view?.destroy()
                 sectionBrowsers.remove(key)
+                view.destroy()
                 lock()
                 message = "网页进程意外退出，重新解锁后可恢复管理页面。"
                 return true
