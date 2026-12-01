@@ -147,7 +147,7 @@ class NativeDeviceClient(context: Context) {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream
                          else connection.errorStream ?: return Response(code, null, "HTTP_$code")
-            val value = stream.use { input ->
+            val value = try { stream.use { input ->
                 val limit = 8192
                 val buffer = ByteArray(limit + 1)
                 var count = 0
@@ -158,6 +158,10 @@ class NativeDeviceClient(context: Context) {
                 }
                 if (count > limit) throw IOException("Native login response too large")
                 JSONObject(String(buffer, 0, count, Charsets.UTF_8))
+            } } catch (_: org.json.JSONException) {
+                return Response(code, null, "NATIVE_NON_JSON_RESPONSE")
+            } catch (_: IOException) {
+                return Response(code, null, "NATIVE_RESPONSE_READ_FAILED")
             }
             if (code == 201 && value.optString("scope") == "account_mail_read") {
                 return if (completeLoginGrant(loginEpoch, value.optString("device_id"),
@@ -317,7 +321,23 @@ class NativeDeviceClient(context: Context) {
             connection.setRequestProperty("X-Orbit-Nonce", n)
             connection.setRequestProperty("X-Orbit-Signature", sign(canonical))
             val code = connection.responseCode
-            if (code !in 200..299) return Response(code, null, "HTTP_$code")
+            if (code !in 200..299) {
+                // Preserve status even when a proxy serves HTML rather than JSON.
+                val error = try {
+                    connection.errorStream?.use { input ->
+                        val buffer = ByteArray(8193)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val n = input.read(buffer, count, buffer.size-count)
+                            if (n < 0) break
+                            count += n
+                        }
+                        if (count > 8192) null else JSONObject(String(buffer,0,count,Charsets.UTF_8))
+                            .optString("error").takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    }
+                } catch (_: Exception) { null }
+                return Response(code, null, error ?: "HTTP_$code")
+            }
             val stream = connection.inputStream
             val limit = 65536
             val bytes = stream.use { input ->
