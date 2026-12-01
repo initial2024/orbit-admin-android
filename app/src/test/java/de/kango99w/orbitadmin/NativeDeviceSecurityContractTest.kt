@@ -135,8 +135,9 @@ class NativeDeviceSecurityContractTest {
         assertTrue(response.contains("item.optString(\"html_body\").take(16000)"))
         assertTrue(response.contains("item.optJSONArray(\"safe_links\")"))
         assertTrue(response.contains("item.optString(\"possible_code\")"))
-        assertTrue(render.contains("detail.possibleCode.isNotBlank()"))
-        assertTrue(render.contains("ClipData.newPlainText(\"验证码\", detail.possibleCode)"))
+        assertTrue(render.contains("MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.textBody)"))
+        assertTrue(render.contains("if (codeCandidate != null)"))
+        assertTrue(render.contains("ClipData.newPlainText(\"验证码\", codeCandidate.value)"))
     }
 
     @Test fun signedSelfRevocationRequiresRealServerAcknowledgment() {
