@@ -396,6 +396,7 @@ class MainActivity : FragmentActivity() {
     private var privateMailLastScheduledId by mutableStateOf("")
     private val privateDraftStore by lazy { PrivateMailDraftStore(applicationContext) }
     private val privateContactsStore by lazy { PrivateContactsStore(applicationContext) }
+    private val privateSentStore by lazy { PrivateSentStore(applicationContext) }
     private var privateDraftOwner by mutableStateOf<String?>(null)
     private var privateDraftLinked = false
     private var privateDraftAttempted by mutableStateOf(false)
@@ -407,6 +408,8 @@ class MainActivity : FragmentActivity() {
     private fun resetPrivateDraftIdentity() {
         privateDraftStore.invalidate()
         privateContactsStore.invalidate()
+        privateSentStore.invalidate()
+        privateMailLastScheduledId = ""
         privateDraftOwner = null
         privateDraftLinked = false
         privateDraftAttempted = false
@@ -3250,6 +3253,7 @@ class MainActivity : FragmentActivity() {
         val linkedDraft = privateDraftLinked
         val draftEpoch = privateDraftStore.epoch()
         val draftOwner = privateDraftScope()
+        val sentEpoch=privateSentStore.epoch()
         if (linkedDraft && draftOwner == null) {
             privateMailError = "请重新核验草稿所属管理员身份，再发送。"
             return
@@ -3261,6 +3265,7 @@ class MainActivity : FragmentActivity() {
         privateMailIo.execute {
             var error: String? = null
             var response: NativePrivateMailClient.Reply? = null
+            var receiptSaved=false
             try {
                 // Remove the submitted draft first: a timeout or killed process must
                 // not offer an old draft as a new unsent message.
@@ -3273,6 +3278,8 @@ class MainActivity : FragmentActivity() {
                 if (schedule.isNotBlank()) json.put("scheduled_at",schedule)
                 if (files.isNotEmpty()) json.put("attachments",privateAttachmentPayload(files))
                 response = privateMailClient.sendMessage(json, epoch)
+                val receipt=PrivateSentReceipt.accepted(response.status,response.value,sender,to,subject,schedule,System.currentTimeMillis())
+                if(receipt!=null && draftOwner!=null)receiptSaved=privateSentStore.append(draftOwner,sentEpoch,receipt)
             } catch (e: Exception) {
                 error = e.message?.take(160) ?: "附件读取失败"
             }
@@ -3287,6 +3294,7 @@ class MainActivity : FragmentActivity() {
                         "服务器已接受定时邮件 · ID: ${privateMailLastScheduledId}"
                         else "发信服务已接受邮件 · ID: " +
                             response.value?.optString("id").orEmpty()
+                    if(!receiptSaved)privateMailNotice+="；本机提交记录未保存。"
                     privateMailTo = ""
                     privateMailCc = ""
                     privateMailBcc = ""
@@ -3312,22 +3320,27 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun cancelNativePrivateScheduled() {
-        val id = privateMailLastScheduledId
+    private fun cancelNativePrivateScheduled() = cancelPrivateScheduledById(privateMailLastScheduledId)
+
+    private fun cancelPrivateScheduledById(id:String) {
         if (!unlocked || !privateMailReady || privateMailBusy ||
-            id.isBlank()) return
+            !PrivateSentReceipt.validId(id)) return
+        val owner=privateDraftScope()
+        val sentEpoch=privateSentStore.epoch()
         val generation = privateMailGeneration.incrementAndGet()
         val epoch = privateMailClient.epoch()
         privateMailBusy = true
         privateMailIo.execute {
             val response = privateMailClient.cancelScheduled(id,epoch)
+            val accepted=response.status==200&&response.value?.opt("ok")==true
+            val saved=accepted&&owner!=null&&privateSentStore.canceled(owner,sentEpoch,id)
             runOnUiThread {
                 if (!unlocked || generation != privateMailGeneration.get())
                     return@runOnUiThread
                 privateMailBusy = false
                 if (response.status == 200 && response.value?.optBoolean("ok") == true) {
-                    privateMailLastScheduledId=""
-                    privateMailNotice="定时发信已被服务器确认取消。"
+                    if(privateMailLastScheduledId==id)privateMailLastScheduledId=""
+                    privateMailNotice="定时发信已被服务器确认取消。"+if(saved)"" else "本机记录未确认更新。"
                 } else privateMailError="取消失败：HTTP ${response.status}，原任务状态未更改。"
             }
         }
@@ -3387,6 +3400,13 @@ class MainActivity : FragmentActivity() {
                 val contactOwner=privateDraftScope()
                 if(contactOwner==null) OutlinedButton(enabled=!privateMailBusy && adminAuthenticated,onClick=::connectPrivateMail,modifier=Modifier.fillMaxWidth()){Text("核验发信身份以启用额度及联系人")}
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                if(contactOwner!=null) {
+                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
+                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
+                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
+                }
                 if(contactOwner!=null) {
                     PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
                         client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
@@ -6625,7 +6645,8 @@ class MainActivity : FragmentActivity() {
         resetPrivateDraftIdentity()
         val draftsCleared=privateDraftStore.clearAll()
         val contactsCleared=privateContactsStore.clearAll()
-        if (!draftsCleared || !contactsCleared) message="部分本地草稿或联系人数据未确认清除。"
+        val sentCleared=privateSentStore.clearAll()
+        if (!draftsCleared || !contactsCleared || !sentCleared) message="部分本地草稿、联系人或提交记录未确认清除。"
         clearPrivateCompose()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
