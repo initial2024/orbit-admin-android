@@ -1444,6 +1444,7 @@ class MainActivity : FragmentActivity() {
         activeSection = target
         previousWebSection = target
         showTools = false
+        ordinaryReadGeneration.incrementAndGet()
         pendingNativeMessageId = null
         nativeMailDetail = null
         nativeReadCommandUnavailable = false
@@ -1651,7 +1652,9 @@ class MainActivity : FragmentActivity() {
                 } else if(selected==null)
                     "此普通账号尚未返回可访问的邮箱。管理员收件箱需在独立管理员入口查看。"
                 else ""
-                if (nativeInbox?.currentId != snapshot.currentId) {
+                if (nativeInbox?.currentId != snapshot.currentId || locked || !messageListVerified) {
+                    ordinaryReadGeneration.incrementAndGet()
+                    ordinaryDetailCache.clear()
                     pendingNativeMessageId = null
                     nativeMailDetail = null
                 }
@@ -1745,6 +1748,9 @@ class MainActivity : FragmentActivity() {
     private fun revokeNativeDeviceOnServer() {
         if (!unlocked || !nativeDeviceClient.isBound() || nativeApiLoading) return
         nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
+        ordinaryDetailCache.clear()
+        nativeOfflineCache.cancelPendingWrites()
         nativeApiLoading = true
         nativeApiActive = false
         nativeInbox = null
@@ -2138,6 +2144,7 @@ class MainActivity : FragmentActivity() {
         if (pendingNativeMessageId == id && nativeMailDetail == null) return
         if (!unlocked || !NativeInboxPolicy.isSafeId(id) || nativeInbox?.locked == true ||
             nativeInbox?.messages?.none { it.id == id } != false) return
+        ordinaryReadGeneration.incrementAndGet()
         pendingNativeMessageId = id
         nativeMailDetail = null
         showNativeMail = true
