@@ -50,4 +50,14 @@ class MailCodeCandidateTest {
         assertNull(MailCodeCandidate.find("","OTP: 123456789",""))
         assertNull(MailCodeCandidate.find("","OTP: 123456abc",""))
     }
+
+    @Test fun englishSystemLocaleLocalizesVerificationFeedback() {
+        val english = Locale.forLanguageTag("en-US")
+        val candidate = MailCodeCandidate.Candidate("012345", true)
+        assertTrue(MailCodeCandidate.isEnglish(english))
+        assertEquals("Locally detected code candidate", MailCodeCandidate.label(candidate, english))
+        assertEquals("Verification code", MailCodeCandidate.clipboardLabel(english))
+        assertEquals("Copy", MailCodeCandidate.copyAction(english))
+        assertEquals("Code copied. Be mindful of clipboard privacy.", MailCodeCandidate.copiedNotice(english))
+    }
 }
