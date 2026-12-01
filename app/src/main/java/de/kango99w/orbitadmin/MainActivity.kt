@@ -5026,12 +5026,13 @@ class MainActivity : FragmentActivity() {
                                     }
                                     TextButton(onClick = {
                                         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("验证码", codeCandidate.value).apply {
+                                        clipboard.setPrimaryClip(ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value).apply {
                                             description.extras = android.os.PersistableBundle().apply {
                                                 putBoolean("android.content.extra.IS_SENSITIVE", true)
                                             }
                                         })
-                                    }) { Text("复制") }
+                                        message = MailCodeCandidate.copiedNotice()
+                                    }) { Text(MailCodeCandidate.copyAction()) }
                                 }
                             }
                         NativeMailReadingContent(
