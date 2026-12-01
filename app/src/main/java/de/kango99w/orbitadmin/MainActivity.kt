@@ -193,6 +193,7 @@ class MainActivity : FragmentActivity() {
     private val ordinaryDetailCache=LinkedHashMap<String,Pair<Long,NativeMailDetail>>(16,0.75f,true)
     private fun ordinaryDetailKey(box:String,id:String)=box+":"+id
     private val nativeRequestGeneration = AtomicLong(0)
+    private val ordinaryReadGeneration = AtomicLong(0)
     private val nativeOfflineCache by lazy { NativeOfflineMailboxCache(applicationContext) }
     private var nativeLastSuccessfulSyncMs = 0L
     // Skip duplicate HTTP requests when a successful snapshot is still fresh.
@@ -1392,6 +1393,7 @@ class MainActivity : FragmentActivity() {
         activeSection = section
         previousWebSection = section
         if (previousKey != nextKey || section == MailSection.MAILBOXES) {
+            ordinaryReadGeneration.incrementAndGet()
             pendingNativeMessageId = null
             nativeMailDetail = null
             nativeReadCommandUnavailable = false
@@ -1546,13 +1548,15 @@ class MainActivity : FragmentActivity() {
                     nativeApiLoading = false
                     if (unlocked && nativeDeviceClient.currentId() == deviceId) {
                         nativeApiNotice = when (mailboxes.status) {
-                            401 -> "设备授权失效或被撤销，需要重新绑定。"
+                            401 -> "设备授权未通过验证；本机凭据保留，请检查时间及网络后重试。"
                             503 -> "服务器原生接口尚未启用，现有数据未被更改。"
                             else -> if(mailboxes.status==200)
                                 "服务器邮箱列表格式不完整；未清空本地邮件。" else
                                 "原生邮箱同步失败：HTTP ${mailboxes.status}"
                         }
                         nativeApiActive = false
+                        ordinaryReadGeneration.incrementAndGet()
+                        ordinaryDetailCache.clear()
                         pendingNativeMessageId = null
                         nativeMailDetail = null
                         // A revoked grant must not expose cached metadata. Transient
@@ -1563,13 +1567,7 @@ class MainActivity : FragmentActivity() {
                                 statusText="离线历史列表 · 未验证最新授权",
                                 nativeReadSupported=false) else null
                         if (mailboxes.status == 401) {
-                            nativeOfflineCache.clear()
-                            nativeLastSuccessfulSyncMs=0L
-                            nativeDeviceClient.clearLocalBinding()
-                            setPushOptIn(false)
-                            nativeLoginPassword = ""
-                            nativeLoginTotp = ""
-                            nativeLoginError = "原设备授权已撤销或过期，请在原生界面重新登录。"
+                            rejectNativeReadAuthorization()
                         }
                     }
                 }
@@ -1593,6 +1591,13 @@ class MainActivity : FragmentActivity() {
             val messageResult = if (selected != null && !locked)
                 nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${selected.id}/messages")
                 else null
+            if (messageResult?.status == 401) {
+                runOnUiThread {
+                    if (nativeRequestGeneration.get() == generation && unlocked &&
+                        nativeDeviceClient.currentId() == deviceId) rejectNativeReadAuthorization()
+                }
+                return@execute
+            }
             val mail = mutableListOf<NativeMailRow>()
             val messages = messageResult?.value?.optJSONArray("messages")
             val messageListVerified=messageResult?.status==200 && messages!=null
@@ -1668,6 +1673,25 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // A 401 is not proof of revocation: the Worker also uses it for clock,
+    // signature and nonce failures. Deny all reads but keep the non-exportable key.
+    private fun rejectNativeReadAuthorization() {
+        nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
+        nativeOfflineCache.cancelPendingWrites()
+        nativeOfflineCache.clear()
+        ordinaryDetailCache.clear()
+        nativeLastSuccessfulSyncMs = 0L
+        nativeApiActive = false
+        nativeApiLoading = false
+        nativeInbox = null
+        nativeMailDetail = null
+        pendingNativeMessageId = null
+        nativeLoginPassword = ""
+        nativeLoginTotp = ""
+        nativeApiNotice = "设备授权未通过验证；已隐藏邮件并清除离线缓存。本机密钥保留。请检查系统时间后重试；确认授权撤销时可在设置中清除凭据并重新绑定。"
+    }
+
     private fun readMessageViaNativeApi(id: String) {
         val mailbox = nativeInbox?.currentId ?: return
         if (!unlocked || !nativeApiActive || !NativeInboxPolicy.isSafeId(mailbox) ||
@@ -1675,11 +1699,18 @@ class MainActivity : FragmentActivity() {
         pendingNativeMessageId = id
         nativeMailDetail = null
         nativeReadCommandUnavailable = false
+        val deviceId = nativeDeviceClient.currentId() ?: return
+        val readGeneration = ordinaryReadGeneration.incrementAndGet()
         nativeReadIo.execute {
             val result = nativeDeviceClient.fetch("/api/account/native-device/mailboxes/$mailbox/messages/$id")
             runOnUiThread {
-                if (!unlocked || pendingNativeMessageId != id ||
+                if (!unlocked || !nativeApiActive || ordinaryReadGeneration.get() != readGeneration ||
+                    nativeDeviceClient.currentId() != deviceId || pendingNativeMessageId != id ||
                     nativeInbox?.currentId != mailbox) return@runOnUiThread
+                if (result.status == 401) {
+                    rejectNativeReadAuthorization()
+                    return@runOnUiThread
+                }
                 val item = result.value
                 if (result.status != 200 || item == null ||
                     item.optString("id") != id || item.optString("mailbox_id") != mailbox) {
@@ -2138,6 +2169,7 @@ class MainActivity : FragmentActivity() {
         if (nativeApiActive) {
             val item = nativeInbox?.mailboxes?.firstOrNull { it.id == id } ?: return
             nativeRequestGeneration.incrementAndGet()
+            ordinaryReadGeneration.incrementAndGet()
             nativeApiLoading = false
             getSharedPreferences("orbit_native_device_v1", Context.MODE_PRIVATE).edit()
                 .putString("selected_mailbox_id", id).apply()
@@ -5659,6 +5691,7 @@ class MainActivity : FragmentActivity() {
                     TextButton(onClick = {
                         showClearDeviceConfirm = false
                         nativeRequestGeneration.incrementAndGet()
+                        ordinaryReadGeneration.incrementAndGet()
                         nativeOfflineCache.clear()
                         nativeLastSuccessfulSyncMs=0L
                         nativeDeviceClient.clearLocalBinding()
@@ -6044,6 +6077,7 @@ class MainActivity : FragmentActivity() {
         // onStop() may install a new short-lived ticket AFTER scrubbing state.
         adminFastResumeBackgroundAtMs = 0L
         // Plaintext from read messages is never retained after local lock.
+        ordinaryReadGeneration.incrementAndGet()
         ordinaryDetailCache.clear()
         adminDetailCache.clear()
         adminInboxReadGeneration.incrementAndGet()
@@ -6663,6 +6697,7 @@ class MainActivity : FragmentActivity() {
         glyphClient.invalidate()
         glyphIo.shutdownNow()
         nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
         nativeIo.shutdownNow()
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = null
