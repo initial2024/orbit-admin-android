@@ -34,6 +34,16 @@ class MailCodeCandidateTest {
         assertEquals("驗證碼已複製；請留意系統剪貼簿的隱私保護。", MailCodeCandidate.copiedNotice(traditional))
         assertEquals("本机识别的候选验证码", MailCodeCandidate.label(candidate, simplified))
     }
+    @Test fun normalizedCodesRejectPasswordsAndUrlTokens() {
+        assertEquals("012345", MailCodeCandidate.find("", "驗證碼：０１２３４５", "")?.value)
+        assertEquals("654321", MailCodeCandidate.find("", "校驗碼為 654321", "")?.value)
+        assertEquals("123456", MailCodeCandidate.find("", "校验码：123456", "")?.value)
+        assertEquals("654321", MailCodeCandidate.find("", "登入碼：654321", "")?.value)
+        assertEquals("123456", MailCodeCandidate.find("", "인증 코드: 123456", "")?.value)
+        for (text in listOf("密碼：123456", "密码：654321", "https://example.com/驗證碼:123456", "驗證碼:123456/12/01", "訂單編號 123456")) {
+            assertNull(text, MailCodeCandidate.find("", text, ""))
+        }
+    }
     @Test fun ambiguousOrUnlabeledNumbersAreNotPromoted() {
         assertNull(MailCodeCandidate.find("","Order 123456","Phone 12345678"))
         assertNull(MailCodeCandidate.find("","OTP: 123456","Security code: 654321"))
