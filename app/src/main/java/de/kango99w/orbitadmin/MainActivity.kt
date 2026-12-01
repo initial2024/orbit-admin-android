@@ -3315,15 +3315,15 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativePrivateMailContent() {
-        Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        Column(modifier=Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(modifier=Modifier.fillMaxWidth(),
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("私人邮箱 · 写信",style=MaterialTheme.typography.headlineSmall)
-                    Text("Resend 发信 · 六种已验证发件身份",
+                    Text("私人发信 · 六种发件身份",
                         style=MaterialTheme.typography.labelSmall)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -3363,10 +3363,19 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } else {
+                var draftExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                var confirmSend by androidx.compose.runtime.remember { mutableStateOf(false) }
+                val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
+                val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
+                val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
                 Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
                     colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text("本地加密草稿",style=MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
+                        }
+                        if(draftExpanded) {
                         Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
                             style=MaterialTheme.typography.bodySmall)
                         if(privateDraftScope()==null) {
@@ -3382,6 +3391,7 @@ class MainActivity : FragmentActivity() {
                                 TextButton(enabled=!privateMailBusy,
                                     onClick={privateDraftConfirm="delete"}) { Text("删除") }
                             }
+                        }
                         }
                     }
                 }
@@ -3421,7 +3431,10 @@ class MainActivity : FragmentActivity() {
                 OutlinedTextField(value=privateMailTo,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailTo=it.take(1200)},
-                    label={Text("收件人（多个地址用逗号分隔）")},
+                    label={Text("收件人")},
+                    supportingText={Text(if(privateMailTo.isNotBlank()&&!recipientValid)"请检查邮箱地址（最多20个）" else "多个地址用逗号、分号或换行分隔")},
+                    isError=privateMailTo.isNotBlank()&&!recipientValid,
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
                     singleLine=false,maxLines=3,modifier=Modifier.fillMaxWidth())
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
                     Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
@@ -3430,21 +3443,27 @@ class MainActivity : FragmentActivity() {
                     OutlinedTextField(value=privateMailCc,
                     enabled=!privateMailBusy,
                         onValueChange={privateMailCc=it.take(1000)},
-                        label={Text("CC 抄送")},modifier=Modifier.fillMaxWidth())
+                        label={Text("CC 抄送")},
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
+                        isError=!NativePrivateMailClient.validEmailList(privateMailCc),modifier=Modifier.fillMaxWidth())
                     OutlinedTextField(value=privateMailBcc,
                     enabled=!privateMailBusy,
                         onValueChange={privateMailBcc=it.take(1000)},
-                        label={Text("BCC 密送")},modifier=Modifier.fillMaxWidth())
+                        label={Text("BCC 密送")},
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
+                        isError=!NativePrivateMailClient.validEmailList(privateMailBcc),modifier=Modifier.fillMaxWidth())
                 }
                 OutlinedTextField(value=privateMailSubject,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailSubject=it.take(200)},
                     label={Text("主题")},singleLine=true,
+                    supportingText={Text("${privateMailSubject.length}/200")},
                     modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(value=privateMailText,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
-                    label={Text("邮件正文")},minLines=7,maxLines=18,
+                    label={Text("邮件正文")},minLines=8,maxLines=18,
+                    supportingText={Text("${privateMailText.length}/20000")},
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
                     verticalAlignment=Alignment.CenterVertically) {
@@ -3452,7 +3471,7 @@ class MainActivity : FragmentActivity() {
                         onClick={launchNativeDocumentPicker(true)}) {
                         Text("添加附件")
                     }
-                    Text("最多 3 个 · 共 5 MiB",style=MaterialTheme.typography.labelSmall)
+                    Text(attachmentSummary,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                 }
                 privateMailFiles.forEach { file ->
                     Row(modifier=Modifier.fillMaxWidth(),
@@ -3467,23 +3486,38 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                OutlinedTextField(value=privateMailScheduledAt,
+                var scheduleExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                TextButton(enabled=!privateMailBusy,onClick={scheduleExpanded=!scheduleExpanded}) {
+                    Text(if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) "定时发送 · ${privateMailScheduledAt.ifBlank { "未设置" }}" else "定时发送（可选）")
+                }
+                if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) OutlinedTextField(value=privateMailScheduledAt,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailScheduledAt=it.take(40)},
                     label={Text("定时发送 UTC（选填）")},
-                    placeholder={Text("2026-11-10T09:00:00Z")},
+                    placeholder={Text("YYYY-MM-DDTHH:MM:SSZ")},
                     singleLine=true,modifier=Modifier.fillMaxWidth())
                 Text("定时邮件最多提前 30 天；不能附加文件。发送失败保留正文，" +
                     "网络超时重试沿用同一请求 ID。",
                     style=MaterialTheme.typography.labelSmall)
-                Button(enabled=!privateMailBusy &&
-                    privateMailTo.isNotBlank() && privateMailSubject.isNotBlank() &&
-                    privateMailText.isNotBlank(),
-                    onClick=::sendNativePrivateMail,
+                Button(enabled=!privateMailBusy && recipientValid && copyValid &&
+                    privateMailSubject.isNotBlank() && privateMailText.isNotBlank(),
+                    onClick={confirmSend=true},
                     modifier=Modifier.fillMaxWidth()) {
                     Text(if(privateMailBusy) "正在提交…" else
                         if(privateMailScheduledAt.isNotBlank()) "安排发送" else "发送邮件")
                 }
+                if(confirmSend) AlertDialog(
+                    onDismissRequest={confirmSend=false},title={Text("确认发信？")},
+                    text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("发件人：$privateMailFrom")
+                        Text("收件人：${PrivateComposePresentation.recipientCount(privateMailTo)} 个")
+                        if(privateMailCc.isNotBlank())Text("抄送：${PrivateComposePresentation.recipientCount(privateMailCc)} 个")
+                        if(privateMailBcc.isNotBlank())Text("密送：${PrivateComposePresentation.recipientCount(privateMailBcc)} 个")
+                        Text(privateMailSubject,style=MaterialTheme.typography.titleMedium,maxLines=3)
+                        Text(attachmentSummary)
+                        if(privateMailScheduledAt.isNotBlank())Text("定时（UTC）：$privateMailScheduledAt")
+                    }},confirmButton={TextButton(enabled=!privateMailBusy,onClick={confirmSend=false;sendNativePrivateMail()}){Text("确认提交")}},
+                    dismissButton={TextButton(onClick={confirmSend=false}){Text("继续编辑")}})
                 if(privateMailLastScheduledId.isNotBlank())
                     OutlinedButton(enabled=!privateMailBusy,
                         onClick=::cancelNativePrivateScheduled) {

@@ -50,6 +50,7 @@ fun NativeMailReadingContent(
     var formatted by remember(messageKey,htmlBody.isNotBlank()) { mutableStateOf(htmlBody.isNotBlank()) }
     var confirmLink by remember(messageKey) { mutableStateOf<NativeSafeMailLink?>(null) }
     var notice by remember(messageKey) { mutableStateOf("") }
+    var readingSize by remember(messageKey) { mutableStateOf(16) }
     val locale=java.util.Locale.getDefault()
     fun t(zh:String,hant:String,en:String)=when {
         MailCodeCandidate.isTraditionalChinese(locale)->hant
@@ -108,6 +109,11 @@ fun NativeMailReadingContent(
                 }
             } else Text(t("纯文本正文","純文字正文","Plain text body"),style=MaterialTheme.typography.labelMedium)
         }
+        Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled=readingSize>14,onClick={readingSize=(readingSize-2).coerceAtLeast(14)}) { Text(t("字号 −","字級 −","A −")) }
+            TextButton(onClick={readingSize=16}) { Text("${readingSize}sp") }
+            OutlinedButton(enabled=readingSize<22,onClick={readingSize=(readingSize+2).coerceAtMost(22)}) { Text(t("字号 ＋","字級 ＋","A +")) }
+        }
         Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.35f)) {
           Column(modifier=Modifier.padding(14.dp)) {
           if(formatted && html.isNotBlank()) {
@@ -122,6 +128,7 @@ fun NativeMailReadingContent(
                 }},
                 update={view ->
                     view.setTextColor(color)
+                    view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,readingSize.toFloat())
                     // Sanitized first-party HTML: native spans only, never a WebView.
                     if(view.tag !== styledBody) {
                         view.text=styledBody
@@ -131,7 +138,7 @@ fun NativeMailReadingContent(
             )
         } else SelectionContainer {
             Text(text.ifBlank { t("此邮件没有可读取的文字正文。","此郵件沒有可讀取的文字正文。","No readable text in this email.") },
-                style=MaterialTheme.typography.bodyLarge.copy(lineHeight=25.sp))
+                style=MaterialTheme.typography.bodyLarge.copy(fontSize=readingSize.sp,lineHeight=(readingSize*1.55f).sp))
           }
           }
         }
