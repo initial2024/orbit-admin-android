@@ -25,4 +25,11 @@ class AdminVerificationFeedTest {
         assertNull(AdminVerificationFeed.parse(payload(item("private")).put("scanned",61)))
         assertNull(AdminVerificationFeed.parse(payload(item("private")).put("unavailable",1)))
     }
+
+    @Test fun nativeClientAllowsOnlyExactReadOnlyVerificationRoute() {
+        assertTrue(NativeAdminClient.allows("GET","/api/admin/verification-center"))
+        assertFalse(NativeAdminClient.allows("POST","/api/admin/verification-center"))
+        assertFalse(NativeAdminClient.allows("GET","/api/admin/verification-center?limit=500"))
+        assertFalse(NativeAdminClient.allows("GET","/api/admin/verification-center/other"))
+    }
 }
