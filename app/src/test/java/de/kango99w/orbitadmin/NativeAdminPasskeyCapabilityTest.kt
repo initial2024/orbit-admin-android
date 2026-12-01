@@ -27,14 +27,14 @@ class NativeAdminPasskeyCapabilityTest {
         val good=JSONObject()
             .put("request_id","a".repeat(24))
             .put("public_key",JSONObject().put("challenge","b".repeat(32))
-                .put("rpId","inbox.kango99w.de"))
-        assertNotNull(NativeAdminPasskeyGateway.Challenge.parse(good))
+                .put("rpId","inbox.kango99w.de").put("userVerification","required"))
+        assertNotNull(NativeAdminPasskeyGateway.Challenge.parse(good,false))
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(
-            JSONObject(good.toString()).put("request_id","short")))
+            JSONObject(good.toString()).put("request_id","short"),false))
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(
             JSONObject(good.toString()).put("public_key",JSONObject()
-                .put("challenge","b".repeat(32)).put("rpId","another.example"))))
+                .put("challenge","b".repeat(32)).put("rpId","another.example").put("userVerification","required")),false))
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(
-            JSONObject(good.toString()).put("public_key",JSONObject())))
+            JSONObject(good.toString()).put("public_key",JSONObject()),false))
     }
 }
