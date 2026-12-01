@@ -842,14 +842,14 @@ class MainActivity : FragmentActivity() {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = resumeOrbitEntry, onCheckedChange = ::setResumeOrbitEntry)
+                Checkbox(checked = resumeOrbitEntry, onCheckedChange = ::updateResumeOrbitPreference)
                 Text("下次验证后直接进入 Orbit Mail", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = ::lock) { Text("立即锁定") }
         }
     }
 
-    private fun setResumeOrbitEntry(enabled: Boolean) {
+    private fun updateResumeOrbitPreference(enabled: Boolean) {
         resumeOrbitEntry = enabled
         workspacePrefs.edit().putBoolean("resume_orbit_entry", enabled).apply()
     }
@@ -5771,7 +5771,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                             TextButton(onClick = {
-                                setResumeOrbitEntry(false)
+                                updateResumeOrbitPreference(false)
                                 lock()
                             }) { Text("入口") }
                             TextButton(onClick={openSection(MailSection.SETTINGS)}) {
