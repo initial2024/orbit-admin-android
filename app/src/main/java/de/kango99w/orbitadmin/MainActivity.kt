@@ -1621,13 +1621,12 @@ class MainActivity : FragmentActivity() {
             val responseToken = payload?.optString("snapshot")?.takeIf {
                 it.matches(Regex("^[a-f0-9]{64}$"))
             }
-            val correctMailbox = messageResult?.status == 200 && selected != null &&
-                payload?.optString("mailbox_id") == selected.id
-            val unchanged = correctMailbox && payload?.opt("unchanged") == true &&
-                payload?.has("messages") == false && requestedValidator != null &&
-                responseToken == requestedValidator.token
-            val messageListVerified = correctMailbox &&
-                (unchanged || (payload?.opt("unchanged") != true && messages != null))
+            val responseKind = NativeInboxResponsePolicy.classify(
+                messageResult?.status ?: 0, selected?.id, payload?.optString("mailbox_id"),
+                payload?.opt("unchanged"), payload?.has("messages") == true, messages != null,
+                requestedValidator?.token, responseToken)
+            val unchanged = responseKind == NativeInboxResponsePolicy.Kind.UNCHANGED
+            val messageListVerified = responseKind != NativeInboxResponsePolicy.Kind.INVALID
             if (unchanged && requestedValidator != null) mail.addAll(requestedValidator.rows)
             if (messageListVerified && !unchanged && messages != null) {
                 for (i in 0 until minOf(messages.length(), 30)) {
@@ -1674,7 +1673,7 @@ class MainActivity : FragmentActivity() {
                 nativeApiNotice = if (selected != null && !locked && !messageListVerified) {
                     "已核验邮箱 "+selected.address+"，但邮件列表读取失败（HTTP "+
                     (messageResult?.status ?: 0)+
-                    if(messageResult?.status==200) "，响应缺少 messages）。" else "）。"+
+                    if(messageResult?.status==200) "，响应缺少 messages 或快照校验失败）。" else "）。"+
                     "不能判定为空邮箱，请稍后刷新。"
                 } else if(selected==null)
                     "此普通账号尚未返回可访问的邮箱。管理员收件箱需在独立管理员入口查看。"
