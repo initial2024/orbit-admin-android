@@ -9,12 +9,14 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
 
-/** Native reader for the existing browser v2 single-file transfer format.
+/** Native reader for browser v2 single-file and v3 multi-file transfers.
  * No account cookies, no arbitrary URL fetch, no key in HTTP requests. */
 internal object NativeLargeDropReceiver {
     const val CHUNK=8*1024*1024
@@ -23,7 +25,8 @@ internal object NativeLargeDropReceiver {
     private val idPattern=Regex("^[A-Za-z0-9_-]{20,64}$")
     private val tokenPattern=Regex("^[A-Za-z0-9_-]{32,128}$")
     data class Link(val id:String,val key:ByteArray)
-    data class Manifest(val name:String,val size:Long,val count:Int,val hashes:List<String>)
+    data class Entry(val name:String,val size:Long)
+    data class Manifest(val name:String,val size:Long,val count:Int,val hashes:List<String>,val entries:List<Entry> = listOf(Entry(name,size)))
     class Prepared(val link:Link,val token:String,val manifest:Manifest) {
         fun wipe(){link.key.fill(0)}
     }
@@ -46,12 +49,26 @@ internal object NativeLargeDropReceiver {
         if(n.toDouble()!=l.toDouble()||l<0)throw IOException("TRANSFER_CONTRACT")
         return l
     }
-    fun manifest(v:JSONObject):Manifest {
-        if(exactNumber(v.opt("v"))!=2L)throw IOException("TRANSFER_SINGLE_FILE_ONLY")
-        val name=v.opt("name") as? String?:throw IOException("TRANSFER_CONTRACT")
+    private fun entryName(raw:Any?):String {
+        val name=raw as? String?:throw IOException("TRANSFER_FILENAME")
         if(name.isBlank()||name.length>180||name.all{it=='.'}||name.any{it.isISOControl()||it=='/'||it=='\\'||Character.getType(it)==Character.FORMAT.toInt()})throw IOException("TRANSFER_FILENAME")
+        return name
+    }
+    fun manifest(v:JSONObject):Manifest {
+        val version=exactNumber(v.opt("v"))
+        if(version !in 2L..3L)throw IOException("TRANSFER_VERSION")
         val size=exactNumber(v.opt("size"))
         if(size !in 1..MAX||exactNumber(v.opt("chunk_size"))!=CHUNK.toLong())throw IOException("TRANSFER_SIZE")
+        val entries=if(version==2L)listOf(Entry(entryName(v.opt("name")),size)) else {
+            val files=v.optJSONArray("files")?:throw IOException("TRANSFER_CONTRACT")
+            if(files.length() !in 2..10)throw IOException("TRANSFER_FILE_COUNT")
+            (0 until files.length()).map { i->
+                val row=files.optJSONObject(i)?:throw IOException("TRANSFER_CONTRACT")
+                val bytes=exactNumber(row.opt("size"))
+                if(bytes !in 1..MAX)throw IOException("TRANSFER_SIZE")
+                Entry(entryName(row.opt("name")),bytes)
+            }.also { if(it.sumOf{entry->entry.size}!=size)throw IOException("TRANSFER_SIZE") }
+        }
         val count=((size+CHUNK-1)/CHUNK).toInt()
         if(exactNumber(v.opt("chunk_count"))!=count.toLong())throw IOException("TRANSFER_CONTRACT")
         val hashes=v.optJSONArray("chunk_plain_sha256")?:throw IOException("TRANSFER_CONTRACT")
@@ -61,7 +78,47 @@ internal object NativeLargeDropReceiver {
             if(!Regex("^[A-Za-z0-9_-]{43}$").matches(hash))throw IOException("TRANSFER_CONTRACT")
             hash
         }
-        return Manifest(name,size,count,rows)
+        return Manifest(if(version==2L)entries.first().name else "Orbit-files.zip",size,count,rows,entries)
+    }
+    // Numbered, flat entries prevent collisions (including case-insensitive
+    // filesystems), path traversal and Windows device/stream filename tricks.
+    internal fun archiveName(index:Int,name:String):String {
+        val clean=name.map{if(it in ":*?\"<>|") '_' else it}.joinToString("").trimEnd(' ','.')
+        return (index+1).toString().padStart(2,'0')+"-"+clean.ifBlank{"file.bin"}
+    }
+    internal fun writeVerifiedPayload(m:Manifest,out:OutputStream,allowed:()->Boolean,chunk:(Int)->ByteArray) {
+        fun write(stream:OutputStream,zip:ZipOutputStream?) {
+            var fileIndex=0
+            var remaining=m.entries.first().size
+            if(zip!=null)zip.putNextEntry(ZipEntry(archiveName(fileIndex,m.entries[fileIndex].name)))
+            for(i in 0 until m.count){
+                if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+                val plain=chunk(i)
+                try{
+                    val expected=minOf(CHUNK.toLong(),m.size-i.toLong()*CHUNK).toInt()
+                    if(plain.size!=expected)throw IOException("TRANSFER_LENGTH")
+                    var offset=0
+                    while(offset<plain.size){
+                        if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+                        val n=minOf(8192L,remaining,(plain.size-offset).toLong()).toInt()
+                        if(n<=0)throw IOException("TRANSFER_LENGTH")
+                        stream.write(plain,offset,n);offset+=n;remaining-=n
+                        if(remaining==0L){
+                            zip?.closeEntry()
+                            fileIndex++
+                            if(fileIndex<m.entries.size){
+                                remaining=m.entries[fileIndex].size
+                                zip?.putNextEntry(ZipEntry(archiveName(fileIndex,m.entries[fileIndex].name)))
+                            }
+                        }
+                    }
+                }finally{plain.fill(0)}
+            }
+            if(fileIndex!=m.entries.size||remaining!=0L||!allowed())throw IOException("TRANSFER_LENGTH_OR_CANCELLED")
+            stream.flush()
+        }
+        if(m.entries.size==1)out.use{write(it,null)}
+        else ZipOutputStream(out).use{zip->zip.setLevel(0);write(zip,zip)}
     }
     fun decrypt(packet:ByteArray,link:Link,label:String,index:Int?=null,count:Int?=null):ByteArray {
         if(packet.size<29||packet.size>CHUNK+28||link.key.size!=32||!idPattern.matches(link.id))throw IOException("TRANSFER_PACKET")
@@ -147,19 +204,8 @@ internal object NativeLargeDropReceiver {
             committed=true
             if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
             val out=output()?:throw IOException("TRANSFER_OUTPUT_AFTER_COMMIT")
-            out.use { stream->
-                for(i in 0 until p.manifest.count){
-                    if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
-                    val plain=verifyChunk(File(dir,i.toString()).readBytes(),p,i)
-                    try{
-                        var offset=0
-                        while(offset<plain.size){
-                            if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
-                            val n=minOf(8192,plain.size-offset);stream.write(plain,offset,n);offset+=n
-                        }
-                    }finally{plain.fill(0)}
-                }
-                stream.flush()
+            writeVerifiedPayload(p.manifest,out,allowed){ i->
+                verifyChunk(File(dir,i.toString()).readBytes(),p,i)
             }
             return true
         }catch(_:Exception){return false}
