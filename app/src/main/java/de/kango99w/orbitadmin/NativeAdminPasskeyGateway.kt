@@ -56,6 +56,9 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
             }
         }
         fun serverFeedback(status:Int,code:String):String = when(code){
+            "PASSKEY_CHALLENGE_EXPIRED_OR_CHANGED" -> "本次登记挑战已失效或会话变化；请返回安全中心重新发起。"
+            "PASSKEY_CLIENT_DATA_REJECTED" -> "服务器拒绝凭证来源或挑战；请核对本机凭证服务。"
+            "PASSKEY_STORAGE_UNCONFIRMED" -> "系统可能已创建凭证，但服务器未确认登记；请检查登记状态。"
             "PASSKEY_NONE" -> "此管理员尚无可用通行密钥；请先使用密码＋2FA 登录并登记。"
             "PASSKEY_VERIFIER_NOT_READY" -> "服务端通行密钥验证尚未启用。"
             "PASSKEY_TOTP_REQUIRED" -> "管理员需先配置两步验证。"
@@ -111,6 +114,22 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                 val login=response.opt("sign_in") as? Boolean ?: return null
                 val register=response.opt("registration") as? Boolean ?: return null
                 return if(login||register)Capability(login,register) else null
+            }
+        }
+    }
+
+    data class Enrollment(val count:Int,val policyReady:Boolean,val totpReady:Boolean) {
+        companion object {
+            fun parse(response:JSONObject?):Enrollment? {
+                if(response?.optString("protocol")!="orbit-passkey-enrollment-v1")return null
+                val raw=response.opt("enrolled_count")
+                val count=(raw as? Number)?.toInt()?:return null
+                if(count !in 0..6||raw.toDouble()!=count.toDouble())return null
+                val ready=response.opt("ready") as? Boolean?:return null
+                val totp=response.opt("totp_ready") as? Boolean?:return null
+                val policy=response.opt("registration_control_ready") as? Boolean?:return null
+                if((count>0&&!totp)||(policy&&(!ready||!totp||count==0)))return null
+                return Enrollment(count,policy,totp)
             }
         }
     }

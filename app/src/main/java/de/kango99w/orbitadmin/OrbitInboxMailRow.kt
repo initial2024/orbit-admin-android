@@ -19,19 +19,19 @@ import androidx.compose.ui.unit.dp
 internal fun OrbitInboxMailRow(
     sender:String, subject:String, receivedAt:String,
     unread:Boolean?, possibleCode:Boolean, historical:Boolean=false,
-    enabled:Boolean=true, onOpen:()->Unit, avatar:@Composable ()->Unit
+    enabled:Boolean=true, onOpen:()->Unit, sourceLabel:String="", manualLabel:String="", avatar:@Composable ()->Unit
 ) {
     val palette=MaterialTheme.colorScheme
     val traditional=MailCodeCandidate.isTraditionalChinese()
-    val shape=RoundedCornerShape(17.dp)
+    val shape=RoundedCornerShape(12.dp)
     Surface(
         modifier=Modifier.fillMaxWidth().clip(shape)
             .clickable(enabled=enabled,role=Role.Button,onClick=onOpen),
         shape=shape,
-        color=if(unread==true)palette.primaryContainer.copy(alpha=0.32f)
-            else palette.surfaceVariant.copy(alpha=0.36f)
+        color=if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
+            else palette.surface
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min=84.dp).padding(horizontal=12.dp,vertical=10.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(horizontal=10.dp,vertical=8.dp),
             horizontalArrangement=Arrangement.spacedBy(11.dp),
             verticalAlignment=Alignment.CenterVertically) {
             avatar()
@@ -42,6 +42,7 @@ internal fun OrbitInboxMailRow(
                         modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,
                         style=if(unread==true||unread==null)MaterialTheme.typography.titleSmall
                             else MaterialTheme.typography.bodyMedium)
+                    Text(receivedAt,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant,modifier=Modifier.widthIn(max=112.dp))
                     if(unread==true) Surface(shape=CircleShape,color=palette.primary) {
                         Text(if(traditional)"未讀" else "未读",Modifier.padding(horizontal=6.dp,vertical=2.dp),
                             style=MaterialTheme.typography.labelSmall,color=palette.onPrimary)
@@ -53,9 +54,8 @@ internal fun OrbitInboxMailRow(
                         else MaterialTheme.typography.bodyMedium)
                 Row(verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(receivedAt,modifier=Modifier.weight(1f),maxLines=1,
-                        overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,
-                        color=palette.onSurfaceVariant)
+                    if(sourceLabel.isNotBlank())Text(sourceLabel,modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.primary)
+                    else Spacer(Modifier.weight(1f))
                     if(possibleCode && !historical) Surface(shape=RoundedCornerShape(8.dp),
                         color=palette.secondaryContainer) {
                         Text(if(traditional)"疑似驗證" else "疑似验证",
@@ -65,6 +65,7 @@ internal fun OrbitInboxMailRow(
                     if(historical)Text(if(traditional)"未核驗" else "未核验",
                         style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant)
                 }
+                if(manualLabel.isNotBlank())Text(manualLabel,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant)
             }
         }
     }

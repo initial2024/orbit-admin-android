@@ -52,4 +52,15 @@ class NativeAdminPasskeyCapabilityTest {
         assertTrue(NativeAdminPasskeyGateway.serverFeedback(503,"PASSKEY_VERIFIER_NOT_READY").contains("尚未启用"))
         assertFalse(NativeAdminPasskeyGateway.serverFeedback(500,"private-debug-value").contains("private-debug-value"))
     }
+
+    @Test fun enrollmentIsDistinctFromPublicCapabilities(){
+        val data=JSONObject().put("protocol","orbit-passkey-enrollment-v1").put("ready",true).put("totp_ready",true).put("enrolled_count",0).put("registration_control_ready",false)
+        assertEquals(0,NativeAdminPasskeyGateway.Enrollment.parse(data)?.count)
+        assertFalse(NativeAdminPasskeyGateway.Enrollment.parse(data)!!.policyReady)
+        assertNull(NativeAdminPasskeyGateway.Enrollment.parse(JSONObject(data.toString()).put("registration_control_ready",true)))
+        assertNull(NativeAdminPasskeyGateway.Enrollment.parse(JSONObject(data.toString()).put("enrolled_count","1")))
+        val ready=JSONObject(data.toString()).put("enrolled_count",1).put("registration_control_ready",true)
+        assertTrue(NativeAdminPasskeyGateway.Enrollment.parse(ready)!!.policyReady)
+        assertNull(NativeAdminPasskeyGateway.Enrollment.parse(JSONObject(ready.toString()).put("totp_ready",false)))
+    }
 }

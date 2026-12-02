@@ -62,6 +62,7 @@ class NativeAdminClient(context: Context) {
             "/api/admin/status",
             "/api/admin/verification-center",
             "/api/admin/passkeys/capabilities",
+            "/api/admin/passkeys/enrollment-status",
             "/api/admin/pieterj-mail/mailboxes",
             "/api/admin/ordinary-inbox/mailboxes",
             "/api/admin/ordinary-inbox/domains",
