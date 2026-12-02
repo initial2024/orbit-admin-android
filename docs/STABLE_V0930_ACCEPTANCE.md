@@ -46,3 +46,22 @@ Do not send passwords, OTP, personal messages, keystore bytes, token values or p
 Key readiness can now be verified without publishing an APK using the protected [manual Production signing-key check](https://github.com/initial2024/orbit-admin-android/actions/workflows/orbit-signing-key-readiness.yml). Setup instructions: [mobile key checklist](https://github.com/initial2024/orbit-admin-android/blob/main/docs/MOBILE_KEY_SETUP_FIRST_INSTALL.md).
 
 **Never label a release as ready merely because a branch's unsigned CI completed successfully.**
+
+## 2026-12-02 proposed signed physical-device candidate mode (review required)
+
+Current reviewed source is 0.9.41 / 58, not the historical 0.9.30 / 47 above.
+Stage 2 backend deployed successfully in kango99w-temp-mail Actions 46879405820.
+The candidate mode is explicit manual dispatch on reviewed main:
+`BUILD_SIGNED_DEVICE_CANDIDATE`. It uses the same live DAL, build, protected
+Production signing, fixed certificate, package/version, SHA-256 and optional
+FCM approval gates as stable. No publish job, no Release tag, different artifact
+and filenames, retention one day. Public repository Actions artifacts are not
+private; only dispatch if the owner accepts this visibility. Do not advertise
+or share the candidate as a stable release. Never upload keys or private logs.
+No FCM bypass is provided. A successful signed candidate does not itself prove
+physical-device or server acceptance. After actual owner tests, the existing
+separate `PUBLISH_SIGNED_STABLE` acknowledgement and Production gate remain
+mandatory; compare source commit, variant and config to the tested candidate.
+
+### Exact-binary promotion amendment
+Stable publication now requires the successful candidate run ID and SHA-256 of the actual APK tested by the owner. The stable invocation reruns source tests and live DAL checks, then under Production verifies the candidate's workflow/repository/main/commit/run-attempt provenance, source and configuration digest, AVENQIR mode, version and tested APK digest. It reuses the signed bytes; no re-sign or substitution is allowed. The original certificate and package checks still run. If the candidate expired (one-day retention), the source/config changed, or the hash differs, stop and repeat candidate acceptance. These are provenance checks, not proof that the human actually performed the device tests; the owner must attest separately through the existing stable acknowledgment.

@@ -76,4 +76,51 @@ class StableSigningWorkflowContractTest {
             assertTrue(line,Regex("@[0-9a-f]{40}(?:\\s|$)").containsMatchIn(line))
         }
     }
+
+    @Test fun signedDeviceCandidateCannotPublishStableRelease() {
+        val path=sequenceOf(
+            File("../.github/workflows/android-stable-release.yml"),
+            File(".github/workflows/android-stable-release.yml")
+        ).first { it.isFile }
+        val workflow=path.readText()
+        val build=workflow.substringAfter("\n  build:\n").substringBefore("\n  sign:\n")
+        val sign=workflow.substringAfter("\n  sign:\n").substringBefore("\n  publish:\n")
+        val publish=workflow.substringAfter("\n  publish:\n")
+        assertTrue(build.contains("inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'"))
+        assertTrue(sign.contains("inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'"))
+        assertTrue(sign.contains("environment: Production"))
+        assertTrue(sign.contains("retention-days: 1"))
+        assertTrue(sign.contains("orbit-device-candidate"))
+        assertTrue(sign.contains("DEVICE-CANDIDATE"))
+        assertTrue(sign.contains("echo \"tag=\""))
+        assertFalse(build.contains("gh release create"))
+        assertFalse(sign.contains("gh release create"))
+        assertFalse(publish.contains("BUILD_SIGNED_DEVICE_CANDIDATE"))
+        assertTrue(publish.contains("inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'"))
+        assertTrue(publish.contains("github.event_name == 'workflow_dispatch'"))
+        assertTrue(publish.contains("test \"\$APK\" = \"Orbit-Mail-\${TAG#orbit-mail-}.apk\""))
+        assertTrue(publish.contains("gh release create"))
+    }
+
+    @Test fun stablePublicationReusesExactDeviceTestedBytes() {
+        val path=sequenceOf(
+            File("../.github/workflows/android-stable-release.yml"),
+            File(".github/workflows/android-stable-release.yml")
+        ).first { it.isFile }
+        val workflow=path.readText()
+        val sign=workflow.substringAfter("\n  sign:\n").substringBefore("\n  publish:\n")
+        val keyStep=sign.substringAfter("      - name: Sign isolated APK")
+            .substringBefore("\n      - name:")
+        assertTrue(keyStep.contains("if: inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'"))
+        assertTrue(sign.contains("actions: read"))
+        assertTrue(sign.contains("r['head_sha']==os.environ['GITHUB_SHA']"))
+        assertTrue(sign.contains("r['path']=='.github/workflows/android-stable-release.yml'"))
+        assertTrue(sign.contains("r['conclusion']=='success'"))
+        assertTrue(sign.contains("CANDIDATE_PROVENANCE.json"))
+        assertTrue(sign.contains("json.loads(meta.read_text())==expected"))
+        assertTrue(sign.contains("digest==expected['apk_sha256']"))
+        assertTrue(sign.contains("config_sha256=os.environ['EXPECTED_CONFIG']"))
+        assertTrue(sign.contains("avenqir_mode=os.environ['AVENQIR_MODE']"))
+        assertTrue(sign.contains("EXACT_DEVICE_TESTED_APK=PASS"))
+    }
 }
