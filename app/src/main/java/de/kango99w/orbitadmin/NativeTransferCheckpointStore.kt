@@ -20,8 +20,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** One bounded, encrypted staging slot per bound device. No source URI, password,
  * TOTP, plaintext name or plaintext file is persisted. All calls are on IO. */
-internal class NativeTransferCheckpointStore(context:Context) {
-    private val root=File(context.noBackupFilesDir,"orbit-transfer-checkpoints-v1")
+internal class NativeTransferCheckpointStore(context:Context,private val receiving:Boolean=false) {
+    private val root=File(context.noBackupFilesDir,if(receiving)"orbit-receive-checkpoints-v1" else "orbit-transfer-checkpoints-v1")
+    private val alias=if(receiving)"orbit_receive_checkpoint_aes_gcm_v1" else ALIAS
     companion object {
         const val CHUNK=8388608
         const val MAX=104857600L
@@ -38,7 +39,7 @@ internal class NativeTransferCheckpointStore(context:Context) {
         internal fun digest(bytes:ByteArray)=Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
     }
     data class Record(val id:String,val token:String,val key:ByteArray,val expires:Long,
-        val total:Long,val hashes:List<String>,val manifestHash:String,val finalizing:Boolean=false){
+        val total:Long,val hashes:List<String>,val manifestHash:String,val finalizing:Boolean=false,val committed:Boolean=false){
         val count:Int get()=((total+CHUNK-1)/CHUNK).toInt()
         fun wipe(){key.fill(0)}
         override fun toString()="NativeTransferCheckpoint(redacted)"
@@ -49,17 +50,18 @@ internal class NativeTransferCheckpointStore(context:Context) {
         return File(root,name)
     }
     private fun metadata(owner:String)=AtomicFile(File(dir(owner),"checkpoint"))
-    private fun aad(owner:String)=("orbit-transfer-checkpoint-v1:"+owner).toByteArray(Charsets.UTF_8)
+    private fun aad(owner:String)=((if(receiving)"orbit-receive-checkpoint-v1:" else "orbit-transfer-checkpoint-v1:")+owner).toByteArray(Charsets.UTF_8)
     private fun key(create:Boolean):SecretKey? {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
-        (ks.getKey(ALIAS,null) as? SecretKey)?.let{return it}
+        (ks.getKey(alias,null) as? SecretKey)?.let{return it}
         if(!create)return null
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").apply{
-            init(KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256).setRandomizedEncryptionRequired(true).build())
         }.generateKey()
     }
+    fun hasAny():Boolean=try{root.exists()&&root.listFiles()?.isNotEmpty()!=false}catch(_:Exception){true}
     fun exists(owner:String):Boolean=try{dir(owner).exists()}catch(_:Exception){false}
     fun begin(owner:String,requiredBytes:Long=MAX):Boolean {
         require(requiredBytes in 1..MAX)
@@ -85,6 +87,7 @@ internal class NativeTransferCheckpointStore(context:Context) {
     }
     private fun validate(r:Record){
         require(idPattern.matches(r.id)&&tokenPattern.matches(r.token)&&r.key.size==32)
+        require(!r.committed||(receiving&&r.finalizing))
         require(r.total in 1..MAX&&r.expires>0&&r.hashes.size==r.count&&r.hashes.all{tokenPattern.matches(it)}&&tokenPattern.matches(r.manifestHash))
     }
     fun seal(owner:String,r:Record){
@@ -92,7 +95,7 @@ internal class NativeTransferCheckpointStore(context:Context) {
         val data=JSONObject().put("v",1).put("id",r.id).put("token",r.token)
             .put("key",Base64.getUrlEncoder().withoutPadding().encodeToString(r.key))
             .put("expires",r.expires).put("total",r.total).put("hashes",JSONArray(r.hashes))
-            .put("manifest",r.manifestHash).put("finalizing",r.finalizing)
+            .put("manifest",r.manifestHash).put("finalizing",r.finalizing).put("committed",r.committed)
             .toString().toByteArray(Charsets.UTF_8)
         try{
             require(data.size<=META_LIMIT)
@@ -135,7 +138,7 @@ internal class NativeTransferCheckpointStore(context:Context) {
             require(hashes.length() in 1..13)
             val bytes=Base64.getUrlDecoder().decode(obj.getString("key"));decoded=bytes
             val r=Record(obj.getString("id"),obj.getString("token"),bytes,obj.getLong("expires"),
-                obj.getLong("total"),(0 until hashes.length()).map{hashes.getString(it)},obj.getString("manifest"),obj.getBoolean("finalizing"))
+                obj.getLong("total"),(0 until hashes.length()).map{hashes.getString(it)},obj.getString("manifest"),obj.getBoolean("finalizing"),obj.optBoolean("committed",false))
             validate(r);decoded=null;r
         }catch(_:Exception){null}finally{decoded?.fill(0)}
     }
