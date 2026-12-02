@@ -501,6 +501,7 @@ class MainActivity : FragmentActivity() {
     private var nativeCreateDomain by mutableStateOf("")
     private var nativePickedFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
     private val nativeTransferIo=Executors.newSingleThreadExecutor()
+    private val transferCheckpoint by lazy{NativeTransferCheckpointStore(applicationContext)}
     private val transferEpoch=AtomicLong(0)
     private var transferLink by mutableStateOf("")
     private var transferShare by mutableStateOf("")
@@ -522,13 +523,16 @@ class MainActivity : FragmentActivity() {
         if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
         val files=nativePickedFiles.map{file->NativeLargeDropUploader.Source(file.displayName,file.sizeBytes){contentResolver.openInputStream(file.uri)}}
         if(NativeLargeDropUploader.total(files)==null){transferNotice="请选择大小已知且合计不超过100 MiB的文件。";return}
-        transferShare="";transferBusy=true;transferNotice="正在复核身份及传输额度…"
+        transferShare="";transferBusy=true;transferNotice="正在复核身份、额度并在本机加密暂存…"
         val epoch=transferEpoch.incrementAndGet()
         nativeTransferIo.execute{
-            val result=NativeLargeDropUploader.upload(files,ttl,downloads,password,totp,
-                {payload->nativeDeviceClient.createTransfer(payload)},
-                {transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device},
-                {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已加密上传分片 $done / $total"}})
+            val result=NativeTransferCheckpointStore.exclusive({NativeLargeDropUploader.Result(null,"另一项传输尚未退出，请稍后主动重试。")}){
+                NativeLargeDropUploader.upload(files,ttl,downloads,password,totp,
+                    {payload->nativeDeviceClient.createTransfer(payload)},
+                    {transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device},
+                    {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已加密上传分片 $done / $total"}},
+                    transferCheckpoint,device)
+            }
             runOnUiThread{
                 if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
                     transferBusy=false;transferNotice=result.notice
@@ -536,6 +540,45 @@ class MainActivity : FragmentActivity() {
                     if(result.link!=null){transferShare=result.link;nativePickedFiles=emptyList()}
                 }
             }
+        }
+    }
+    private fun resumeNativeUpload(){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        transferBusy=true;transferShare="";transferNotice="正在核验本机暂存与服务器文件归属…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val allowed={transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device}
+            var denied=false
+            val result=NativeTransferCheckpointStore.exclusive({NativeLargeDropUploader.Result(null,"另一项传输尚未退出。")}){
+                NativeLargeDropUploader.resume(transferCheckpoint,device,{record->
+                    val response=nativeDeviceClient.fetch("/api/account/native-device/transfers/owned")
+                    denied=response.status==401
+                    allowed()&&response.status==200&&NativeTransferReadPolicy.owned(response.value)?.any{
+                        it.id==record.id&&it.size==record.total&&it.chunks==record.count&&it.expires==record.expires&&it.status=="uploading"
+                    }==true
+                },allowed,{done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已确认分片 $done / $total"}})
+            }
+            runOnUiThread{
+                if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                    transferBusy=false;transferNotice=result.notice
+                    if(denied){rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(result.link!=null){transferShare=result.link;nativePickedFiles=emptyList()}
+                }
+            }
+        }
+    }
+    private fun discardNativeUploadCheckpoint(){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        transferBusy=true;val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val result=NativeTransferCheckpointStore.exclusive({false}){
+                transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device&&transferCheckpoint.clearAll()
+            }
+            runOnUiThread{if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                transferBusy=false;transferNotice=if(result)"本机加密暂存已清理；服务器记录及额度未修改。" else "暂存清理未完成。"
+            }}
         }
     }
     private fun prepareTransferReceive(){
@@ -3335,6 +3378,18 @@ class MainActivity : FragmentActivity() {
                         enabled=!transferBusy,onClick = { launchNativeDocumentPicker(false) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("从手机选择文件") }
+                    if(workspace==MailWorkspace.ORDINARY&&nativeDeviceClient.isBound()){
+                        var confirmDiscard by androidx.compose.runtime.remember(nativeDeviceClient.currentId()){mutableStateOf(false)}
+                        Text("网络中断或重启后，可主动继续已完整暂存的上传；不会重新扣除创建额度。",style=MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick=::resumeNativeUpload,modifier=Modifier.weight(1f)){Text("继续上传")}
+                            TextButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick={confirmDiscard=true},modifier=Modifier.weight(1f)){Text("清理暂存")}
+                        }
+                        if(confirmDiscard&&!transferBusy)AlertDialog(onDismissRequest={confirmDiscard=false},title={Text("清理本机加密暂存？")},
+                            text={Text("仅删除本机上传恢复材料（包括旧设备暂存）；不会删除服务器文件或退还额度。清理后不能继续原上传。")},
+                            confirmButton={TextButton(onClick={confirmDiscard=false;discardNativeUploadCheckpoint()}){Text("确认清理")}},
+                            dismissButton={TextButton(onClick={confirmDiscard=false}){Text("取消")}})
+                    }
                     if (nativePickedFiles.isNotEmpty()) {
                         Text("本机已选择 ${nativePickedFiles.size} 个文件（均未上传）",
                             style = MaterialTheme.typography.titleSmall)
