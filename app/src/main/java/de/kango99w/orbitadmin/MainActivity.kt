@@ -5490,11 +5490,11 @@ class MainActivity : FragmentActivity() {
     }
 
 
-    private fun submitAdminRegistrationControl() {
+    private fun submitAdminRegistrationControl(usePasskey:Boolean=false) {
         if (!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
             adminPane!="registration" || adminBusy || adminRegPolicy==null) return
         val revision=adminRegPolicy?.optInt("revision",0) ?: 0
-        if(revision<=0 || adminRegPassword.isBlank()) {
+        if(revision<=0 || (!usePasskey && adminRegPassword.isBlank())) {
             adminRegMessage="需先读取服务器配置，并输入当前管理员密码。"
             return
         }
@@ -5521,7 +5521,12 @@ class MainActivity : FragmentActivity() {
             .put("start_at",if(timed)start else JSONObject.NULL)
             .put("open_minutes",minutes).put("closed_minutes",closed)
             .put("max_accounts",quota ?: JSONObject.NULL)
-            .put("current_password",adminRegPassword)
+        if(usePasskey){
+            adminRegPassword="";adminRegTotp=""
+            beginRegistrationPolicyPasskey(body,revision)
+            return
+        }
+        body.put("current_password",adminRegPassword)
             .put("current_totp",adminRegTotp)
         adminBusy=true
         adminRegMessage="正在验证并更新服务端注册策略…"
@@ -5552,13 +5557,55 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun beginRegistrationPolicyPasskey(policy:JSONObject,revision:Int) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||adminPane!="registration"||
+           adminBusy||adminPasskeyBusy||adminPasskeyProbeBusy||adminPasskeyCapability?.signIn!=true)return
+        if(adminPasskeyProbeAtMs<=0L||SystemClock.elapsedRealtime()-adminPasskeyProbeAtMs !in 0..300_000L){
+            adminRegMessage="请重新核验通行密钥后再保存。";probeNativeAdminPasskeys(force=true);return
+        }
+        val epoch=nativeAdminClient.requestEpoch()
+        val generation=adminPasskeyGeneration.incrementAndGet()
+        val prefix="/api/admin/passkeys/registration-control"
+        adminBusy=true;adminPasskeyBusy=true;adminRegMessage="正在验证通行密钥…"
+        fun current()=unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&adminPane=="registration"&&
+            activeSection==MailSection.ADMIN&&epoch==nativeAdminClient.requestEpoch()&&adminPasskeyGeneration.get()==generation
+        fun finish(message:String){adminBusy=false;adminPasskeyBusy=false;adminRegMessage=message}
+        adminReadIo.execute {
+            val response=nativeAdminClient.post(prefix+"/options",JSONObject().put("policy",policy),epoch)
+            val challenge=if(response.status==200)NativeAdminPasskeyGateway.Challenge.parse(response.value,false) else null
+            runOnUiThread {
+                if(!current())return@runOnUiThread
+                if(challenge==null){finish(NativeAdminPasskeyGateway.serverFeedback(response.status,response.error.orEmpty()));return@runOnUiThread}
+                adminPasskeySheetAtMs=SystemClock.elapsedRealtime()
+                nativeAdminPasskeys.signIn(challenge){credential,error->
+                    adminPasskeySheetAtMs=0L
+                    if(current()){
+                        if(credential==null)finish(error?:"验证未完成。")
+                        else adminReadIo.execute {
+                            val verified=nativeAdminClient.post(prefix+"/verify",credential.put("policy",policy),epoch)
+                            runOnUiThread {
+                                if(current()){
+                                    val result=verified.value
+                                    if(verified.status==200&&result?.optBoolean("enabled")==true&&result.optInt("revision")==revision+1){
+                                        adminRegPolicy=result;adminLoadedAt.remove("registration")
+                                        finish("服务器已保存；网页与应用共用规则。")
+                                    }else finish("保存未确认，请刷新（HTTP "+verified.status+"）")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     private fun NativeRegistrationControlContent() {
         Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text("新用户注册 · 统一服务端规则",
-                style=MaterialTheme.typography.titleLarge)
-            Text("仅影响新用户注册，包括邀请码与自助注册。已有账号的登录、邮箱和历史数据保持不变。",
+            .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            var passwordFallback by remember { mutableStateOf(false) }
+            var confirmPasskey by remember { mutableStateOf(false) }
+            Text("仅影响新用户注册；已有账号不受影响。",
                 style=MaterialTheme.typography.bodySmall)
             val policy=adminRegPolicy
             if(policy==null) {
@@ -5630,6 +5677,15 @@ class MainActivity : FragmentActivity() {
                     singleLine=true,modifier=Modifier.fillMaxWidth())
             }
             HorizontalDivider()
+            Button(enabled=!adminBusy&&!adminPasskeyBusy&&adminPasskeyCapability?.signIn==true,
+                onClick={confirmPasskey=true},modifier=Modifier.fillMaxWidth()){Text("通行密钥 · 验证并保存")}
+            if(confirmPasskey)AlertDialog(onDismissRequest={confirmPasskey=false},title={Text("确认修改注册规则？")},
+                text={Text("仅影响新用户。接下来使用系统通行密钥验证本次修改。")},
+                confirmButton={TextButton(onClick={confirmPasskey=false;submitAdminRegistrationControl(true)}){Text("继续验证")}},
+                dismissButton={TextButton(onClick={confirmPasskey=false}){Text("取消")}})
+            if(adminPasskeyCapability?.signIn!=true)TextButton(enabled=!adminBusy&&!adminPasskeyProbeBusy,onClick={probeNativeAdminPasskeys(force=true)}){Text("检测通行密钥")}
+            TextButton(enabled=!adminBusy,onClick={passwordFallback=!passwordFallback;if(!passwordFallback){adminRegPassword="";adminRegTotp=""}}){Text(if(passwordFallback)"收起密码和 2FA" else "使用密码和 2FA ▾")}
+            if(passwordFallback){
             OutlinedTextField(value=adminRegPassword,
                 onValueChange={adminRegPassword=it.take(128)},
                 label={Text("管理员当前密码 · 必填")},
@@ -5639,15 +5695,14 @@ class MainActivity : FragmentActivity() {
                 onValueChange={adminRegTotp=it.filter(Char::isDigit).take(6)},
                 label={Text("管理员 2FA（已启用时必填）")},
                 singleLine=true,modifier=Modifier.fillMaxWidth())
-            if(adminRegMessage.isNotBlank())Text(adminRegMessage,
-                style=MaterialTheme.typography.bodySmall)
             Button(enabled=!adminBusy && adminRegPassword.isNotBlank(),
                 onClick={showAdminRegConfirm=true},
                 modifier=Modifier.fillMaxWidth()) {
                 Text(if(adminBusy)"服务器验证中…" else "验证并保存规则")
             }
-            Text("时间由服务器计算，不依赖 APK 保持运行。名额仅是额外控制，现有全站上限与风控仍然有效。",
-                style=MaterialTheme.typography.labelSmall)
+            }
+            if(adminRegMessage.isNotBlank())Text(adminRegMessage,style=MaterialTheme.typography.bodySmall)
+            Text("时间与名额由服务器执行。",style=MaterialTheme.typography.labelSmall)
         }
     }
 

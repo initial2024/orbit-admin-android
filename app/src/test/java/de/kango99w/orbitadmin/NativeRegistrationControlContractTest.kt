@@ -75,4 +75,17 @@ class NativeRegistrationControlContractTest {
   assertTrue(pane.contains("#admin-screen=orbit-passkey-panel"))
   assertTrue(ui.contains("if(pane==\"security\") probeNativeAdminPasskeys(force=force)"))
  }
+
+ @Test fun nativeRegistrationStepUpNeverUsesLoginOrPasswordShortcut() {
+  val ui=source("MainActivity.kt")
+  val client=source("NativeAdminClient.kt")
+  assertTrue(client.contains("/api/admin/passkeys/registration-control/options"))
+  assertTrue(client.contains("/api/admin/passkeys/registration-control/verify"))
+  val action=ui.substringAfter("private fun beginRegistrationPolicyPasskey(").substringBefore("private fun NativeRegistrationControlContent()")
+  assertTrue(action.contains("nativeAdminPasskeys.signIn(challenge)"))
+  assertTrue(action.contains("credential.put(\"policy\",policy)"))
+  assertTrue(action.contains("result.optInt(\"revision\")==revision+1"))
+  assertFalse(action.contains("current_password"))
+  assertTrue(ui.contains("if(passwordFallback){"))
+ }
 }

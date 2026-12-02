@@ -81,6 +81,8 @@ class NativeAdminClient(context: Context) {
             "/api/admin/passkeys/registration/options",
             "/api/admin/passkeys/registration/verify",
             "/api/admin/passkeys/revoke-all",
+            "/api/admin/passkeys/registration-control/options",
+            "/api/admin/passkeys/registration-control/verify",
             "/api/admin/private-mail-handoff",
             "/api/admin/registration-control",
             "/api/admin/lucky-glyphs/checkin", "/api/admin/lucky-glyphs/draw",
