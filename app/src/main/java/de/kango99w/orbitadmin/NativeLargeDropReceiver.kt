@@ -149,13 +149,13 @@ internal object NativeLargeDropReceiver {
             c.setRequestProperty("Cache-Control","no-store")
             if(token!=null)c.setRequestProperty("Authorization","Bearer $token")
             val code=c.responseCode
-            if(code !in 200..299)throw IOException("TRANSFER_HTTP_$code")
+            if(code !in 200..299)throw NativeTransferChunkRetry.HttpFailure(code)
             if(limit==0)return ByteArray(0)
             if(c.contentType?.substringBefore(';')?.trim()?.lowercase()!=mime)throw IOException("TRANSFER_MIME")
             if(c.contentLengthLong>limit)throw IOException("TRANSFER_LENGTH")
             return c.inputStream.use { input->
                 val buf=ByteArray(limit+1);var n=0
-                while(n<buf.size){val k=input.read(buf,n,buf.size-n);if(k<0)break;n+=k}
+                while(n<buf.size){val k=input.read(buf,n,buf.size-n);if(k<0)break;if(k==0)throw IOException("TRANSFER_BODY_READ");n+=k}
                 if(n>limit)throw IOException("TRANSFER_LENGTH")
                 buf.copyOf(n)
             }
@@ -192,7 +192,12 @@ internal object NativeLargeDropReceiver {
             if(!allowed()||cache.usableSpace<p.manifest.size+10485760||!dir.mkdir())throw IOException("TRANSFER_STORAGE")
             for(i in 0 until p.manifest.count){
                 if(!allowed())throw IOException("TRANSFER_CANCELLED")
-                val packet=request(p.link.id,"chunks/$i","GET",p.token,CHUNK+28,"application/octet-stream")
+                val expected=minOf(CHUNK.toLong(),p.manifest.size-i.toLong()*CHUNK).toInt()+28
+                val packet=NativeTransferChunkRetry.run(allowed){
+                    val bytes=request(p.link.id,"chunks/$i","GET",p.token,expected,"application/octet-stream")
+                    if(bytes.size<expected)throw java.io.EOFException("TRANSFER_TRUNCATED_CHUNK")
+                    bytes
+                }
                 val plain=verifyChunk(packet,p,i);plain.fill(0)
                 if(!allowed())throw IOException("TRANSFER_CANCELLED")
                 File(dir,i.toString()).writeBytes(packet)
