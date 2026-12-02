@@ -43,4 +43,13 @@ class NativeAdminPasskeyCapabilityTest {
         assertNull(NativeAdminPasskeyGateway.Challenge.parse(
             JSONObject(good.toString()).put("public_key",JSONObject()),false))
     }
+    @Test fun passkeyErrorsAreSpecificButNeverExposeProviderText(){
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("androidx.credentials.TYPE_NO_CREDENTIAL",false).contains("没有找到"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("androidx.credentials.TYPE_GET_PUBLIC_KEY_CREDENTIAL_DOM_EXCEPTION/androidx.credentials.TYPE_SECURITY_ERROR",false).contains("安全关联"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_USER_CANCELED",true).contains("取消"))
+        assertFalse(NativeAdminPasskeyGateway.providerFeedback("arbitrary-secret-provider-message",false).contains("arbitrary"))
+        assertTrue(NativeAdminPasskeyGateway.serverFeedback(409,"PASSKEY_NONE").contains("登记"))
+        assertTrue(NativeAdminPasskeyGateway.serverFeedback(503,"PASSKEY_VERIFIER_NOT_READY").contains("尚未启用"))
+        assertFalse(NativeAdminPasskeyGateway.serverFeedback(500,"private-debug-value").contains("private-debug-value"))
+    }
 }
