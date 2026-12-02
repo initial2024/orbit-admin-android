@@ -4018,8 +4018,14 @@ class MainActivity : FragmentActivity() {
                 else null
             runOnUiThread {
                 if(unlocked && workspace==MailWorkspace.ADMIN &&
-                    adminPasskeyGeneration.get()==token && epoch==nativeAdminClient.requestEpoch()) {
+                    adminPasskeyGeneration.get()==token) {
                     adminPasskeyProbeBusy=false
+                    if(epoch!=nativeAdminClient.requestEpoch()){
+                        adminPasskeyProbeAtMs=0L
+                        adminPasskeyCapability=null
+                        adminPasskeyAvailability="管理员会话已变化，请重新核验通行密钥。"
+                        return@runOnUiThread
+                    }
                     adminPasskeyCapability=capability
                     adminPasskeyAvailability=when {
                         capability!=null -> "通行密钥服务已核验"
@@ -4064,6 +4070,11 @@ class MainActivity : FragmentActivity() {
             runOnUiThread {
                 if(!unlocked || workspace!=MailWorkspace.ADMIN ||
                     adminPasskeyGeneration.get()!=generation)return@runOnUiThread
+                if(epoch!=nativeAdminClient.requestEpoch()){
+                    adminPasskeyBusy=false
+                    adminPasskeyNotice="管理员会话已变化，请重新发起通行密钥操作。"
+                    return@runOnUiThread
+                }
                 if(challenge==null) {
                     adminPasskeyBusy=false
                     adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(response.status,response.value?.optString("error").orEmpty())
@@ -4074,10 +4085,14 @@ class MainActivity : FragmentActivity() {
                     adminPasskeySheetAtMs=0L
                     if(!unlocked || workspace!=MailWorkspace.ADMIN ||
                         adminPasskeyGeneration.get()!=generation) {
+                        // A superseded callback cannot mutate the next ceremony.
+                    } else if(epoch!=nativeAdminClient.requestEpoch()){
                         adminPasskeyBusy=false
+                        adminPasskeyNotice="管理员会话已变化，请重新发起通行密钥操作。"
                     } else if(credential==null) {
                         adminPasskeyBusy=false
-                        adminPasskeyNotice=error ?: "通行密钥未完成。"
+                        if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
+                        else adminPasskeyNotice=error ?: "通行密钥未完成。"
                     } else {
                         adminReadIo.execute {
                             val verified=nativeAdminClient.post(
