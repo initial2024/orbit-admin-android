@@ -4000,11 +4000,12 @@ class MainActivity : FragmentActivity() {
 
     /** Unverified capabilities remain disabled; offer a visible retry instead of hiding the feature. */
     private fun probeNativeAdminPasskeys(force:Boolean=false) {
-        if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyProbeBusy) return
+        if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyProbeBusy || adminPasskeyBusy) return
         val now=SystemClock.elapsedRealtime()
         if(!force && adminPasskeyProbeAtMs>0L && now-adminPasskeyProbeAtMs in 0..300_000L)
             return
         adminPasskeyProbeBusy=true
+        adminPasskeyCapability=null
         adminPasskeyAvailability="正在核验通行密钥服务…"
         adminPasskeyProbeAtMs=now
         val token=adminPasskeyGeneration.get()
@@ -4016,14 +4017,15 @@ class MainActivity : FragmentActivity() {
                     response.value,BuildConfig.APPLICATION_ID)
                 else null
             runOnUiThread {
-                adminPasskeyProbeBusy=false
                 if(unlocked && workspace==MailWorkspace.ADMIN &&
-                    adminPasskeyGeneration.get()==token) {
+                    adminPasskeyGeneration.get()==token && epoch==nativeAdminClient.requestEpoch()) {
+                    adminPasskeyProbeBusy=false
                     adminPasskeyCapability=capability
                     adminPasskeyAvailability=when {
                         capability!=null -> "通行密钥服务已核验"
                         response.status!=200 -> "通行密钥服务暂不可用（HTTP ${response.status}）"
                         response.value?.optString("reason")=="PASSKEY_VERIFIER_NOT_READY" -> "服务端验证尚未启用；请使用密码及 2FA"
+                        response.value?.opt("enabled")==true -> "当前 APK 签名或服务端关联协议未通过核验；请勿重新绑定或卸载原应用。"
                         else -> "服务端或应用签名关联尚未核验；请使用原登录方式"
                     }
                 }
@@ -4037,8 +4039,16 @@ class MainActivity : FragmentActivity() {
         val enabled=if(registration)adminPasskeyCapability?.registration==true
             else adminPasskeyCapability?.signIn==true
         if(!enabled || !unlocked || workspace!=MailWorkspace.ADMIN ||
-            adminPasskeyBusy || adminBusy || (registration!=adminAuthenticated))
+            adminPasskeyProbeBusy || adminPasskeyBusy || adminBusy || (registration!=adminAuthenticated)){
+            reauth.remove("current_password");reauth.remove("current_totp")
             return
+        }
+        if(adminPasskeyProbeAtMs<=0L || SystemClock.elapsedRealtime()-adminPasskeyProbeAtMs !in 0..300_000L){
+            reauth.remove("current_password");reauth.remove("current_totp")
+            adminPasskeyNotice="通行密钥能力核验已过期，请重新检测后手动发起。"
+            probeNativeAdminPasskeys(force=true)
+            return
+        }
         val generation=adminPasskeyGeneration.incrementAndGet()
         val epoch=nativeAdminClient.requestEpoch()
         val prefix=if(registration)"/api/admin/passkeys/registration"
@@ -4056,8 +4066,7 @@ class MainActivity : FragmentActivity() {
                     adminPasskeyGeneration.get()!=generation)return@runOnUiThread
                 if(challenge==null) {
                     adminPasskeyBusy=false
-                    adminPasskeyNotice="通行密钥挑战暂不可用（HTTP "+
-                        response.status+"）；请使用原登录方式。"
+                    adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(response.status,response.value?.optString("error").orEmpty())
                     return@runOnUiThread
                 }
                 adminPasskeySheetAtMs=SystemClock.elapsedRealtime()
@@ -4082,15 +4091,13 @@ class MainActivity : FragmentActivity() {
                                     adminPasskeyNotice=if(verified.status==201 &&
                                         verified.value?.optBoolean("registered")==true)
                                         "通行密钥已由服务器验证并登记。"
-                                    else "通行密钥未完成服务端登记（HTTP "+
-                                        verified.status+"）。"
+                                    else NativeAdminPasskeyGateway.serverFeedback(verified.status,verified.value?.optString("error").orEmpty())
                                 } else if(verified.status==200 &&
                                     verified.value?.optBoolean("authenticated")==true) {
                                     // Only a fresh /api/admin/status grants dashboard access.
                                     refreshNativeAdmin()
                                 } else {
-                                    adminPasskeyNotice="服务器未接受通行密钥（HTTP "+
-                                        verified.status+"）；原登录方式仍可使用。"
+                                    adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(verified.status,verified.value?.optString("error").orEmpty())
                                 }
                             }
                         }
