@@ -4978,6 +4978,7 @@ class MainActivity : FragmentActivity() {
             adminRegPolicy = null
             adminRegMessage = ""
         }
+        if(pane=="security") probeNativeAdminPasskeys(force=force)
         if(recent && !force && pane !in setOf("mailboxes","glyphs","activation"))return
         if(pane=="records" || pane=="activation") {
             adminActivationEvidenceReady=false
@@ -5605,28 +5606,30 @@ class MainActivity : FragmentActivity() {
                 Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
                     shape=RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text("通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
+                        Text("Orbit Hub 通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
                         Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
                         TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
                             onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
                         TextButton(enabled=!adminPasskeyBusy&&!adminBusy,
-                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/")}) {
-                            Text("在系统浏览器管理通行密钥")
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=orbit-passkey-panel")}) {
+                            Text("在系统浏览器管理 Orbit Hub 通行密钥")
                         }
                         Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
                             style=MaterialTheme.typography.labelSmall)
                     }
                 }
             }
-            if(adminPane=="security" && adminPasskeyCapability?.registration==true) {
-                OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
+            if(adminPane=="security") {
+                OutlinedButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
                     onClick={adminPasskeyReauthAction="register"},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp)) {
                     Text(if(adminPasskeyBusy)"正在登记通行密钥…" else
                         "为管理员账号创建通行密钥")
                 }
-                TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
+                TextButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
                     onClick={adminPasskeyReauthAction="revoke"}) { Text("撤销全部通行密钥") }
+                if(adminPasskeyCapability?.registration!=true)
+                    Text("登记暂不可用：请重新核验原始签名与服务器能力；密码和 2FA 保持可用。",modifier=Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.bodySmall)
                 if(adminPasskeyNotice.isNotBlank())
                     Text(adminPasskeyNotice,modifier=Modifier.padding(14.dp),
                         style=MaterialTheme.typography.bodySmall)
@@ -5868,6 +5871,8 @@ class MainActivity : FragmentActivity() {
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("domains")})
                             DropdownMenuItem(text={Text("用户与登记详情")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("users")})
+                            DropdownMenuItem(text={Text("Orbit Hub 通行密钥 / 安全中心")},
+                                onClick={adminQuickMenuOpen=false;openAdminNativePane("security")})
                             DropdownMenuItem(text={Text("新用户注册规则")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("registration")})
                             DropdownMenuItem(text={Text("退出管理员")},
@@ -5877,6 +5882,12 @@ class MainActivity : FragmentActivity() {
                 }
             }
             HorizontalDivider()
+            if(adminAuthenticated && adminPane=="mailboxes") {
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("security")},modifier=Modifier.weight(1f)) { Text("通行密钥") }
+                    OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("registration")},modifier=Modifier.weight(1f)) { Text("注册控制") }
+                }
+            }
             if(adminAuthenticated && adminMailboxListLoading)
                 LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
             if (adminError.isNotBlank()) {
@@ -5972,10 +5983,9 @@ class MainActivity : FragmentActivity() {
                         TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
                             onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新检测通行密钥") }
                     }
-                    if(adminPasskeyCapability?.signIn==true && !adminTotpRequired &&
-                        !adminSessionUnknown)
+                    if(!adminTotpRequired)
                         OutlinedButton(
-                            enabled=!adminPasskeyBusy&&!adminBusy,
+                            enabled=adminPasskeyCapability?.signIn==true&&!adminSessionUnknown&&!adminPasskeyBusy&&!adminBusy,
                             onClick={beginNativeAdminPasskey(false)},
                             modifier=Modifier.fillMaxWidth()) {
                             Text(if(adminPasskeyBusy)"正在通过系统通行密钥验证…" else
@@ -6583,7 +6593,7 @@ class MainActivity : FragmentActivity() {
                     }) {
                         Icon(painterResource(R.drawable.ic_shield), contentDescription = null)
                         Spacer(Modifier.padding(horizontal = 3.dp))
-                        Text("管理员 2FA / 可信设备（原生）")
+                        Text("Orbit Hub 通行密钥 / 2FA / 可信设备")
                     }
                     OutlinedButton(onClick = { showClearConfirm = true }) { Text("清除 APK 本机网站数据") }
                     Text("清理本地数据不会撤销服务器上的管理员会话。",
