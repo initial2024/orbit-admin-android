@@ -23,12 +23,12 @@ internal object PrivateContactPolicy {
             !NativePrivateMailClient.validEmailList(e,true))return null
         return PrivateContact(n,e)
     }
-    fun append(current:String,email:String):String? {
+    fun append(current:String,email:String,maxLength:Int=1200):String? {
         val contact=normalize("",email)?:return null
         if(current.isNotBlank()&&!NativePrivateMailClient.validEmailList(current,true))return null
         val parts=current.split(',', ';', '\n').map{it.trim()}.filter{it.isNotBlank()}
         val result=(parts+contact.email).distinctBy{it.lowercase(java.util.Locale.ROOT)}.joinToString(", ")
-        return result.takeIf{it.length<=1200&&NativePrivateMailClient.validEmailList(it,true)}
+        return result.takeIf{maxLength in 1..1200&&it.length<=maxLength&&NativePrivateMailClient.validEmailList(it,true)}
     }
     /** One address only. Reject malformed display-name and group syntax. */
     fun fromSender(value:String):PrivateContact? {
@@ -40,13 +40,17 @@ internal object PrivateContactPolicy {
     fun suggestions(rows:List<PrivateContact>,current:String):List<PrivateContact> {
         val parts=current.split(',', ';', '\n')
         val query=parts.last().trim()
-        if(query.length<2)return emptyList()
+        if(query.length<2||NativePrivateMailClient.validEmailList(query,true))return emptyList()
         val selected=parts.dropLast(1).map{it.trim().lowercase(java.util.Locale.ROOT)}.toSet()
         return rows.filter{it.email !in selected &&
             (it.email.contains(query,true)||it.name.contains(query,true))}.take(5)
     }
-    fun complete(current:String,email:String):String? =
-        append(current.split(',', ';', '\n').dropLast(1).joinToString(", "),email)
+    fun complete(current:String,email:String,maxLength:Int=1200):String? {
+        val parts=current.split(',', ';', '\n')
+        // A complete last address is an explicit recipient, not autocomplete text.
+        if(NativePrivateMailClient.validEmailList(parts.last().trim(),true))return append(current,email,maxLength)
+        return append(parts.dropLast(1).joinToString(", "),email,maxLength)
+    }
     fun valid(rows:List<PrivateContact>)=rows.size<=MAX&&rows.map{it.email}.distinct().size==rows.size&&
         rows.all{normalize(it.name,it.email)==it}
 }
