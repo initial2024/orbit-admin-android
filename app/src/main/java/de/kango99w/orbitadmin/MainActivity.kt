@@ -3308,7 +3308,7 @@ class MainActivity : FragmentActivity() {
             Text("文件", style = MaterialTheme.typography.headlineMedium)
             Text("原生文件中心", style = MaterialTheme.typography.titleMedium)
             if(workspace==MailWorkspace.ORDINARY && nativeDeviceClient.isBound()) {
-                NativeTransferAccountCard(nativeDeviceClient,stillAuthorized={unlocked && workspace==MailWorkspace.ORDINARY && activeSection==MailSection.TRANSFER},onUnauthorized={rejectNativeReadAuthorization()})
+                NativeTransferAccountCard(nativeDeviceClient,stillAuthorized={unlocked && workspace==MailWorkspace.ORDINARY && activeSection==MailSection.TRANSFER},onUnauthorized={rejectNativeReadAuthorization()},transferBusy=transferBusy)
             }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
