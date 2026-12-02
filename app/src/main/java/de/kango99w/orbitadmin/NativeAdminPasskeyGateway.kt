@@ -1,6 +1,8 @@
 package de.kango99w.orbitadmin
 
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import java.security.MessageDigest
 import androidx.core.content.ContextCompat
@@ -40,19 +42,58 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     } catch (_:Exception) { false }
 
     companion object {
+        // Only sanitized, fixed categories; never surface provider messages or credential data.
+        fun providerFeedback(type:String,registration:Boolean):String {
+            val category=type.substringAfterLast('/').substringAfterLast('.').uppercase(java.util.Locale.ROOT)
+            return when {
+                category.contains("USER_CANCELED")||category.contains("CANCELLATION") -> "系统凭证操作已取消，可手动重新发起。"
+                category.contains("NO_CREDENTIAL") -> "系统没有找到匹配此邮箱域名的通行密钥；请使用密码＋2FA 登录后登记。"
+                category.contains("SECURITY_ERROR") -> "系统拒绝凭证安全关联；请核对原签名、邮箱域名关联及系统凭证服务。"
+                category.contains("NOT_ALLOWED") -> "系统未允许本次通行密钥操作，可能已取消或超时。"
+                category.contains("PROVIDER_CONFIGURATION")||category.contains("UNSUPPORTED") -> "系统凭证提供方未配置或不支持当前操作；密码＋2FA 仍可使用。"
+                category.contains("INTERRUPTED") -> "系统凭证操作已中断，可手动重新发起。"
+                else -> if(registration)"通行密钥尚未注册；原有管理员登录不受影响。" else "未完成通行密钥验证；可继续使用原管理员登录。"
+            }
+        }
+        fun serverFeedback(status:Int,code:String):String = when(code){
+            "PASSKEY_NONE" -> "此管理员尚无可用通行密钥；请先使用密码＋2FA 登录并登记。"
+            "PASSKEY_VERIFIER_NOT_READY" -> "服务端通行密钥验证尚未启用。"
+            "PASSKEY_TOTP_REQUIRED" -> "管理员需先配置两步验证。"
+            "ADMIN_CURRENT_PASSWORD_INVALID","ADMIN_TOTP_INVALID" -> "管理员身份复核未通过，请检查当前密码与动态码。"
+            "ADMIN_TEMPORARILY_LOCKED" -> "管理员暂时被锁定，请勿重复尝试。"
+            "ADMIN_RATE_LIMITED" -> "通行密钥请求已限流，请稍后手动重试。"
+            "PASSKEY_REVISION_CHANGED" -> "管理员安全配置或会话已变化，请重新核验。"
+            "PASSKEY_REGISTRATION_REJECTED","PASSKEY_AUTHENTICATION_REJECTED" -> "服务器拒绝本次凭证证明，请重新发起或使用密码＋2FA。"
+            else -> "通行密钥操作未完成（HTTP $status）；原登录方式仍可使用。"
+        }
         fun certificateMatches(approved:String,actual:String?):Boolean =
             approved.matches(Regex("^[a-f0-9]{64}$")) && actual!=null && approved==actual
     }
 
+    private val handler=Handler(Looper.getMainLooper())
     private var pending: CancellationSignal? = null
-    fun cancel() { val signal=pending; pending=null; signal?.cancel() }
-    private fun startSignal(): CancellationSignal {
+    private var timeout:Runnable?=null
+    private fun clearTimer(){timeout?.let{handler.removeCallbacks(it)};timeout=null}
+    fun cancel() { val signal=pending; pending=null; clearTimer(); signal?.cancel() }
+    private fun startSignal(done:(JSONObject?,String?)->Unit): CancellationSignal {
         cancel()
-        return CancellationSignal().also { pending=it }
+        val signal=CancellationSignal()
+        pending=signal
+        val task=Runnable{
+            if(pending===signal){
+                pending=null;timeout=null
+                signal.cancel()
+                done(null,"系统通行密钥操作超时，请手动重新发起。")
+            }
+        }
+        timeout=task
+        handler.postDelayed(task,85_000L)
+        return signal
     }
     private fun complete(signal: CancellationSignal, done:(JSONObject?,String?)->Unit, value:JSONObject?, error:String?) {
         if(pending !== signal || signal.isCanceled) return
         pending=null
+        clearTimer()
         done(value,error)
     }
 
@@ -100,7 +141,7 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     }
 
     fun signIn(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        val signal=startSignal()
+        val signal=startSignal(done)
         val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
         try { manager.getCredentialAsync(
             context=activity,
@@ -124,14 +165,14 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                         .put("credential",response),null)
                 }
                 override fun onError(e:GetCredentialException) {
-                    finish(null,"未完成通行密钥验证；可继续使用原管理员登录。")
+                    finish(null,providerFeedback(e.type,false))
                 }
             }
         ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 
     fun register(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        val signal=startSignal()
+        val signal=startSignal(done)
         val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
         try { manager.createCredentialAsync(
             context=activity,
@@ -149,7 +190,7 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                         .put("credential",response),null)
                 }
                 override fun onError(e:CreateCredentialException) {
-                    finish(null,"通行密钥尚未注册；原有管理员登录不受影响。")
+                    finish(null,providerFeedback(e.type,true))
                 }
             }
         ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
