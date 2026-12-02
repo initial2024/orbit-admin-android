@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 @Composable internal fun PrivateContactSuggestions(owner:String,store:PrivateContactsStore,current:String,
  enabled:Boolean,stillAuthorized:()->Boolean,onSelect:(String)->Unit) {
     val epoch=remember(owner){store.epoch()}
+    if(!stillAuthorized()||epoch!=store.epoch())return
     var contacts by remember(owner,epoch){mutableStateOf(emptyList<PrivateContact>())}
     LaunchedEffect(owner,epoch){
         val rows=withContext(Dispatchers.IO){store.load(owner,epoch)}
@@ -22,7 +23,10 @@ import kotlinx.coroutines.withContext
             Text("联系人建议",style=MaterialTheme.typography.labelMedium)
             matches.forEach{contact->
                 TextButton(onClick={if(stillAuthorized()&&epoch==store.epoch())onSelect(contact.email)}){
-                    Text(contact.name.ifBlank{contact.email}+" · "+contact.email, maxLines=2)
+                    Column(Modifier.fillMaxWidth()){
+                        Text(contact.name.ifBlank{contact.email},style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if(contact.name.isNotBlank())Text(contact.email,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
