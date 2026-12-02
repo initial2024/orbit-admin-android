@@ -76,4 +76,29 @@ class StableSigningWorkflowContractTest {
             assertTrue(line,Regex("@[0-9a-f]{40}(?:\\s|$)").containsMatchIn(line))
         }
     }
+
+    @Test fun signedDeviceCandidateCannotPublishStableRelease() {
+        val path=sequenceOf(
+            File("../.github/workflows/android-stable-release.yml"),
+            File(".github/workflows/android-stable-release.yml")
+        ).first { it.isFile }
+        val workflow=path.readText()
+        val build=workflow.substringAfter("\n  build:\n").substringBefore("\n  sign:\n")
+        val sign=workflow.substringAfter("\n  sign:\n").substringBefore("\n  publish:\n")
+        val publish=workflow.substringAfter("\n  publish:\n")
+        assertTrue(build.contains("inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'"))
+        assertTrue(sign.contains("inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'"))
+        assertTrue(sign.contains("environment: Production"))
+        assertTrue(sign.contains("retention-days: 1"))
+        assertTrue(sign.contains("orbit-device-candidate"))
+        assertTrue(sign.contains("DEVICE-CANDIDATE"))
+        assertTrue(sign.contains("echo \"tag=\""))
+        assertFalse(build.contains("gh release create"))
+        assertFalse(sign.contains("gh release create"))
+        assertFalse(publish.contains("BUILD_SIGNED_DEVICE_CANDIDATE"))
+        assertTrue(publish.contains("inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'"))
+        assertTrue(publish.contains("github.event_name == 'workflow_dispatch'"))
+        assertTrue(publish.contains("test \"\$APK\" = \"Orbit-Mail-\${TAG#orbit-mail-}.apk\""))
+        assertTrue(publish.contains("gh release create"))
+    }
 }

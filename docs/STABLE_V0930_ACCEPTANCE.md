@@ -46,3 +46,19 @@ Do not send passwords, OTP, personal messages, keystore bytes, token values or p
 Key readiness can now be verified without publishing an APK using the protected [manual Production signing-key check](https://github.com/initial2024/orbit-admin-android/actions/workflows/orbit-signing-key-readiness.yml). Setup instructions: [mobile key checklist](https://github.com/initial2024/orbit-admin-android/blob/main/docs/MOBILE_KEY_SETUP_FIRST_INSTALL.md).
 
 **Never label a release as ready merely because a branch's unsigned CI completed successfully.**
+
+## 2026-12-02 proposed signed physical-device candidate mode (review required)
+
+Current reviewed source is 0.9.41 / 58, not the historical 0.9.30 / 47 above.
+Stage 2 backend deployed successfully in kango99w-temp-mail Actions 46879405820.
+The candidate mode is explicit manual dispatch on reviewed main:
+`BUILD_SIGNED_DEVICE_CANDIDATE`. It uses the same live DAL, build, protected
+Production signing, fixed certificate, package/version, SHA-256 and optional
+FCM approval gates as stable. No publish job, no Release tag, different artifact
+and filenames, retention one day. Public repository Actions artifacts are not
+private; only dispatch if the owner accepts this visibility. Do not advertise
+or share the candidate as a stable release. Never upload keys or private logs.
+No FCM bypass is provided. A successful signed candidate does not itself prove
+physical-device or server acceptance. After actual owner tests, the existing
+separate `PUBLISH_SIGNED_STABLE` acknowledgement and Production gate remain
+mandatory; compare source commit, variant and config to the tested candidate.

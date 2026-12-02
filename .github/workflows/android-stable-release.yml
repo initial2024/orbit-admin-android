@@ -9,7 +9,7 @@ on:
         options: [browser, native]
         default: browser
       acknowledgement:
-        description: "Type PUBLISH_SIGNED_STABLE only after real-device and server gates pass"
+        description: "BUILD_SIGNED_DEVICE_CANDIDATE: 1-day Actions artifact (public repo, not private); PUBLISH_SIGNED_STABLE: only after real-device/server gates pass"
         required: true
         type: string
 permissions:
@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -156,7 +156,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE')
     environment: Production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -329,6 +329,7 @@ jobs:
           ORBIT_EXPECTED_CERT_SHA256: ${{ vars.ORBIT_RELEASE_CERT_SHA256 }}
           VERSION: ${{ needs.build.outputs.version }}
           VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          RELEASE_ACK: ${{ inputs.acknowledgement }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -360,14 +361,21 @@ jobs:
           EXPECTED_CERT="$(printf '%s' "$ORBIT_EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
           test "${#ACTUAL_CERT}" -eq 64 || { echo 'APK certificate digest missing'; exit 1; }
           test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo 'Wrong signer certificate: stable release denied'; exit 1; }
-          NAME="Orbit-Mail-v${VERSION}.apk"
+          SUFFIX=""
+          if test "$RELEASE_ACK" = "BUILD_SIGNED_DEVICE_CANDIDATE"; then
+            SUFFIX="-DEVICE-CANDIDATE"
+          fi
+          NAME="Orbit-Mail-v${VERSION}${SUFFIX}.apk"
           cp "$SRC" "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
           # Preserve the original R8/resource-minified APK byte-for-byte.
           # ZIP -9 is an optional delivery wrapper, never APK recompression or
           # a change to the protected signing certificate.
           cat > INSTALL_NOTES.txt <<EOF
-          Orbit Mail + AVENQIR stable signed Android APK.
+          Orbit Mail + AVENQIR original-signed Android APK.
+          Mode: $RELEASE_ACK.
+          DEVICE-CANDIDATE means physical-device acceptance only; not a formal release.
+          Actions artifacts in this public repository are not private.
           Package: de.kango99w.orbitadmin
           Version: $VERSION
           Source commit: $GITHUB_SHA
@@ -381,11 +389,15 @@ jobs:
           AVENQIR Passkey mode: ${{ inputs.avenqir_passkey_mode }}.
           Browser mode authenticates in the browser-owned tab; it does not authenticate the isolated WebView.
           EOF
-          ZIP="Orbit-Mail-v${VERSION}-R8.zip"
+          ZIP="Orbit-Mail-v${VERSION}${SUFFIX}-R8.zip"
           zip -9 "$ZIP" "$NAME" "$NAME.sha256" INSTALL_NOTES.txt >/dev/null
           unzip -t "$ZIP" >/dev/null
           sha256sum "$ZIP" > "$ZIP.sha256"
-          echo "tag=orbit-mail-v${VERSION}" >> "$GITHUB_OUTPUT"
+          if test -n "$SUFFIX"; then
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=orbit-mail-v${VERSION}" >> "$GITHUB_OUTPUT"
+          fi
           echo "apk=$NAME" >> "$GITHUB_OUTPUT"
           echo "sha=$NAME.sha256" >> "$GITHUB_OUTPUT"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
@@ -394,7 +406,7 @@ jobs:
           echo "zip_digest=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: orbit-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE' && 'orbit-device-candidate' || 'orbit-signed' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ steps.seal.outputs.apk }}
             ${{ steps.seal.outputs.sha }}
@@ -406,7 +418,7 @@ jobs:
 
   publish:
     needs: sign
-    if: github.ref == 'refs/heads/main' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -429,6 +441,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$TAG" =~ ^orbit-mail-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$APK" = "Orbit-Mail-${TAG#orbit-mail-}.apk"
+          test "$ZIP" = "Orbit-Mail-${TAG#orbit-mail-}-R8.zip"
           test "$(sha256sum "$APK" | cut -d' ' -f1)" = "$APK_DIGEST"
           test "$(sha256sum "$ZIP" | cut -d' ' -f1)" = "$ZIP_DIGEST"
           sha256sum -c "$CHECKSUM"
