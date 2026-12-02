@@ -18,6 +18,10 @@ import kotlinx.coroutines.withContext
 internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,stillAuthorized:()->Boolean,
     onDismiss:()->Unit,onPick:(String)->Unit,initialContact:PrivateContact?=null,allowPick:Boolean=true) {
     val epoch=remember(owner){store.epoch()}
+    if(!stillAuthorized()||epoch!=store.epoch()){
+        LaunchedEffect(owner,epoch){onDismiss()}
+        return
+    }
     val scope=rememberCoroutineScope()
     var rows by remember(owner){mutableStateOf<List<PrivateContact>?>(null)}
     var busy by remember(owner){mutableStateOf(true)}
@@ -74,14 +78,24 @@ internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,still
                 TextButton(enabled=!busy,onClick={editing=false;original=null;error=""}){Text("取消")}}
             }else{
                 OutlinedTextField(value=search,onValueChange={search=it.take(100)},label={Text("搜索姓名或邮箱")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                TextButton(enabled=!busy&&rows!=null&&rows.orEmpty().size<PrivateContactPolicy.MAX,onClick={name="";email="";original=null;editing=true;error=""}){Text("＋ 新增联系人")}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Text("${rows?.size ?: 0} / ${PrivateContactPolicy.MAX}",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                    TextButton(enabled=!busy&&rows!=null&&rows.orEmpty().size<PrivateContactPolicy.MAX,onClick={name="";email="";original=null;editing=true;error=""}){Text("＋ 新增联系人")}
+                }
                 if(rows?.isEmpty()==true)Text("尚无联系人，添加后可直接选入收件人。")
                 else if(rows!=null&&search.isNotBlank()&&rows.orEmpty().none{it.name.contains(search,true)||it.email.contains(search,true)})Text("未找到匹配联系人。",style=MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max=280.dp)){
                     items(rows.orEmpty().filter{it.name.contains(search,true)||it.email.contains(search,true)},key={it.email}){contact->
                         Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
-                            Text(contact.name.ifBlank{contact.email},style=MaterialTheme.typography.titleSmall)
-                            Text(contact.email,style=MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                Surface(shape=androidx.compose.foundation.shape.CircleShape,color=MaterialTheme.colorScheme.secondaryContainer,modifier=Modifier.size(36.dp)){
+                                    Box(contentAlignment=Alignment.Center){Text(contact.name.ifBlank{contact.email}.take(1).uppercase(),style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSecondaryContainer)}
+                                }
+                                Column(Modifier.weight(1f)){
+                                    Text(contact.name.ifBlank{contact.email},style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    if(contact.name.isNotBlank())Text(contact.email,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                            }
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 if(allowPick)TextButton(enabled=!busy,onClick={if(stillAuthorized()&&epoch==store.epoch())onPick(contact.email)}){Text("使用")}
                                 TextButton(enabled=!busy,onClick={original=contact.email;name=contact.name;email=contact.email;editing=true;error=""}){Text("编辑")}
