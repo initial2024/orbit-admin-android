@@ -215,7 +215,8 @@ internal object NativeLargeDropReceiver {
      * opening an output stream. An uncertain commit may be checked only with
      * the exact original lease, never with a newly allocated lease. */
     fun saveRecoverable(p:Prepared,store:NativeTransferCheckpointStore,allowed:()->Boolean,
-        progress:(Int,Int)->Unit,output:()->OutputStream?):Boolean {
+        progress:(Int,Int)->Unit,output:()->OutputStream?,
+        confirmCount:(String,String)->Boolean={id,token->json(id,"downloads/commit","POST",token).opt("committed")==true}):Boolean {
         var owner:String?=null
         var started=false
         var sealed=p.resumed
@@ -272,8 +273,7 @@ internal object NativeLargeDropReceiver {
                 // idempotent commit confirmation for the same token (5 min).
                 store.seal(slot,r.copy(finalizing=true))
                 if(!canContinue())throw IOException("TRANSFER_CANCELLED")
-                val reply=json(p.link.id,"downloads/commit","POST",r.token)
-                if(reply.opt("committed")!=true)throw IOException("TRANSFER_COMMIT_UNCONFIRMED")
+                if(!confirmCount(p.link.id,r.token))throw IOException("TRANSFER_COMMIT_UNCONFIRMED")
                 store.seal(slot,r.copy(finalizing=true,committed=true))
             }
             if(!canContinue())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
