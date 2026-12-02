@@ -122,8 +122,8 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
         companion object {
             fun parse(response:JSONObject?):Enrollment? {
                 if(response?.optString("protocol")!="orbit-passkey-enrollment-v1")return null
-                val raw=response.opt("enrolled_count")
-                val count=(raw as? Number)?.toInt()?:return null
+                val raw=response.opt("enrolled_count") as? Number ?: return null
+                val count=raw.toInt()
                 if(count !in 0..6||raw.toDouble()!=count.toDouble())return null
                 val ready=response.opt("ready") as? Boolean?:return null
                 val totp=response.opt("totp_ready") as? Boolean?:return null
