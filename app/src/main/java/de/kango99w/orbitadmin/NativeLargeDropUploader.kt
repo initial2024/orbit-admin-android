@@ -170,7 +170,8 @@ internal object NativeLargeDropUploader {
         try{
             if(!allowed()||!verifyOwner(r)||!allowed())return Result(null,"服务端未确认此传输属于当前设备账号；未发送任何分片。")
             return finishCheckpoint(store,owner,r,allowed,progress)
-        }finally{r.wipe()}
+        }catch(_:Exception){return Result(null,"暂存核验未完成；未重新创建传输。")}
+        finally{r.wipe()}
     }
     internal fun total(files:List<Source>):Long? {
         if(files.isEmpty()||files.size>10||files.any{it.size !in 1..MAX})return null
@@ -181,7 +182,7 @@ internal object NativeLargeDropUploader {
         store:NativeTransferCheckpointStore,owner:String):Result {
         val total=total(files)?:return Result(null,"请选择大小已知且合计不超过100 MiB的文件。")
         if(ttl !in listOf(5,10,20,30,60)||downloads !in 1..10||!allowed())return Result(null,"传输参数无效或已取消。")
-        if(!store.begin(owner))return Result(null,"已有本机加密暂存，请先继续或清理；未重新创建传输。")
+        if(!try{store.begin(owner,total)}catch(_:Exception){false})return Result(null,"本机暂存已存在或空间不足；未创建新传输。请先继续或清理暂存。")
         val key=randomBytes(32);val token=b64(randomBytes(32));val count=((total+CHUNK-1)/CHUNK).toInt()
         var id:String?=null;var sealed=false
         var input:InputStream?=null
@@ -242,6 +243,7 @@ internal object NativeLargeDropUploader {
                 if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
                 NativeTransferCheckpointStore.Record(transferId,token,key,expires,total,cipherHashes.toList(),store.writePacket(owner,13,packet))
             }finally{packet.fill(0)}
+            if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
             store.seal(owner,record);sealed=true
             return finishCheckpoint(store,owner,record,allowed,progress)
         }catch(_:Exception){
