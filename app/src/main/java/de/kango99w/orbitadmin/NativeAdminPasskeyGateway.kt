@@ -58,6 +58,12 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
         fun serverFeedback(status:Int,code:String):String = when(code){
             "PASSKEY_CHALLENGE_EXPIRED_OR_CHANGED" -> "本次登记挑战已失效或会话变化；请返回安全中心重新发起。"
             "PASSKEY_CLIENT_DATA_REJECTED" -> "服务器拒绝凭证来源或挑战；请核对本机凭证服务。"
+            "PASSKEY_CREDENTIAL_ID_REJECTED" -> "凭证编号格式不匹配 [ID]；请检查系统凭证提供方。"
+            "PASSKEY_CLIENT_DATA_ENCODING" -> "系统凭证返回的数据编码不符合协议 [ENCODING]。"
+            "PASSKEY_CLIENT_DATA_TYPE" -> "系统凭证操作类型不匹配 [TYPE]。"
+            "PASSKEY_CLIENT_DATA_CHALLENGE" -> "系统凭证返回的挑战与本次请求不一致 [CHALLENGE]。"
+            "PASSKEY_CLIENT_DATA_ORIGIN" -> "系统凭证来源与已批准 APK 签名不一致 [ORIGIN]；请使用系统浏览器登记，勿卸载应用。"
+            "PASSKEY_CLIENT_DATA_CROSS_ORIGIN" -> "系统凭证包含不允许的跨来源上下文 [CROSS_ORIGIN]。"
             "PASSKEY_STORAGE_UNCONFIRMED" -> "系统可能已创建凭证，但服务器未确认登记；请检查登记状态。"
             "PASSKEY_NONE" -> "此管理员尚无可用通行密钥；请先使用密码＋2FA 登录并登记。"
             "PASSKEY_VERIFIER_NOT_READY" -> "服务端通行密钥验证尚未启用。"

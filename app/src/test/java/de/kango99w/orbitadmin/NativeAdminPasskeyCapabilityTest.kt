@@ -63,4 +63,11 @@ class NativeAdminPasskeyCapabilityTest {
         assertTrue(NativeAdminPasskeyGateway.Enrollment.parse(ready)!!.policyReady)
         assertNull(NativeAdminPasskeyGateway.Enrollment.parse(JSONObject(ready.toString()).put("totp_ready",false)))
     }
+
+    @Test fun diagnosticsExposeOnlyFixedCategories(){
+        for((code,tag) in listOf("PASSKEY_CREDENTIAL_ID_REJECTED" to "[ID]","PASSKEY_CLIENT_DATA_ENCODING" to "[ENCODING]","PASSKEY_CLIENT_DATA_TYPE" to "[TYPE]","PASSKEY_CLIENT_DATA_CHALLENGE" to "[CHALLENGE]","PASSKEY_CLIENT_DATA_ORIGIN" to "[ORIGIN]","PASSKEY_CLIENT_DATA_CROSS_ORIGIN" to "[CROSS_ORIGIN]")){
+            assertTrue(NativeAdminPasskeyGateway.serverFeedback(401,code).contains(tag))
+        }
+        assertFalse(NativeAdminPasskeyGateway.serverFeedback(401,"private-json-secret").contains("private-json-secret"))
+    }
 }
