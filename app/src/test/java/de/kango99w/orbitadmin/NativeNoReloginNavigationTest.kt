@@ -52,6 +52,8 @@ class NativeNoReloginNavigationTest {
     @Test fun failuresHaveExplicitUserControlledWebsiteFallback() {
         val loading = method("private fun NativeMailLoadingContent(", "private fun MailAvatar(")
         assertTrue(loading.contains("nativeReadCommandUnavailable"))
-        assertTrue(loading.contains("onClick={showNativeMail=false}"))
+        assertTrue(loading.contains("onClick={invalidateAttachmentSave();showNativeMail=false}"))
+        assertFalse(loading.contains("loadUrl("))
+        assertTrue(loading.contains("完整网页阅读"))
     }
 }

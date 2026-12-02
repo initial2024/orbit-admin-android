@@ -52,4 +52,26 @@ class NativeLoginFeedbackTest {
             assertFalse(result.contains("绑定成功"))
         }
     }
+
+    @Test fun proxyHtmlAndRateLimitingRemainDistinct() {
+        val html=NativeLoginFeedback.describe(403,"NATIVE_NON_JSON_RESPONSE")
+        assertTrue(html.contains("HTTP 403"))
+        assertTrue(html.contains("非 JSON"))
+        val limit=NativeLoginFeedback.describe(429,"NATIVE_NON_JSON_RESPONSE")
+        assertTrue(limit.contains("限流"))
+        assertFalse(limit.contains("密码错误"))
+    }
+
+    @Test fun unavailableCredentialBackendAllowsIndependentBrowserFallbackWithoutGrant() {
+        val result=NativeLoginFeedback.describe(503,"NATIVE_LOGIN_UNAVAILABLE")
+        assertTrue(result.contains("未发放设备授权"))
+        assertTrue(result.contains("系统浏览器"))
+        assertFalse(result.contains("密码错误"))
+    }
+
+    @Test fun canceledLoginNeverSuggestsAnAcceptedGrant() {
+        val message=NativeLoginFeedback.describe(499,"NATIVE_LOGIN_BINDING_REJECTED")
+        assertTrue(message.contains("未接受"))
+        assertFalse(message.contains("绑定成功"))
+    }
 }

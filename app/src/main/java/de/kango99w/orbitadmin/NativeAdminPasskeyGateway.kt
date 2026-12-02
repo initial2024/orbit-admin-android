@@ -1,5 +1,10 @@
 package de.kango99w.orbitadmin
 
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.content.pm.PackageManager
+import java.security.MessageDigest
 import androidx.core.content.ContextCompat
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
@@ -22,6 +27,75 @@ import org.json.JSONObject
  */
 class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     private val manager by lazy { CredentialManager.create(activity) }
+    /** Only the currently installed, single-signer package can request native
+     * credentials against the server's independently approved release digest. */
+    fun matchesInstalledCertificate(response:JSONObject?):Boolean = try {
+        val approved=response?.optString("release_cert_sha256").orEmpty()
+        val info=activity.packageManager.getPackageInfo(activity.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+        val signers=info?.apkContentsSigners
+        val actual=signers?.singleOrNull()?.toByteArray()?.let {
+            MessageDigest.getInstance("SHA-256").digest(it)
+                .joinToString("") { byte -> "%02x".format(byte.toInt() and 255) }
+        }
+        certificateMatches(approved,actual)
+    } catch (_:Exception) { false }
+
+    companion object {
+        // Only sanitized, fixed categories; never surface provider messages or credential data.
+        fun providerFeedback(type:String,registration:Boolean):String {
+            val category=type.substringAfterLast('/').substringAfterLast('.').uppercase(java.util.Locale.ROOT)
+            return when {
+                category.contains("USER_CANCELED")||category.contains("CANCELLATION") -> "系统凭证操作已取消，可手动重新发起。"
+                category.contains("NO_CREDENTIAL") -> "系统没有找到匹配此邮箱域名的通行密钥；请使用密码＋2FA 登录后登记。"
+                category.contains("SECURITY_ERROR") -> "系统拒绝凭证安全关联；请核对原签名、邮箱域名关联及系统凭证服务。"
+                category.contains("NOT_ALLOWED") -> "系统未允许本次通行密钥操作，可能已取消或超时。"
+                category.contains("PROVIDER_CONFIGURATION")||category.contains("UNSUPPORTED") -> "系统凭证提供方未配置或不支持当前操作；密码＋2FA 仍可使用。"
+                category.contains("INTERRUPTED") -> "系统凭证操作已中断，可手动重新发起。"
+                else -> if(registration)"通行密钥尚未注册；原有管理员登录不受影响。" else "未完成通行密钥验证；可继续使用原管理员登录。"
+            }
+        }
+        fun serverFeedback(status:Int,code:String):String = when(code){
+            "PASSKEY_NONE" -> "此管理员尚无可用通行密钥；请先使用密码＋2FA 登录并登记。"
+            "PASSKEY_VERIFIER_NOT_READY" -> "服务端通行密钥验证尚未启用。"
+            "PASSKEY_TOTP_REQUIRED" -> "管理员需先配置两步验证。"
+            "ADMIN_CURRENT_PASSWORD_INVALID","ADMIN_TOTP_INVALID" -> "管理员身份复核未通过，请检查当前密码与动态码。"
+            "ADMIN_TEMPORARILY_LOCKED" -> "管理员暂时被锁定，请勿重复尝试。"
+            "ADMIN_RATE_LIMITED" -> "通行密钥请求已限流，请稍后手动重试。"
+            "PASSKEY_REVISION_CHANGED" -> "管理员安全配置或会话已变化，请重新核验。"
+            "PASSKEY_REGISTRATION_REJECTED","PASSKEY_AUTHENTICATION_REJECTED" -> "服务器拒绝本次凭证证明，请重新发起或使用密码＋2FA。"
+            else -> "通行密钥操作未完成（HTTP $status）；原登录方式仍可使用。"
+        }
+        fun certificateMatches(approved:String,actual:String?):Boolean =
+            approved.matches(Regex("^[a-f0-9]{64}$")) && actual!=null && approved==actual
+    }
+
+    private val handler=Handler(Looper.getMainLooper())
+    private var pending: CancellationSignal? = null
+    private var timeout:Runnable?=null
+    private fun clearTimer(){timeout?.let{handler.removeCallbacks(it)};timeout=null}
+    fun cancel() { val signal=pending; pending=null; clearTimer(); signal?.cancel() }
+    private fun startSignal(done:(JSONObject?,String?)->Unit): CancellationSignal {
+        cancel()
+        val signal=CancellationSignal()
+        pending=signal
+        val task=Runnable{
+            if(pending===signal){
+                pending=null;timeout=null
+                signal.cancel()
+                done(null,"系统通行密钥操作超时，请手动重新发起。")
+            }
+        }
+        timeout=task
+        handler.postDelayed(task,85_000L)
+        return signal
+    }
+    private fun complete(signal: CancellationSignal, done:(JSONObject?,String?)->Unit, value:JSONObject?, error:String?) {
+        if(pending !== signal || signal.isCanceled) return
+        pending=null
+        clearTimer()
+        done(value,error)
+    }
 
     data class Capability(val signIn:Boolean, val registration:Boolean) {
         companion object {
@@ -30,12 +104,12 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     response.optString("protocol")!="webauthn-v1" ||
                     response.optString("rp_id")!="inbox.kango99w.de" ||
                     response.optString("android_package")!=packageId ||
-                    response.optBoolean("enabled")!=true ||
-                    response.optBoolean("assetlinks_ready")!=true ||
-                    response.optBoolean("signing_ready")!=true)
+                    response.opt("enabled")!=true ||
+                    response.opt("assetlinks_ready")!=true ||
+                    response.opt("signing_ready")!=true)
                     return null
-                val login=response.optBoolean("sign_in",false)
-                val register=response.optBoolean("registration",false)
+                val login=response.opt("sign_in") as? Boolean ?: return null
+                val register=response.opt("registration") as? Boolean ?: return null
                 return if(login||register)Capability(login,register) else null
             }
         }
@@ -44,15 +118,20 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     data class Challenge(val id:String,val requestJson:String) {
         companion object {
             private val IDENTIFIER=Regex("^[A-Za-z0-9_-]{20,128}$")
-            fun parse(reply:JSONObject?):Challenge? {
+            fun parse(reply:JSONObject?, registration:Boolean):Challenge? {
                 if(reply==null)return null
-                val id=reply.optString("request_id")
+                val id=reply.opt("request_id") as? String ?: return null
                 val publicKey=reply.optJSONObject("public_key") ?: return null
-                val challenge=publicKey.optString("challenge")
-                val rpId=publicKey.optString("rpId").ifBlank {
-                    publicKey.optJSONObject("rp")?.optString("id").orEmpty()
-                }
-                if(rpId!="inbox.kango99w.de")return null
+                val challenge=publicKey.opt("challenge") as? String ?: return null
+                val rpId=if(registration) publicKey.optJSONObject("rp")?.optString("id")
+                    else publicKey.optString("rpId")
+                val verification=if(registration) publicKey.optJSONObject("authenticatorSelection")?.optString("userVerification")
+                    else publicKey.optString("userVerification")
+                if(rpId!="inbox.kango99w.de" || verification!="required")return null
+                if(registration && (publicKey.optJSONObject("user") == null ||
+                    publicKey.optJSONArray("pubKeyCredParams") == null ||
+                    publicKey.optJSONObject("authenticatorSelection")?.optString("residentKey")!="required"))return null
+                if(!registration && (publicKey.has("rp") || publicKey.has("user")))return null
                 if(!IDENTIFIER.matches(id) || challenge.length !in 22..2048 ||
                     !challenge.matches(Regex("^[A-Za-z0-9_-]+$")))
                     return null
@@ -62,39 +141,43 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
     }
 
     fun signIn(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        manager.getCredentialAsync(
+        val signal=startSignal(done)
+        val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
+        try { manager.getCredentialAsync(
             context=activity,
             request=GetCredentialRequest(listOf(
                 GetPublicKeyCredentialOption(requestJson=challenge.requestJson)
             )),
-            cancellationSignal=null,
+            cancellationSignal=signal,
             executor=ContextCompat.getMainExecutor(activity),
             callback=object : CredentialManagerCallback<GetCredentialResponse,GetCredentialException> {
                 override fun onResult(result:GetCredentialResponse) {
                     val credential=result.credential as? PublicKeyCredential
                     if(credential==null) {
-                        done(null,"系统未返回通行密钥，请使用原有登录方式。")
+                        finish(null,"系统未返回通行密钥，请使用原有登录方式。")
                         return
                     }
                     val response=try {
                         JSONObject(credential.authenticationResponseJson)
                     } catch (_:Exception) { null }
-                    if(response==null) done(null,"通行密钥响应格式不正确。")
-                    else done(JSONObject().put("request_id",challenge.id)
+                    if(response==null) finish(null,"通行密钥响应格式不正确。")
+                    else finish(JSONObject().put("request_id",challenge.id)
                         .put("credential",response),null)
                 }
                 override fun onError(e:GetCredentialException) {
-                    done(null,"未完成通行密钥验证；可继续使用原管理员登录。")
+                    finish(null,providerFeedback(e.type,false))
                 }
             }
-        )
+        ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 
     fun register(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
-        manager.createCredentialAsync(
+        val signal=startSignal(done)
+        val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
+        try { manager.createCredentialAsync(
             context=activity,
             request=CreatePublicKeyCredentialRequest(requestJson=challenge.requestJson),
-            cancellationSignal=null,
+            cancellationSignal=signal,
             executor=ContextCompat.getMainExecutor(activity),
             callback=object : CredentialManagerCallback<CreateCredentialResponse,CreateCredentialException> {
                 override fun onResult(result:CreateCredentialResponse) {
@@ -102,14 +185,14 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         credential?.registrationResponseJson?.let { JSONObject(it) }
                     } catch (_:Exception) { null }
-                    if(response==null) done(null,"通行密钥注册响应格式不正确。")
-                    else done(JSONObject().put("request_id",challenge.id)
+                    if(response==null) finish(null,"通行密钥注册响应格式不正确。")
+                    else finish(JSONObject().put("request_id",challenge.id)
                         .put("credential",response),null)
                 }
                 override fun onError(e:CreateCredentialException) {
-                    done(null,"通行密钥尚未注册；原有管理员登录不受影响。")
+                    finish(null,providerFeedback(e.type,true))
                 }
             }
-        )
+        ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 }

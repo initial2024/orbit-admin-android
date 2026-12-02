@@ -31,6 +31,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebStorage
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.layout.imePadding
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
@@ -93,6 +97,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -176,6 +184,7 @@ class MainActivity : FragmentActivity() {
     }
     private var message by mutableStateOf("使用设备生物识别或锁屏凭据解锁。")
     private var showClearConfirm by mutableStateOf(false)
+    private var showClearDeviceConfirm by mutableStateOf(false)
     private var showTools by mutableStateOf(false)
     private var appearanceMode by mutableStateOf(OrbitAppearanceMode.SYSTEM)
     private fun chooseAppearanceMode(next: OrbitAppearanceMode) {
@@ -184,6 +193,10 @@ class MainActivity : FragmentActivity() {
             .edit().putString("mode",next.name).apply()
     }
     private var nativeInbox by mutableStateOf<NativeInboxSnapshot?>(null)
+    private data class NativeListValidator(val device: String, val mailbox: String,
+        val token: String, val rows: List<NativeMailRow>)
+    // Memory only; never reuse encrypted offline history as a conditional validator.
+    private var nativeListValidator: NativeListValidator? = null
     private val nativeDeviceClient by lazy { NativeDeviceClient(applicationContext) }
     private val nativeIo = Executors.newSingleThreadExecutor()
     // Mail detail reads must not queue behind mailbox sync, transfers or FCM calls.
@@ -192,6 +205,7 @@ class MainActivity : FragmentActivity() {
     private val ordinaryDetailCache=LinkedHashMap<String,Pair<Long,NativeMailDetail>>(16,0.75f,true)
     private fun ordinaryDetailKey(box:String,id:String)=box+":"+id
     private val nativeRequestGeneration = AtomicLong(0)
+    private val ordinaryReadGeneration = AtomicLong(0)
     private val nativeOfflineCache by lazy { NativeOfflineMailboxCache(applicationContext) }
     private var nativeLastSuccessfulSyncMs = 0L
     // Skip duplicate HTTP requests when a successful snapshot is still fresh.
@@ -233,6 +247,7 @@ class MainActivity : FragmentActivity() {
     private var showNativeToolsPanel by mutableStateOf(true)
     private var adminSearchQuery by mutableStateOf("")
     private var adminQuickMenuOpen by mutableStateOf(false)
+    private var showAdminVerificationCenter by mutableStateOf(false)
     // Administrator authentication never consumes ordinary-account native grants.
     // The existing first-party admin session is read by a separate native client.
     private val nativeAdminClient by lazy { NativeAdminClient(applicationContext) }
@@ -240,9 +255,11 @@ class MainActivity : FragmentActivity() {
     private val nativeAdminPasskeys by lazy { NativeAdminPasskeyGateway(this) }
     private var adminPasskeyCapability by mutableStateOf<NativeAdminPasskeyGateway.Capability?>(null)
     private var adminPasskeyProbeAtMs=0L
-    private var adminPasskeyProbeBusy=false
+    private var adminPasskeyProbeBusy by mutableStateOf(false)
+    private var adminPasskeyAvailability by mutableStateOf("尚未核验通行密钥服务")
     private var adminPasskeyBusy by mutableStateOf(false)
     private var adminPasskeyNotice by mutableStateOf("")
+    private var adminPasskeyReauthAction by mutableStateOf("")
     private var adminPasskeySheetAtMs=0L
     private val adminPasskeyGeneration=AtomicLong(0)
     private fun hasPasskeySheet():Boolean {
@@ -377,20 +394,267 @@ class MainActivity : FragmentActivity() {
     private var privateMailRequestId by mutableStateOf(UUID.randomUUID().toString())
     private var privateMailFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
     private var privateMailLastScheduledId by mutableStateOf("")
+    private val privateDraftStore by lazy { PrivateMailDraftStore(applicationContext) }
+    private val privateContactsStore by lazy { PrivateContactsStore(applicationContext) }
+    private val privateSentStore by lazy { PrivateSentStore(applicationContext) }
+    private var privateDraftOwner by mutableStateOf<String?>(null)
+    private var privateDraftLinked = false
+    private var privateDraftAttempted by mutableStateOf(false)
+    private var privateDraftConfirm by mutableStateOf("")
+    private fun privateDraftScope(): String? =
+        privateDraftOwner?.takeIf { unlocked && workspace == MailWorkspace.ADMIN &&
+            adminAuthenticated && privateMailReady && it == adminUsername &&
+            PrivateMailDraftStore.validOwner(it) }
+    private fun resetPrivateDraftIdentity() {
+        privateDraftStore.invalidate()
+        privateContactsStore.invalidate()
+        privateSentStore.invalidate()
+        privateMailLastScheduledId = ""
+        privateDraftOwner = null
+        privateDraftLinked = false
+        privateDraftAttempted = false
+        privateDraftConfirm = ""
+    }
+    private fun clearPrivateCompose() {
+        privateMailFrom = NativePrivateMailClient.SENDERS.first()
+        privateMailTo = ""
+        privateMailCc = ""
+        privateMailBcc = ""
+        privateMailSubject = ""
+        privateMailText = ""
+        privateMailScheduledAt = ""
+        privateMailFiles = emptyList()
+        privateMailExpandCc = false
+        privateMailSenderDropdown = false
+        privateMailRequestId = UUID.randomUUID().toString()
+        privateDraftLinked = false
+        privateDraftAttempted = false
+    }
+    private fun privateDraftAction(action: String) {
+        val owner = privateDraftScope() ?: return
+        if (privateMailBusy || action !in setOf("save","load","delete")) return
+        if (action != "delete" && privateDraftAttempted) {
+            privateMailError = "本封邮件已尝试提交，请先确认发送结果；不覆盖或恢复草稿。"
+            return
+        }
+        val draft = PrivateMailDraft(privateMailFrom,privateMailTo,privateMailCc,
+            privateMailBcc,privateMailSubject,privateMailText,privateMailScheduledAt,privateMailRequestId)
+        if (action == "save" && (privateMailFiles.isNotEmpty() || !draft.nonEmpty())) {
+            privateMailError = "仅保存非空文字草稿；请先移除附件。"
+            return
+        }
+        val epoch = privateDraftStore.epoch()
+        val generation = privateMailGeneration.incrementAndGet()
+        privateMailBusy = true
+        privateMailError = ""
+        privateMailNotice = ""
+        privateMailIo.execute {
+            val loaded = if (action == "load") privateDraftStore.load(owner) else null
+            val ok = when (action) {
+                "save" -> privateDraftStore.save(owner,draft,epoch)
+                "delete" -> privateDraftStore.delete(owner,epoch)
+                else -> loaded != null
+            }
+            runOnUiThread {
+                if (privateMailGeneration.get() != generation || privateDraftScope() != owner)
+                    return@runOnUiThread
+                privateMailBusy = false
+                if (!ok) {
+                    privateMailError = if (action == "load") "没有可恢复的有效本地草稿（可能过期或无法解密）。"
+                        else "本地加密草稿操作未成功。"
+                    return@runOnUiThread
+                }
+                if (loaded != null) {
+                    privateMailFrom=loaded.from
+                    privateMailTo=loaded.to
+                    privateMailCc=loaded.cc
+                    privateMailBcc=loaded.bcc
+                    privateMailSubject=loaded.subject
+                    privateMailText=loaded.text
+                    privateMailScheduledAt=loaded.schedule
+                    privateMailRequestId=loaded.requestId
+                    privateMailFiles=emptyList()
+                    privateMailExpandCc=loaded.cc.isNotBlank() || loaded.bcc.isNotBlank()
+                    privateDraftLinked=true
+                } else privateDraftLinked=action=="save"
+                privateMailNotice=when(action) {
+                    "save" -> "文字草稿已在本机加密保存（30 天内可恢复）。"
+                    "load" -> "草稿已恢复；请检查内容和定时时间，不会自动发送。"
+                    else -> "本账号的本地草稿已删除。"
+                }
+            }
+        }
+    }
 
     private var webLoginInProgress by mutableStateOf(false)
     private var nativeSearchQuery by mutableStateOf("")
+    private var nativeCodesOnly by mutableStateOf(false)
     private var pendingNativeMessageId by mutableStateOf<String?>(null)
     private var nativeMailDetail by mutableStateOf<NativeMailDetail?>(null)
+    private data class AttachmentSave(val mailbox:String,val message:String,val device:String,val generation:Long,val saveEpoch:Long,val file:NativeAttachment)
+    private var pendingAttachmentSave:AttachmentSave?=null
+    private val attachmentSaveEpoch=AtomicLong(0)
+    private var attachmentSaving by mutableStateOf(false)
     private var nativeReadCommandUnavailable by mutableStateOf(false)
     private var showCreateMailbox by mutableStateOf(false)
     private var nativeCreateLocal by mutableStateOf("")
     private var nativeCreateDomain by mutableStateOf("")
     private var nativePickedFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
+    private val nativeTransferIo=Executors.newSingleThreadExecutor()
+    private val transferCheckpoint by lazy{NativeTransferCheckpointStore(applicationContext)}
+    private val transferEpoch=AtomicLong(0)
+    private var transferLink by mutableStateOf("")
+    private var transferShare by mutableStateOf("")
+    private var transferBusy by mutableStateOf(false)
+    private var transferNotice by mutableStateOf("")
+    private var transferPrepared:NativeLargeDropReceiver.Prepared?=null
+    private var transferFilename by mutableStateOf("")
+    private var transferSize by mutableStateOf(0L)
+    private var transferPickerEpoch=0L
+    private fun transferCurrent(epoch:Long)=unlocked&&activeSection==MailSection.TRANSFER&&transferEpoch.get()==epoch
+    private fun invalidateTransferReceive(){
+        transferEpoch.incrementAndGet()
+        val p=transferPrepared;transferPrepared=null
+        transferLink="";transferShare="";transferBusy=false;transferFilename="";transferSize=0L;transferNotice=""
+        if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+    }
+    private fun uploadNativeTransfer(ttl:Int,downloads:Int,password:String,totp:String){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        val files=nativePickedFiles.map{file->NativeLargeDropUploader.Source(file.displayName,file.sizeBytes){contentResolver.openInputStream(file.uri)}}
+        if(NativeLargeDropUploader.total(files)==null){transferNotice="请选择大小已知且合计不超过100 MiB的文件。";return}
+        transferShare="";transferBusy=true;transferNotice="正在复核身份、额度并在本机加密暂存…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val result=NativeTransferCheckpointStore.exclusive({NativeLargeDropUploader.Result(null,"另一项传输尚未退出，请稍后主动重试。")}){
+                NativeLargeDropUploader.upload(files,ttl,downloads,password,totp,
+                    {payload->nativeDeviceClient.createTransfer(payload)},
+                    {transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device},
+                    {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已加密上传分片 $done / $total"}},
+                    transferCheckpoint,device)
+            }
+            runOnUiThread{
+                if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                    transferBusy=false;transferNotice=result.notice
+                    if(result.unauthorized){rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(result.link!=null){transferShare=result.link;nativePickedFiles=emptyList()}
+                }
+            }
+        }
+    }
+    private fun resumeNativeUpload(){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        transferBusy=true;transferShare="";transferNotice="正在核验本机暂存与服务器文件归属…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val allowed={transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device}
+            var denied=false
+            val result=NativeTransferCheckpointStore.exclusive({NativeLargeDropUploader.Result(null,"另一项传输尚未退出。")}){
+                NativeLargeDropUploader.resume(transferCheckpoint,device,{record->
+                    val response=nativeDeviceClient.fetch("/api/account/native-device/transfers/owned")
+                    denied=response.status==401
+                    if(allowed()&&response.status==200)NativeTransferReadPolicy.owned(response.value)?.singleOrNull{
+                        it.id==record.id
+                    }else null
+                },allowed,{done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已确认分片 $done / $total"}})
+            }
+            runOnUiThread{
+                if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                    transferBusy=false;transferNotice=result.notice
+                    if(denied){rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(result.link!=null){transferShare=result.link;nativePickedFiles=emptyList()}
+                }
+            }
+        }
+    }
+    private fun purgeRevokedTransferCheckpoint(owner:String){
+        // Queue behind any active transfer on this Activity, never delete a
+        // different/new binding's slot. Revocation already invalidates the epoch.
+        try{nativeTransferIo.execute{
+            val cleaned=NativeTransferCheckpointStore.exclusive({false}){transferCheckpoint.clear(owner)}
+            if(!cleaned)runOnUiThread{if(unlocked)transferNotice="旧设备暂存清理未完成；请在文件中心主动清理。"}
+        }}catch(_:Exception){}
+    }
+    private fun discardNativeUploadCheckpoint(){
+        val device=nativeDeviceClient.currentId()?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        transferBusy=true;val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val result=NativeTransferCheckpointStore.exclusive({false}){
+                transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device&&transferCheckpoint.clearAll()
+            }
+            runOnUiThread{if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
+                transferBusy=false;transferNotice=if(result)"本机加密暂存已清理；服务器记录及额度未修改。" else "暂存清理未完成。"
+            }}
+        }
+    }
+    private fun prepareTransferReceive(){
+        if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        val link=NativeLargeDropReceiver.parse(transferLink)
+        if(link==null){transferNotice="只接受官方加密分享链接（完整包含 # 密钥）。";return}
+        transferLink="";transferBusy=true;transferNotice="正在验证加密文件清单…"
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val p=try{NativeLargeDropReceiver.prepare(link){transferEpoch.get()==epoch}}catch(_:Exception){null}
+            runOnUiThread{
+                if(!transferCurrent(epoch)){
+                    if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+                    return@runOnUiThread
+                }
+                transferBusy=false
+                if(p==null){transferNotice="无法打开分享：链接失效、密钥错误、超出100 MiB或清单无效。";return@runOnUiThread}
+                transferPrepared=p;transferFilename=p.manifest.name;transferSize=p.manifest.size
+                transferNotice=if(p.manifest.entries.size>1)"已验证 ${p.manifest.entries.size} 个文件。选择 ZIP 保存位置后才下载。" else "清单已验证。选择保存位置后才下载。"
+            }
+        }
+    }
+    private val transferReceivePicker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result->
+        val uri=if(result.resultCode==android.app.Activity.RESULT_OK)result.data?.data else null
+        val p=transferPrepared;transferPrepared=null
+        val epoch=transferPickerEpoch
+        documentPickerOutstanding=false
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L
+        if(!safe||!transferCurrent(epoch)||uri==null||uri.scheme!="content"||p==null){
+            if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
+            invalidateTransferReceive()
+            if(!safe)lock()
+            return@registerForActivityResult
+        }
+        transferBusy=true;transferNotice="下载并校验密文分片…"
+        nativeTransferIo.execute{
+            val ok=NativeLargeDropReceiver.save(p,cacheDir,{transferEpoch.get()==epoch},{done,total->
+                runOnUiThread{if(transferCurrent(epoch))transferNotice="已验证分片 $done / $total"}
+            },{contentResolver.openOutputStream(uri,"w")})
+            runOnUiThread{
+                if(transferCurrent(epoch)){
+                    transferBusy=false;transferFilename="";transferSize=0L
+                    transferNotice=if(ok)"文件已保存，分片完整性核验通过。" else "下载或保存失败；请检查目标文件。若服务器已计次，不会自动重试。"
+                }
+            }
+        }
+    }
+    private fun chooseTransferDestination(){
+        val p=transferPrepared?:return
+        if(transferBusy||pickerPending||documentPickerOutstanding||!unlocked||activeSection!=MailSection.TRANSFER)return
+        transferPickerEpoch=transferEpoch.get();transferBusy=true;documentPickerOutstanding=true;pickerPending=true
+        pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        try{
+            val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(if(p.manifest.entries.size>1)"application/zip" else "application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE,p.manifest.name)
+            transferReceivePicker.launch(intent)
+        }catch(_:Exception){
+            documentPickerOutstanding=false;pickerPending=false;pickerLaunchedAtMs=0L
+            invalidateTransferReceive();transferNotice="无法打开系统保存选择器。"
+        }
+    }
     private var activeSection by mutableStateOf(MailSection.INBOX)
     private var workspace by mutableStateOf(MailWorkspace.ORDINARY)
     // Only a presentation preference. Never treat the stored value as admin authorization.
     private val workspacePrefs by lazy { getSharedPreferences("orbit_workspace_v1",MODE_PRIVATE) }
+    private var resumeOrbitEntry by mutableStateOf(false)
     private val adminRestoreGeneration=AtomicLong(0)
     private var adminRestoreChecking by mutableStateOf(false)
     // These timestamps only live in this Activity's RAM. Never persist them as
@@ -465,7 +729,9 @@ class MainActivity : FragmentActivity() {
     private var pendingPublicUrl: String? = null
     private var pendingFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var allowMultipleFiles = false
-    private var deferredFileUris: Array<Uri>? = null
+    private var webFileOwner: WebView? = null
+    private var webFileSourceUrl: String? = null
+    private var documentPickerOutstanding = false
     private var pickerPending = false
     private var pickerLaunchedAtMs = 0L
     private val notificationChannelId = "orbit_mail_notice"
@@ -478,11 +744,14 @@ class MainActivity : FragmentActivity() {
     private var lastNativeSnapshotRequestAtMs = 0L
 
     private lateinit var biometricPrompt: BiometricPrompt
+    private var initialUnlockPending = false
+    private var unlockPromptActive by mutableStateOf(false)
 
     // Native SAF picker is local-only until a first-party, account-authorized,
     // client-side encrypted file transfer protocol is accepted and deployed.
     private val nativeFilePicker =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            documentPickerOutstanding = false
             val safeReturn = pickerPending && pickerReturnAllowed()
             pickerPending = false
             pickerLaunchedAtMs = 0L
@@ -515,8 +784,90 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+    private fun invalidateAttachmentSave() {
+        attachmentSaveEpoch.incrementAndGet()
+        pendingAttachmentSave=null
+        attachmentSaving=false
+    }
+
+    private val nativeAttachmentPicker =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val request=pendingAttachmentSave
+            pendingAttachmentSave=null
+            documentPickerOutstanding=false
+            val safe=pickerPending&&pickerReturnAllowed()
+            pickerPending=false;pickerLaunchedAtMs=0L
+            if(!safe||!unlocked){lock();return@registerForActivityResult}
+            if(uri==null||uri.scheme!="content"||request==null||!attachmentCurrent(request)){
+                invalidateAttachmentSave()
+                return@registerForActivityResult
+            }
+            privateMailIo.execute {
+                val response=nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${request.mailbox}/messages/${request.message}/attachments/${request.file.id}")
+                val bytes=if(response.status==200)NativeAttachmentPolicy.payload(response.value,request.mailbox,request.message,request.file) else null
+                runOnUiThread {
+                    if(!attachmentCurrent(request)){bytes?.fill(0);return@runOnUiThread}
+                    if(response.status==401){bytes?.fill(0);invalidateAttachmentSave();rejectNativeReadAuthorization();return@runOnUiThread}
+                    if(bytes==null){invalidateAttachmentSave();message="附件未获有效服务器响应；所选位置可能已创建空文件。";return@runOnUiThread}
+                    privateMailIo.execute {
+                        val ok=try {
+                            if(!attachmentWriteAllowed(request))false else {
+                                val output=contentResolver.openOutputStream(uri,"w")
+                                if(output==null)false else {
+                                    output.use { out->
+                                        var offset=0
+                                        while(offset<bytes.size){
+                                            if(!attachmentWriteAllowed(request))throw java.io.IOException("CANCELLED")
+                                            val count=minOf(8192,bytes.size-offset)
+                                            out.write(bytes,offset,count);offset+=count
+                                        }
+                                        if(!attachmentWriteAllowed(request))throw java.io.IOException("CANCELLED")
+                                        out.flush()
+                                    }
+                                    // Closing successfully is part of completion.
+                                    attachmentWriteAllowed(request)
+                                }
+                            }
+                        }catch(_:Exception){false}finally{bytes.fill(0)}
+                        runOnUiThread {
+                            if(attachmentCurrent(request)){
+                                invalidateAttachmentSave()
+                                message=if(ok)"附件已保存至所选位置，请自行核实文件安全。" else "保存未完成，目标位置可能有不完整文件。"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    // Worker threads check atomic epochs, not Compose mutable state.
+    private fun attachmentWriteAllowed(request:AttachmentSave):Boolean =
+        attachmentSaveEpoch.get()==request.saveEpoch &&
+            ordinaryReadGeneration.get()==request.generation &&
+            nativeDeviceClient.currentId()==request.device
+
+    private fun attachmentCurrent(request:AttachmentSave):Boolean =
+        unlocked && workspace==MailWorkspace.ORDINARY && activeSection==MailSection.INBOX &&
+            showNativeMail && nativeApiActive && attachmentWriteAllowed(request) &&
+            nativeMailDetail?.mailboxId==request.mailbox && nativeMailDetail?.id==request.message
+
+    private fun saveNativeAttachment(detail:NativeMailDetail,file:NativeAttachment){
+        val device=nativeDeviceClient.currentId()?:return
+        if(attachmentSaving||pickerPending||documentPickerOutstanding)return
+        val request=AttachmentSave(detail.mailboxId,detail.id,device,ordinaryReadGeneration.get(),attachmentSaveEpoch.incrementAndGet(),file)
+        if(!attachmentCurrent(request))return
+        attachmentSaving=true
+        pendingAttachmentSave=request;documentPickerOutstanding=true;pickerPending=true
+        pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        try{nativeAttachmentPicker.launch(file.name)}catch(_:Exception){
+            invalidateAttachmentSave();documentPickerOutstanding=false;pickerPending=false;pickerLaunchedAtMs=0L
+            message="无法打开系统保存选择器。"
+        }
+    }
+
     private val privateMailFilePicker =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            documentPickerOutstanding = false
             val safeReturn = pickerPending && pickerReturnAllowed()
             pickerPending = false
             pickerLaunchedAtMs = 0L
@@ -564,13 +915,15 @@ class MainActivity : FragmentActivity() {
 
     /** Only the Android system document picker receives a bounded lock exception. */
     private fun launchNativeDocumentPicker(privateSender: Boolean) {
-        if (!unlocked || pickerPending) return
+        if (!unlocked || pickerPending || documentPickerOutstanding) return
+        documentPickerOutstanding = true
         pickerPending = true
         pickerLaunchedAtMs = SystemClock.elapsedRealtime()
         try {
             if (privateSender) privateMailFilePicker.launch(arrayOf("*/*"))
             else nativeFilePicker.launch(arrayOf("*/*"))
         } catch (_: Exception) {
+            documentPickerOutstanding = false
             pickerPending = false
             pickerLaunchedAtMs = 0L
             message = "系统文件选择器未能启动，未读取或上传任何文件。"
@@ -594,31 +947,40 @@ class MainActivity : FragmentActivity() {
             finishFilePick(selected)
         }
 
+    private fun cancelWebFileSelection() {
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        webFileOwner = null
+        webFileSourceUrl = null
+        callback?.onReceiveValue(null)
+    }
+
     private fun finishFilePick(selected: List<Uri>) {
+        documentPickerOutstanding = false
         val safeReturn = pickerPending && pickerReturnAllowed()
         pickerPending = false
-        pickerLaunchedAtMs = 0
-        if (!safeReturn) lock()
-        val callback = pendingFileCallback ?: return
-        val accepted = selected.take(if (allowMultipleFiles) selected.size else 1).toTypedArray()
-        if (accepted.isEmpty()) {
-            pendingFileCallback = null
-            deferredFileUris = null
-            callback.onReceiveValue(null)
-        } else if (unlocked) {
-            pendingFileCallback = null
-            deferredFileUris = null
-            callback.onReceiveValue(accepted)
-        } else {
-            // A document picker can background the app. The file is only sent
-            // to the website after the device has been unlocked again.
-            deferredFileUris = accepted
-            message = "已选择文件；请重新解锁以继续上传。"
+        pickerLaunchedAtMs = 0L
+        val owner = webFileOwner
+        val source = webFileSourceUrl
+        if (!safeReturn || !unlocked || owner == null || owner !== browser ||
+            source == null || owner.url != source || !AdminUrlPolicy.isTrustedMainFrame(source)) {
+            cancelWebFileSelection()
+            lock()
+            return
         }
+        val callback = pendingFileCallback ?: return
+        pendingFileCallback = null
+        webFileOwner = null
+        webFileSourceUrl = null
+        val accepted = selected.filter { it.scheme == "content" }
+            .take(if (allowMultipleFiles) 10 else 1).toTypedArray()
+        callback.onReceiveValue(accepted.takeIf { it.isNotEmpty() })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initialUnlockPending = savedInstanceState == null
+        resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         createNotificationChannel()
         avenqirAutoCheck = avenqirStatusPrefs.getBoolean("enabled", false)
@@ -642,20 +1004,17 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    unlockPromptActive = false
                     unlocked = true
                     message = ""
                     refreshAvenqirPublicStatus()
-                    // Returning from Android's file picker must complete the
-                    // interrupted upload, not strand its callback behind a menu.
-                    val resumingPicker = deferredFileUris != null && pendingFileCallback != null
                     val now = SystemClock.elapsedRealtime()
                     val deviceLocked = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
-                    val fastAdminReturn = !resumingPicker &&
-                        AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs,
+                    val fastAdminReturn = AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs,
                             adminFastResumeBackgroundAtMs, now, deviceLocked)
                     // A ticket is single-use and never survives the next unlock.
                     adminFastResumeBackgroundAtMs = 0L
-                    showProductChooser = !resumingPicker && !fastAdminReturn
+                    showProductChooser = !fastAdminReturn
                     if (fastAdminReturn) {
                         // No persisted role or password is trusted. This same
                         // process had server-confirmed admin rights before lock.
@@ -663,29 +1022,23 @@ class MainActivity : FragmentActivity() {
                         workspace = MailWorkspace.ADMIN
                         activeSection = MailSection.ADMIN
                         showNativeToolsPanel = true
-                        adminAuthenticated = true
-                        adminSessionUnknown = false
+                        adminAuthenticated = false
+                        adminSessionUnknown = true
                         browser?.resumeTimers()
                         browser?.onResume()
-                        // Background validation cannot block the unlocked UI.
-                        // A server 401/expiry immediately removes admin access.
+                        // Return directly to the administrator workspace, but grant
+                        // no administrator capabilities before a fresh server check.
                         refreshNativeAdmin()
                         tryRegisterPush()
-                    } else if (resumingPicker) {
-                        browser?.resumeTimers()
-                        browser?.onResume()
-                        restoreWorkspaceAfterUnlock()
-                        tryRegisterPush()
                     }
-                    deferredFileUris?.let { selection ->
-                        val callback = pendingFileCallback
-                        deferredFileUris = null
-                        pendingFileCallback = null
-                        callback?.onReceiveValue(selection)
+                    if (showProductChooser && resumeOrbitEntry &&
+                        workspacePrefs.getString("last_product", "") == "orbit") {
+                        selectOrbitMail()
                     }
-                }
+                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    unlockPromptActive = false
                     unlocked = false
                     message = "未解锁：请重新验证设备身份。"
                 }
@@ -712,6 +1065,7 @@ class MainActivity : FragmentActivity() {
     private fun selectOrbitMail() {
         if (!unlocked) return
         showProductChooser = false
+        workspacePrefs.edit().putString("last_product", "orbit").apply()
         browser?.resumeTimers()
         browser?.onResume()
         restoreWorkspaceAfterUnlock() // Retains server admin/session verification.
@@ -721,6 +1075,7 @@ class MainActivity : FragmentActivity() {
     private fun selectAvenqir() {
         if (!unlocked) return
         // AVENQIR never triggers ordinary/admin account restoration.
+        workspacePrefs.edit().remove("last_product").apply()
         showProductChooser = true
         openAvenqirTools()
     }
@@ -827,11 +1182,22 @@ class MainActivity : FragmentActivity() {
             Text("两项服务独立登录，互不共享账号数据",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = resumeOrbitEntry, onCheckedChange = ::updateResumeOrbitPreference)
+                Text("下次验证后直接进入 Orbit Mail", style = MaterialTheme.typography.bodySmall)
+            }
             TextButton(onClick = ::lock) { Text("立即锁定") }
         }
     }
 
+    private fun updateResumeOrbitPreference(enabled: Boolean) {
+        resumeOrbitEntry = enabled
+        workspacePrefs.edit().putBoolean("resume_orbit_entry", enabled).apply()
+    }
+
     private fun requestUnlock() {
+        if (unlocked || unlockPromptActive || isFinishing || isDestroyed) return
+        initialUnlockPending = false
         val available = BiometricManager.from(this).canAuthenticate(authenticators)
         if (available != BiometricManager.BIOMETRIC_SUCCESS) {
             message = "当前设备尚不能安全验证身份。请先设置屏幕锁定。"
@@ -842,7 +1208,13 @@ class MainActivity : FragmentActivity() {
             .setSubtitle("指纹、其他强生物识别或设备锁屏凭据")
             .setAllowedAuthenticators(authenticators)
             .build()
-        biometricPrompt.authenticate(prompt)
+        unlockPromptActive = true
+        try {
+            biometricPrompt.authenticate(prompt)
+        } catch (_: IllegalStateException) {
+            unlockPromptActive = false
+            message = "暂时无法打开系统验证，请重试。"
+        }
     }
 
     /** On first use, probe the FIRST-PARTY admin session before choosing UI.
@@ -917,7 +1289,7 @@ class MainActivity : FragmentActivity() {
             Spacer(modifier = Modifier.padding(8.dp))
             Text("本机解锁不代替网站的账号密码和双重验证。")
             Spacer(modifier = Modifier.padding(10.dp))
-            Button(onClick = ::requestUnlock) { Text("使用指纹 / 锁屏密码解锁") }
+            Button(onClick = ::requestUnlock, enabled = !unlockPromptActive) { Text("使用指纹 / 锁屏密码解锁") }
             OutlinedButton(onClick = {
                 try {
                     startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
@@ -1252,6 +1624,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun switchWorkspace(next: MailWorkspace) {
+        invalidateTransferReceive()
+        invalidateAttachmentSave()
+        showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
         // registration detail on an ordinary-account screen.
         adminSelectedRegistration = null
@@ -1269,8 +1644,23 @@ class MainActivity : FragmentActivity() {
         workspaceSwitcherExpanded = false
         adminQuickMenuOpen=false
         if (workspace == next) return
+        clearNativeCreateDraft()
         if (next == MailWorkspace.ADMIN) glyphBuyTarget = null
         else {
+            privateMailGeneration.incrementAndGet()
+            privateMailClient.invalidate()
+            privateMailBusy=false
+            resetPrivateDraftIdentity()
+            clearPrivateCompose()
+            adminPasskeyGeneration.incrementAndGet()
+            nativeAdminPasskeys.cancel()
+            adminPasskeyCapability=null
+            adminPasskeyProbeAtMs=0L
+            adminPasskeyProbeBusy=false
+            adminPasskeyBusy=false
+            adminPasskeySheetAtMs=0L
+            adminPasskeyAvailability="尚未核验通行密钥服务"
+            adminPasskeyReauthAction=""
             // Leaving admin is a presentation change, not server logout.
             // Clear all in-memory privileged rows; a return requires checking
             // the still-valid independent admin session via /api/admin/status.
@@ -1338,6 +1728,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openSection(section: MailSection) {
+        invalidateTransferReceive()
+        invalidateAttachmentSave()
+        showAdminVerificationCenter=false
         showTools = false
         if (section == MailSection.SETTINGS) {
             if (activeSection != MailSection.SETTINGS) previousWebSection = activeSection
@@ -1353,6 +1746,7 @@ class MainActivity : FragmentActivity() {
                 showNativeMail = true
                 webLoginInProgress = false
                 nativeSearchQuery = ""
+                nativeCodesOnly = false
             }
             MailSection.ADMIN, MailSection.TRANSFER, MailSection.PRIVATE,
             MailSection.DECOR -> showNativeToolsPanel = true
@@ -1361,6 +1755,7 @@ class MainActivity : FragmentActivity() {
         activeSection = section
         previousWebSection = section
         if (previousKey != nextKey || section == MailSection.MAILBOXES) {
+            ordinaryReadGeneration.incrementAndGet()
             pendingNativeMessageId = null
             nativeMailDetail = null
             nativeReadCommandUnavailable = false
@@ -1411,11 +1806,12 @@ class MainActivity : FragmentActivity() {
         activeSection = target
         previousWebSection = target
         showTools = false
+        ordinaryReadGeneration.incrementAndGet()
         pendingNativeMessageId = null
         nativeMailDetail = null
         nativeReadCommandUnavailable = false
         if (target == MailSection.INBOX) {
-            showNativeMail = false
+            invalidateAttachmentSave();showNativeMail = false
             webLoginInProgress = true
         } else {
             showNativeToolsPanel = false
@@ -1495,6 +1891,12 @@ class MainActivity : FragmentActivity() {
         val deviceId = nativeDeviceClient.currentId() ?: return
         val generation = nativeRequestGeneration.incrementAndGet()
         val cacheEpoch = nativeOfflineCache.epoch()
+        val validator = nativeListValidator?.takeIf {
+            nativeApiActive && nativeInbox?.nativeReadSupported == true &&
+                it.device == deviceId && it.mailbox == nativeInbox?.currentId &&
+                it.rows === nativeInbox?.messages
+        }
+        nativeListValidator = null
         nativeApiLoading = true
         nativeIo.execute {
             val cached = nativeOfflineCache.restore(deviceId)
@@ -1508,20 +1910,22 @@ class MainActivity : FragmentActivity() {
                 }
             }
             val mailboxes = nativeDeviceClient.fetch("/api/account/native-device/mailboxes")
-            if (mailboxes.status != 200 || mailboxes.value == null ||
-                mailboxes.value.optJSONArray("mailboxes")==null) {
+            val parsedMailboxes = NativeInboxRows.mailboxes(mailboxes.value?.optJSONArray("mailboxes"))
+            if (mailboxes.status != 200 || parsedMailboxes == null) {
                 runOnUiThread {
                     if (nativeRequestGeneration.get() != generation) return@runOnUiThread
                     nativeApiLoading = false
                     if (unlocked && nativeDeviceClient.currentId() == deviceId) {
                         nativeApiNotice = when (mailboxes.status) {
-                            401 -> "设备授权失效或被撤销，需要重新绑定。"
+                            401 -> "设备授权未通过验证；本机凭据保留，请检查时间及网络后重试。"
                             503 -> "服务器原生接口尚未启用，现有数据未被更改。"
                             else -> if(mailboxes.status==200)
-                                "服务器邮箱列表格式不完整；未清空本地邮件。" else
+                                "服务器邮箱列表格式无效；已隐藏未验证的邮件。" else
                                 "原生邮箱同步失败：HTTP ${mailboxes.status}"
                         }
                         nativeApiActive = false
+                        ordinaryReadGeneration.incrementAndGet()
+                        ordinaryDetailCache.clear()
                         pendingNativeMessageId = null
                         nativeMailDetail = null
                         // A revoked grant must not expose cached metadata. Transient
@@ -1532,49 +1936,45 @@ class MainActivity : FragmentActivity() {
                                 statusText="离线历史列表 · 未验证最新授权",
                                 nativeReadSupported=false) else null
                         if (mailboxes.status == 401) {
-                            nativeOfflineCache.clear()
-                            nativeLastSuccessfulSyncMs=0L
-                            nativeDeviceClient.clearLocalBinding()
-                            setPushOptIn(false)
-                            nativeLoginPassword = ""
-                            nativeLoginTotp = ""
-                            nativeLoginError = "原设备授权已撤销或过期，请在原生界面重新登录。"
+                            rejectNativeReadAuthorization()
                         }
                     }
                 }
                 return@execute
             }
-            val data = mailboxes.value.optJSONArray("mailboxes")
-            val rows = mutableListOf<NativeMailboxRow>()
-            if (data != null) {
-                for (i in 0 until minOf(data.length(), 25)) {
-                    val item = data.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    if (!NativeInboxPolicy.isSafeId(id)) continue
-                    rows.add(NativeMailboxRow(id, item.optString("address").take(254),
-                        item.optBoolean("protected", false)))
-                }
-            }
+            val rows = parsedMailboxes
             val prefs = getSharedPreferences("orbit_native_device_v1", Context.MODE_PRIVATE)
             val selected = rows.firstOrNull { it.id == prefs.getString("selected_mailbox_id", "") }
                 ?: rows.firstOrNull()
             val locked = selected?.isProtected == true
+            val requestedValidator = validator?.takeIf { it.mailbox == selected?.id }
+            val requestedToken = requestedValidator?.token ?: "full"
             val messageResult = if (selected != null && !locked)
-                nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${selected.id}/messages")
+                nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${selected.id}/messages", requestedToken)
                 else null
-            val mail = mutableListOf<NativeMailRow>()
-            val messages = messageResult?.value?.optJSONArray("messages")
-            val messageListVerified=messageResult?.status==200 && messages!=null
-            if (messageListVerified && messages != null) {
-                for (i in 0 until minOf(messages.length(), 30)) {
-                    val item = messages.optJSONObject(i) ?: continue
-                    val id = item.optString("id")
-                    if (!NativeInboxPolicy.isSafeId(id)) continue
-                    mail.add(NativeMailRow(id, item.optString("sender").take(160),
-                        item.optString("subject").take(160),
-                        formatNativeMessageTime(item.optLong("received_at", 0L))))
+            if (messageResult?.status == 401) {
+                runOnUiThread {
+                    if (nativeRequestGeneration.get() == generation && unlocked &&
+                        nativeDeviceClient.currentId() == deviceId) rejectNativeReadAuthorization()
                 }
+                return@execute
             }
+            val mail = mutableListOf<NativeMailRow>()
+            val payload = messageResult?.value
+            val messages = payload?.optJSONArray("messages")
+            val responseToken = payload?.optString("snapshot")?.takeIf {
+                it.matches(Regex("^[a-f0-9]{64}$"))
+            }
+            val responseKind = NativeInboxResponsePolicy.classify(
+                messageResult?.status ?: 0, selected?.id, payload?.opt("mailbox_id") as? String,
+                payload?.opt("unchanged"), payload?.has("messages") == true, messages != null,
+                requestedValidator?.token, responseToken)
+            val unchanged = responseKind == NativeInboxResponsePolicy.Kind.UNCHANGED
+            val parsedMessages = if(responseKind == NativeInboxResponsePolicy.Kind.FULL)
+                NativeInboxRows.messages(messages,::formatNativeMessageTime) else null
+            val messageListVerified = (unchanged && requestedValidator != null) || parsedMessages != null
+            if (unchanged && requestedValidator != null) mail.addAll(requestedValidator.rows)
+            else if(parsedMessages != null) mail.addAll(parsedMessages)
             val snapshot = NativeInboxSnapshot(
                 currentId = selected?.id.orEmpty(),
                 currentAddress = selected?.address.orEmpty(),
@@ -1592,7 +1992,7 @@ class MainActivity : FragmentActivity() {
             )
             // Only successful, unprotected metadata is persisted. UI state remains
             // guarded by a generation and the non-exportable Keystore binding.
-            if(selected != null && !locked && messageResult?.status == 200 &&
+            if(selected != null && !locked && messageListVerified &&
                 nativeRequestGeneration.get()==generation &&
                 nativeDeviceClient.currentId()==deviceId) {
                 nativeOfflineCache.store(deviceId,snapshot,cacheEpoch)
@@ -1610,12 +2010,19 @@ class MainActivity : FragmentActivity() {
                 nativeApiNotice = if (selected != null && !locked && !messageListVerified) {
                     "已核验邮箱 "+selected.address+"，但邮件列表读取失败（HTTP "+
                     (messageResult?.status ?: 0)+
-                    if(messageResult?.status==200) "，响应缺少 messages）。" else "）。"+
+                    if(messageResult?.status==200) "，响应缺少 messages 或快照校验失败）。" else "）。"+
                     "不能判定为空邮箱，请稍后刷新。"
                 } else if(selected==null)
                     "此普通账号尚未返回可访问的邮箱。管理员收件箱需在独立管理员入口查看。"
                 else ""
-                if (nativeInbox?.currentId != snapshot.currentId) {
+                val detailMissing = nativeMailDetail?.let { detail ->
+                    detail.mailboxId == snapshot.currentId && mail.none { it.id == detail.id }
+                } == true
+                val pendingMissing = pendingNativeMessageId?.let { id -> mail.none { it.id == id } } == true
+                if (nativeInbox?.currentId != snapshot.currentId || locked || !messageListVerified ||
+                    detailMissing || pendingMissing) {
+                    ordinaryReadGeneration.incrementAndGet()
+                    ordinaryDetailCache.clear()
                     pendingNativeMessageId = null
                     nativeMailDetail = null
                 }
@@ -1632,28 +2039,70 @@ class MainActivity : FragmentActivity() {
                         nativeReadSupported=false,
                         statusText="邮件列表读取失败；保留本机历史元数据，未核实最新邮件")
                 else NativeIncrementalMerge.snapshot(prior,snapshot)
+                val rendered = nativeInbox?.messages
+                nativeListValidator = if (messageListVerified && !locked && selected != null &&
+                    responseToken != null && rendered != null && rendered == mail)
+                    NativeListValidator(deviceId, selected.id, responseToken, rendered) else null
                 showNativeMail = true
             }
         }
     }
 
+    // A 401 is not proof of revocation: the Worker also uses it for clock,
+    // signature and nonce failures. Deny all reads but keep the non-exportable key.
+    private fun rejectNativeReadAuthorization() {
+        invalidateTransferReceive()
+        invalidateAttachmentSave()
+        clearNativeCreateDraft()
+        nativeListValidator = null
+        nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
+        nativeOfflineCache.cancelPendingWrites()
+        nativeOfflineCache.clear()
+        ordinaryDetailCache.clear()
+        nativeLastSuccessfulSyncMs = 0L
+        nativeApiActive = false
+        nativeApiLoading = false
+        nativeInbox = null
+        nativeMailDetail = null
+        pendingNativeMessageId = null
+        nativeLoginPassword = ""
+        nativeLoginTotp = ""
+        nativeApiNotice = "设备授权未通过验证；已隐藏邮件并清除离线缓存。本机密钥保留。请检查系统时间后重试；确认授权撤销时可在设置中清除凭据并重新绑定。"
+    }
+
     private fun readMessageViaNativeApi(id: String) {
         val mailbox = nativeInbox?.currentId ?: return
-        if (!unlocked || !nativeApiActive || !NativeInboxPolicy.isSafeId(mailbox) ||
-            !NativeInboxPolicy.isSafeId(id)) return
+        if (!unlocked || !nativeApiActive || nativeInbox?.nativeReadSupported != true ||
+            !NativeInboxPolicy.isSafeId(mailbox) || !NativeInboxPolicy.isSafeId(id) ||
+            nativeInbox?.messages?.any { it.id == id } != true) return
         pendingNativeMessageId = id
         nativeMailDetail = null
         nativeReadCommandUnavailable = false
+        val deviceId = nativeDeviceClient.currentId() ?: return
+        val readGeneration = ordinaryReadGeneration.incrementAndGet()
         nativeReadIo.execute {
             val result = nativeDeviceClient.fetch("/api/account/native-device/mailboxes/$mailbox/messages/$id")
             runOnUiThread {
-                if (!unlocked || pendingNativeMessageId != id ||
+                if (!unlocked || !nativeApiActive || ordinaryReadGeneration.get() != readGeneration ||
+                    nativeDeviceClient.currentId() != deviceId || pendingNativeMessageId != id ||
                     nativeInbox?.currentId != mailbox) return@runOnUiThread
+                if (result.status == 401) {
+                    rejectNativeReadAuthorization()
+                    return@runOnUiThread
+                }
                 val item = result.value
                 if (result.status != 200 || item == null ||
                     item.optString("id") != id || item.optString("mailbox_id") != mailbox) {
+                    pendingNativeMessageId = null
+                    ordinaryDetailCache.remove(ordinaryDetailKey(mailbox,id))
                     nativeReadCommandUnavailable = true
                     nativeApiNotice = "该邮件暂不可通过原生接口读取（HTTP ${result.status}）。"
+                    if (result.status == 423 || result.status == 404) {
+                        nativeListValidator = null
+                        nativeInbox = nativeInbox?.copy(nativeReadSupported=false)
+                        refreshNativeApi()
+                    }
                     return@runOnUiThread
                 }
                 nativeMailDetail = NativeMailDetail(mailbox, id,
@@ -1682,7 +2131,13 @@ class MainActivity : FragmentActivity() {
     /** Revocation is performed by signed request; failures never falsely claim success. */
     private fun revokeNativeDeviceOnServer() {
         if (!unlocked || !nativeDeviceClient.isBound() || nativeApiLoading) return
+        val transferOwner=nativeDeviceClient.currentId()?:return
+        invalidateTransferReceive()
+        clearNativeCreateDraft()
         nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
+        ordinaryDetailCache.clear()
+        nativeOfflineCache.cancelPendingWrites()
         nativeApiLoading = true
         nativeApiActive = false
         nativeInbox = null
@@ -1697,6 +2152,7 @@ class MainActivity : FragmentActivity() {
                 try { nativeDeviceClient.clearLocalBinding() } catch (_: Exception) {
                     // Server revocation already succeeded. The stale device ID cannot authenticate.
                 }
+                purgeRevokedTransferCheckpoint(transferOwner)
             }
             runOnUiThread {
                 nativeApiLoading = false
@@ -1965,6 +2421,7 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeCreateMailboxDialog(snapshot: NativeInboxSnapshot) {
+        val useWebsiteCreation = nativeApiActive || nativeDeviceClient.isBound()
         val domains = snapshot.availableDomains
         val chosen = nativeCreateDomain.takeIf { it in domains } ?: snapshot.selectedDomain
         val validPrefix = Regex("^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$")
@@ -1986,6 +2443,10 @@ class MainActivity : FragmentActivity() {
                     TextButton(onClick={requestHumanVerification()},modifier=Modifier.fillMaxWidth()) {
                         Text("安全验证 / Turnstile")
                     }
+                    if (useWebsiteCreation) {
+                        Text("将在网站创建页选择域名和自定义前缀，并完成服务端安全检查。",
+                            style = MaterialTheme.typography.bodyMedium)
+                    } else {
                     OutlinedButton(
                         onClick = { expanded = true },
                         modifier = Modifier.fillMaxWidth()
@@ -2009,6 +2470,7 @@ class MainActivity : FragmentActivity() {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    }
                     if (snapshot.statusText.isNotBlank()) {
                         Text(snapshot.statusText,style = MaterialTheme.typography.bodySmall)
                     }
@@ -2027,6 +2489,7 @@ class MainActivity : FragmentActivity() {
                     onClick = {
                         if(nativeApiActive || nativeDeviceClient.isBound()) {
                             showCreateMailbox=false
+                            nativeCreateLocal = ""
                             navigateTo("https://inbox.kango99w.de/?orbit_app=android#orbit-create")
                             message="已打开服务端创建流程；这里展示的容量快照不代表创建成功。"
                             return@TextButton
@@ -2046,29 +2509,43 @@ class MainActivity : FragmentActivity() {
                     "继续安全创建" else "创建") }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateMailbox = false }) { Text("取消") }
+                TextButton(onClick = { clearNativeCreateDraft() }) { Text("取消") }
             }
         )
     }
 
     /** Creating account-owned mailboxes still requires the existing server's CSRF/Turnstile checks. */
-    private fun requestMailboxCreation(snapshot: NativeInboxSnapshot) {
-        nativeCreateDomain = snapshot.selectedDomain
+    // Preserve draft through incidental dialog dismissal within the same
+    // unlocked workspace, never through lock/logout/realm or grant changes.
+    private fun clearNativeCreateDraft() {
+        showCreateMailbox = false
         nativeCreateLocal = ""
+        nativeCreateDomain = ""
+    }
+
+    private fun requestMailboxCreation(snapshot: NativeInboxSnapshot) {
+        if(nativeCreateDomain !in snapshot.availableDomains) nativeCreateDomain = snapshot.selectedDomain
         showCreateMailbox = true
         refreshAccountOverview()
     }
 
     /** Stay in Compose, even when the server-side native reader is not yet deployed. */
     private fun openNativeMessage(id: String) {
+        invalidateAttachmentSave()
         if(nativeDeviceClient.isBound() && !nativeApiActive) {
             message="离线只支持历史标题；请联网重新校验后阅读正文。"
+            return
+        }
+        // Historical titles from a failed list refresh cannot authorize cached detail.
+        if (nativeApiActive && nativeInbox?.nativeReadSupported != true) {
+            message="邮件列表尚未核验，请先刷新后阅读正文。"
             return
         }
         // A fast second tap must not enqueue a duplicate signed read.
         if (pendingNativeMessageId == id && nativeMailDetail == null) return
         if (!unlocked || !NativeInboxPolicy.isSafeId(id) || nativeInbox?.locked == true ||
             nativeInbox?.messages?.none { it.id == id } != false) return
+        ordinaryReadGeneration.incrementAndGet()
         pendingNativeMessageId = id
         nativeMailDetail = null
         showNativeMail = true
@@ -2099,13 +2576,16 @@ class MainActivity : FragmentActivity() {
         }
         if (nativeApiActive) {
             val item = nativeInbox?.mailboxes?.firstOrNull { it.id == id } ?: return
+            nativeListValidator = null
             nativeRequestGeneration.incrementAndGet()
+            ordinaryReadGeneration.incrementAndGet()
             nativeApiLoading = false
             getSharedPreferences("orbit_native_device_v1", Context.MODE_PRIVATE).edit()
                 .putString("selected_mailbox_id", id).apply()
             nativeInbox = nativeInbox?.copy(currentId = id, currentAddress = item.address,
                 locked = item.isProtected, messages = emptyList())
             nativeSearchQuery=""
+            nativeCodesOnly=false
             pendingNativeMessageId = null
             nativeMailDetail = null
             showNativeMail = true
@@ -2133,24 +2613,35 @@ class MainActivity : FragmentActivity() {
                 horizontalArrangement=Arrangement.SpaceBetween,
                 verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={
+                    invalidateAttachmentSave()
+                    ordinaryReadGeneration.incrementAndGet()
                     pendingNativeMessageId=null
                     nativeMailDetail=null
                 }) { Text("‹ 返回收件箱") }
-                TextButton(onClick={showNativeMail=false}) { Text("完整网页") }
+                TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页") }
             }
-            Text(detail.subject.ifBlank{"（无主题）"},
-                style=MaterialTheme.typography.headlineSmall)
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                MailAvatar(detail.sender,42)
-                Spacer(Modifier.padding(horizontal=7.dp))
-                Column {
-                    Text(detail.sender.ifBlank{"未知发件人"},style=MaterialTheme.typography.titleSmall)
-                    Text("收件人：${detail.recipient}",style=MaterialTheme.typography.bodySmall)
-                    Text(detail.receivedAt.take(28),style=MaterialTheme.typography.labelSmall)
+            Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
+                color=MaterialTheme.colorScheme.surface) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text(detail.subject.ifBlank{"（无主题）"},style=MaterialTheme.typography.headlineSmall)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        MailAvatar(detail.sender,44)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                            Text(detail.sender.ifBlank{"未知发件人"},style=MaterialTheme.typography.titleSmall)
+                            Text("收件人：${detail.recipient}",style=MaterialTheme.typography.bodySmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(detail.receivedAt.take(28),style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
             HorizontalDivider()
-            if (detail.possibleCode.isNotBlank()) {
+            val codeCandidate = androidx.compose.runtime.remember(detail.possibleCode, detail.subject, detail.textBody) {
+                MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.textBody)
+            }
+            if (codeCandidate != null) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -2158,17 +2649,14 @@ class MainActivity : FragmentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("识别到的验证码", style = MaterialTheme.typography.labelMedium)
-                            Text(detail.possibleCode, style = MaterialTheme.typography.headlineMedium)
+                            Text(MailCodeCandidate.label(codeCandidate), style = MaterialTheme.typography.labelMedium)
+                            Text(codeCandidate.value, style = MaterialTheme.typography.headlineMedium)
                         }
                         TextButton(onClick = {
-                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
-                                as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText("验证码", detail.possibleCode)
-                            )
-                            message = "验证码已复制；请注意系统剪贴板的隐私保护。"
-                        }) { Text("复制") }
+                            if (SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value))) {
+                                message = MailCodeCandidate.copiedNotice()
+                            }
+                        }) { Text(MailCodeCandidate.copyAction()) }
                     }
                 }
             }
@@ -2177,10 +2665,191 @@ class MainActivity : FragmentActivity() {
                 plainText=detail.textBody,
                 htmlBody=detail.htmlBody,
                 safeLinks=detail.safeLinks,
-                possibleCode=detail.possibleCode
+                possibleCode=codeCandidate?.value.orEmpty()
             )
-            OutlinedButton(onClick={showNativeMail=false}) {
+            if (nativeApiActive) {
+                NativeMailQrPanel(detail)
+                NativeAttachmentPanel(detail)
+            }
+            OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) {
                 Text("尚未原生支持的附件或高级内容（手动打开网站）")
+            }
+        }
+    }
+
+    @Composable
+    private fun NativeAttachmentPanel(detail:NativeMailDetail) {
+        val scope=rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(detail){mutableStateOf(false)}
+        var result by androidx.compose.runtime.remember(detail){mutableStateOf<NativeAttachmentList?>(null)}
+        var notice by androidx.compose.runtime.remember(detail){mutableStateOf("")}
+        OutlinedButton(enabled=!busy,onClick={
+            val device=nativeDeviceClient.currentId()
+            if(device!=null&&unlocked&&nativeApiActive&&nativeMailDetail===detail){
+                val generation=ordinaryReadGeneration.get()
+                busy=true;notice="";result=null
+                scope.launch{
+                    val r=withContext(Dispatchers.IO){nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${detail.mailboxId}/messages/${detail.id}/attachments")}
+                    if(!unlocked||ordinaryReadGeneration.get()!=generation||nativeMailDetail!==detail||nativeDeviceClient.currentId()!=device)return@launch
+                    busy=false
+                    if(r.status==401){rejectNativeReadAuthorization();return@launch}
+                    result=if(r.status==200)NativeAttachmentPolicy.list(r.value,detail.mailboxId,detail.id) else null
+                    notice=if(result==null)"附件服务暂不可用；未确认附件数量。" else ""
+                }
+            }
+        }){Text(if(busy)"查询附件…" else "查看附件")}
+        if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
+        result?.let{list->
+            if(!list.retained)Text("此邮件没有已保存的附件清单（历史邮件或存储未启用）。",style=MaterialTheme.typography.bodySmall)
+            else {
+                if(list.files.isEmpty())Text(if(list.omitted==0)"无附件" else "没有符合保存限制的附件")
+                if(list.omitted>0)Text("另有 ${list.omitted} 件未保存（大小或数量限制）",style=MaterialTheme.typography.bodySmall)
+                list.files.forEach{file->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){Text(file.name,maxLines=2);Text("${file.size} B",style=MaterialTheme.typography.labelSmall)}
+                        TextButton(enabled=!attachmentSaving,onClick={saveNativeAttachment(detail,file)}){Text(if(attachmentSaving)"保存中…" else "保存")}
+                    }
+                }
+                Text("附件未经恶意软件扫描，不自动打开。",style=MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+
+    @Composable
+    private fun NativeMailQrPanel(detail: NativeMailDetail) {
+        val scope = rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(detail) { mutableStateOf(false) }
+        var status by androidx.compose.runtime.remember(detail) { mutableStateOf("") }
+        var results by androidx.compose.runtime.remember(detail) { mutableStateOf(emptyList<String>()) }
+        val traditional = MailCodeCandidate.isTraditionalChinese()
+        OutlinedButton(enabled=!busy, onClick={
+            val device = nativeDeviceClient.currentId()
+            if (unlocked && nativeApiActive && device != null && nativeMailDetail === detail &&
+                NativeInboxPolicy.isSafeId(detail.mailboxId) && NativeInboxPolicy.isSafeId(detail.id)) {
+                val generation = ordinaryReadGeneration.get()
+                busy = true
+                results = emptyList()
+                status = ""
+                scope.launch {
+                    try {
+                        val (response, decoded) = withContext(Dispatchers.IO) {
+                            val r = nativeDeviceClient.fetch("/api/account/native-device/mailboxes/${detail.mailboxId}/messages/${detail.id}/qr-images")
+                            val value = r.value
+                            val codes = if (r.status == 200 && value != null &&
+                                value.optString("id") == detail.id && value.optString("mailbox_id") == detail.mailboxId)
+                                NativeMailQrDecoder.decode(value.optJSONArray("qr_images")) else emptyList()
+                            r to codes
+                        }
+                        if (!unlocked || !nativeApiActive || nativeMailDetail !== detail ||
+                            ordinaryReadGeneration.get() != generation || nativeDeviceClient.currentId() != device) return@launch
+                        if (response.status == 401) {
+                            rejectNativeReadAuthorization()
+                            return@launch
+                        }
+                        if (response.status == 423) {
+                            invalidateAttachmentSave()
+                            ordinaryReadGeneration.incrementAndGet()
+                            ordinaryDetailCache.clear()
+                            pendingNativeMessageId = null
+                            nativeMailDetail = null
+                            refreshNativeApi()
+                            return@launch
+                        }
+                        val validResponse = response.status == 200 &&
+                            response.value?.optString("id") == detail.id &&
+                            response.value?.optString("mailbox_id") == detail.mailboxId
+                        if (validResponse) {
+                            results = decoded
+                            status = if (decoded.isEmpty()) {
+                                if (traditional) "未辨識到內嵌二維碼" else "未识别到内嵌二维码"
+                            } else {
+                                if (traditional) "已辨識；內容不代表來源可信，不會自動開啟。" else "已识别；内容不代表来源可信，不会自动打开。"
+                            }
+                        } else status = if (traditional) "二維碼讀取失敗" else "二维码读取失败"
+                    } finally { busy = false }
+                }
+            }
+        }) { Text(if (traditional) "辨識郵件內嵌二維碼" else "识别邮件内嵌二维码") }
+        if (busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        if (status.isNotEmpty()) Text(status, style=MaterialTheme.typography.bodySmall)
+        results.forEach { decoded ->
+            Card(modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    SelectionContainer { Text(decoded, style=MaterialTheme.typography.bodyMedium) }
+                    TextButton(onClick={
+                        if (unlocked && nativeApiActive && nativeMailDetail === detail) {
+                            SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText("QR", decoded))
+                        }
+                    }) { Text(MailCodeCandidate.copyAction()) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun NativeAdminMailQrPanel(mailbox: AdminNativeMailbox, detail: AdminNativeDetail) {
+        val scope = rememberCoroutineScope()
+        var busy by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf(false) }
+        var status by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf("") }
+        var results by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf(emptyList<String>()) }
+        val traditional = MailCodeCandidate.isTraditionalChinese()
+        fun current(): Boolean = unlocked && workspace == MailWorkspace.ADMIN &&
+            activeSection == MailSection.ADMIN && adminAuthenticated && adminMessagesLoaded &&
+            !adminInboxLoading && adminSelectedMessage === detail &&
+            adminSelectedMessageId == detail.id && adminSelectedMailbox?.id == mailbox.id &&
+            adminSelectedMailbox?.privateMailbox == mailbox.privateMailbox
+        OutlinedButton(enabled=!busy && current(), onClick={
+            if (current() && AdminNativeModels.validId(mailbox.id) && AdminNativeModels.validId(detail.id)) {
+                val generation = adminDetailReadGeneration.get()
+                val epoch = nativeAdminClient.requestEpoch()
+                val realm = if(mailbox.privateMailbox) "pieterj-mail" else "ordinary-inbox"
+                busy = true
+                results = emptyList()
+                status = ""
+                scope.launch {
+                    try {
+                        val (reply, decoded) = withContext(Dispatchers.IO) {
+                            val r = nativeAdminClient.get("/api/admin/$realm/mailboxes/${mailbox.id}/messages/${detail.id}/qr-images", epoch)
+                            val valid = r.status == 200 && r.value?.optString("id") == detail.id &&
+                                r.value?.optString("mailbox_id") == mailbox.id && r.value?.optJSONArray("qr_images") != null
+                            r to if(valid) NativeMailQrDecoder.decode(r.value?.optJSONArray("qr_images")) else emptyList()
+                        }
+                        if (!current() || generation != adminDetailReadGeneration.get() ||
+                            epoch != nativeAdminClient.requestEpoch()) return@launch
+                        if (reply.status == 401 || reply.status == 403) {
+                            results = emptyList()
+                            lock()
+                            return@launch
+                        }
+                        if (reply.status == 404 || reply.status == 423) {
+                            adminDetailCache.clear()
+                            openNativeAdminMailbox(mailbox)
+                            return@launch
+                        }
+                        val valid = reply.status == 200 && reply.value?.optString("id") == detail.id &&
+                            reply.value?.optString("mailbox_id") == mailbox.id && reply.value?.optJSONArray("qr_images") != null
+                        if (valid) {
+                            results = decoded
+                            status = if(decoded.isEmpty()) {
+                                if(traditional) "未辨識到內嵌二維碼" else "未识别到内嵌二维码"
+                            } else {
+                                if(traditional) "已辨識；請核對來源，不會自動開啟。" else "已识别；请核对来源，不会自动打开。"
+                            }
+                        } else status = if(traditional) "二維碼讀取失敗" else "二维码读取失败"
+                    } finally { busy=false }
+                }
+            }
+        }) { Text(if(traditional) "辨識郵件內嵌二維碼" else "识别邮件内嵌二维码") }
+        if(busy) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        if(status.isNotEmpty()) Text(status,style=MaterialTheme.typography.bodySmall)
+        if(current()) results.forEach { decoded ->
+            Card(modifier=Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    SelectionContainer { Text(decoded,style=MaterialTheme.typography.bodyMedium) }
+                    TextButton(onClick={
+                        if(current()) SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("QR",decoded))
+                    }) { Text(MailCodeCandidate.copyAction()) }
+                }
             }
         }
     }
@@ -2190,6 +2859,8 @@ class MainActivity : FragmentActivity() {
         Column(modifier=Modifier.fillMaxSize().padding(24.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
             TextButton(onClick={
+                invalidateAttachmentSave()
+                ordinaryReadGeneration.incrementAndGet()
                 pendingNativeMessageId=null
                 nativeMailDetail=null
             }) { Text("‹ 返回收件箱") }
@@ -2202,20 +2873,26 @@ class MainActivity : FragmentActivity() {
                 "当前网站尚未开放原生正文接口，或原有会话尚未就绪。不会自动跳转登录页。"
                 else "使用当前已授权会话获取正文，不会刷新邮箱页面。",
                 style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick={showNativeMail=false}) { Text("完整网页阅读") }
+            OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页阅读") }
         }
     }
 
     @Composable
     private fun MailAvatar(label: String, sizeDp: Int = 44) {
-        val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "✉"
+        val clean = label.trim()
+        val initial = clean.firstOrNull()?.uppercaseChar()?.toString() ?: "✉"
+        // Stable local accent, based only on the real sender; no remote avatars.
+        val palette = when ((clean.hashCode() and Int.MAX_VALUE) % 3) {
+            0 -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+            1 -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        }
         Box(
             modifier = Modifier.size(sizeDp.dp)
-                .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+                .background(palette.first, RoundedCornerShape(15.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(initial,style=MaterialTheme.typography.titleMedium,
-                color=MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(initial,style=MaterialTheme.typography.titleMedium,color=palette.second)
         }
     }
 
@@ -2300,16 +2977,26 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
         val query = nativeSearchQuery.trim()
-        val mailboxes = if (query.isEmpty()) snapshot.mailboxes else
-            snapshot.mailboxes.filter { it.address.contains(query,ignoreCase=true) }
-        val mails = if (query.isEmpty()) snapshot.messages else
-            snapshot.messages.filter { it.sender.contains(query,ignoreCase=true) ||
-                it.subject.contains(query,ignoreCase=true) }
+        val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
+            val rows=snapshot.mailboxes.distinctBy { it.id }
+            if (query.isEmpty()) rows else rows.filter { it.address.contains(query,ignoreCase=true) }
+        }
+        val mails = androidx.compose.runtime.remember(snapshot.messages, query, nativeCodesOnly) {
+            snapshot.messages.distinctBy { it.id }.filter {
+                NativeInboxFilter.matches(it.sender, it.subject, query, nativeCodesOnly)
+            }
+        }
         Column(modifier=Modifier.fillMaxSize()) {
             // Standard inbox layout: active account, search, summary, and
             // full-width tappable rows rather than multiple web-like panels.
-            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp),
+            Surface(
+                modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),
+                shape=RoundedCornerShape(22.dp),color=MaterialTheme.colorScheme.primaryContainer
+            ) {
+            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=12.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+                MailAvatar(snapshot.currentAddress,42)
+                Spacer(Modifier.width(10.dp))
                 Column(modifier=Modifier.weight(1f)) {
                     Text(if (showMailboxes) "邮箱管理" else "收件箱",
                         style=MaterialTheme.typography.headlineSmall)
@@ -2321,7 +3008,7 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.labelSmall,
                         color=MaterialTheme.colorScheme.primary)
                 }
-                TextButton(onClick={
+                TextButton(enabled=!nativeApiLoading && !snapshot.busy,onClick={
                     if (nativeDeviceClient.isBound()) refreshNativeApi()
                     else sendNativeMailboxCommand("refresh")
                 }) {
@@ -2332,14 +3019,30 @@ class MainActivity : FragmentActivity() {
                     requestMailboxCreation(snapshot)
                 }) { Text("＋ 新建") }
             }
+            }
+            if (nativeApiLoading) LinearProgressIndicator(
+                modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
             OutlinedTextField(
                 value=nativeSearchQuery,
                 onValueChange={nativeSearchQuery=it.take(80)},
                 label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索发件人或主题")},
                 leadingIcon={Icon(painterResource(R.drawable.ic_mail),contentDescription=null)},
+                trailingIcon={if (nativeSearchQuery.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}) { Text("×") }},
+                shape=RoundedCornerShape(24.dp),
                 singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)
             )
+            if (!showMailboxes && !snapshot.locked) {
+                val traditional = MailCodeCandidate.isTraditionalChinese()
+                Column(modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+                    FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},
+                        label={Text(if(traditional) "疑似驗證碼郵件" else "疑似验证码邮件")})
+                    if (nativeCodesOnly) Text(
+                        if(traditional) "僅依主旨篩選，可能遺漏郵件。" else "仅按主题筛选，可能遗漏邮件。",
+                        style=MaterialTheme.typography.bodySmall,
+                        color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Row(modifier=Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp,bottom=6.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Text(
@@ -2404,7 +3107,7 @@ class MainActivity : FragmentActivity() {
                     verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text("此邮箱已启用额外保护",style=MaterialTheme.typography.titleMedium)
                     Text("需完成网站原有的邮箱解锁验证才能读取邮件。")
-                    Button(onClick={showNativeMail=false}) { Text("验证并解锁邮箱") }
+                    Button(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("验证并解锁邮箱") }
                 }
             } else if (snapshot.messages.isEmpty()) {
                 Column(modifier=Modifier.fillMaxWidth().padding(24.dp),
@@ -2430,46 +3133,28 @@ class MainActivity : FragmentActivity() {
                         Text("检查新邮件")
                     }
                 }
+            } else if (mails.isEmpty()) {
+                Column(modifier=Modifier.fillMaxWidth().padding(28.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text("没有匹配的邮件",style=MaterialTheme.typography.titleMedium)
+                    Text("请调整搜索词或关闭验证码筛选。",style=MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick={nativeSearchQuery=""; nativeCodesOnly=false}) { Text("清除筛选") }
+                }
             } else {
                 LazyColumn(
                     modifier=Modifier.fillMaxSize(),
                     contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
-                    verticalArrangement=Arrangement.spacedBy(8.dp)
+                    verticalArrangement=Arrangement.spacedBy(6.dp)
                 ) {
                     items(mails,key={it.id},contentType={ "mail" }) { mail ->
-                        Card(
-                            modifier=Modifier.fillMaxWidth()
-                                .clickable { openNativeMessage(mail.id) },
-                            shape=RoundedCornerShape(18.dp),
-                            colors=CardDefaults.cardColors(
-                                containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))
-                        ) {
-                            Row(modifier=Modifier.fillMaxWidth()
-                                .padding(horizontal=14.dp,vertical=14.dp),
-                                verticalAlignment=Alignment.CenterVertically) {
-                                MailAvatar(mail.sender,44)
-                                Spacer(Modifier.padding(horizontal=7.dp))
-                                Column(modifier=Modifier.weight(1f),
-                                    verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                                    Row(modifier=Modifier.fillMaxWidth(),
-                                        horizontalArrangement=Arrangement.SpaceBetween) {
-                                        Text(mail.sender.ifBlank{"未知发件人"},maxLines=1,
-                                            style=MaterialTheme.typography.titleSmall,
-                                            modifier=Modifier.weight(1f))
-                                        Text(mail.receivedAt.take(16),
-                                            style=MaterialTheme.typography.labelSmall,
-                                            color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text(mail.subject.ifBlank{"（无主题）"},maxLines=2,
-                                        style=MaterialTheme.typography.bodyMedium)
-                                    Text("查看正文、验证码与邮件链接",
-                                        style=MaterialTheme.typography.labelSmall,
-                                        color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Text("›",style=MaterialTheme.typography.titleLarge,
-                                    color=MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                        OrbitInboxMailRow(sender=mail.sender,subject=mail.subject,
+                            receivedAt=mail.receivedAt,unread=null,
+                            possibleCode=NativeInboxFilter.matches(mail.sender,mail.subject,"",true),
+                            historical=!snapshot.nativeReadSupported,
+                            enabled=snapshot.nativeReadSupported,
+                            onOpen={openNativeMessage(mail.id)},
+                            avatar={MailAvatar(mail.sender,42)})
                     }
                 }
             }
@@ -2479,7 +3164,7 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeLoginContent() {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Spacer(Modifier.height(18.dp))
@@ -2491,6 +3176,8 @@ class MainActivity : FragmentActivity() {
                 value = nativeLoginEmail,
                 onValueChange = { nativeLoginEmail = it.take(320) },
                 label = { Text("邮箱账号") },
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2499,6 +3186,8 @@ class MainActivity : FragmentActivity() {
                 onValueChange = { nativeLoginPassword = it.take(128) },
                 label = { Text("账号密码") },
                 visualTransformation = PasswordVisualTransformation(),
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2506,6 +3195,8 @@ class MainActivity : FragmentActivity() {
                 value = nativeLoginTotp,
                 onValueChange = { nativeLoginTotp = it.filter(Char::isDigit).take(8) },
                 label = { Text("2FA 动态码（仅开启 2FA 时填写）") },
+                enabled = !nativeLoginBusy,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -2522,6 +3213,20 @@ class MainActivity : FragmentActivity() {
                 Text(if (nativeLoginBusy) "正在安全验证…" else "登录并绑定这台设备")
             }
             Text("这里只允许普通账号绑定 account_mail_read 权限，不能取得管理员权限。",
+                style = MaterialTheme.typography.labelSmall)
+            OutlinedButton(enabled = !nativeLoginBusy, onClick = {
+                nativeLoginPassword = ""
+                nativeLoginTotp = ""
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE))
+                } catch (_: ActivityNotFoundException) {
+                    nativeLoginError = "没有可用浏览器，请手动打开官方邮箱网站。"
+                } catch (_: SecurityException) {
+                    nativeLoginError = "系统限制浏览器启动，请手动打开官方邮箱网站。"
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("使用系统浏览器打开邮箱") }
+            Text("原生接口尚未上线或暂不可用时，可独立使用网页邮箱；浏览器会话不会自动绑定本机设备。",
                 style = MaterialTheme.typography.labelSmall)
             OutlinedButton(
                 enabled = !nativeLoginBusy,
@@ -2544,6 +3249,7 @@ class MainActivity : FragmentActivity() {
                 style = MaterialTheme.typography.labelSmall)
             HorizontalDivider()
             OutlinedButton(
+                enabled = !nativeLoginBusy,
                 onClick = {
                     nativeLoginPassword = ""
                     nativeLoginTotp = ""
@@ -2662,6 +3368,9 @@ class MainActivity : FragmentActivity() {
         ) {
             Text("文件", style = MaterialTheme.typography.headlineMedium)
             Text("原生文件中心", style = MaterialTheme.typography.titleMedium)
+            if(workspace==MailWorkspace.ORDINARY && nativeDeviceClient.isBound()) {
+                NativeTransferAccountCard(nativeDeviceClient,stillAuthorized={unlocked && workspace==MailWorkspace.ORDINARY && activeSection==MailSection.TRANSFER},onUnauthorized={rejectNativeReadAuthorization()},transferBusy=transferBusy)
+            }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -2674,13 +3383,25 @@ class MainActivity : FragmentActivity() {
                     )
                     Text("文件传输", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "使用 Android 系统文件选择器，文件仅保留在本机，不会传到网页或服务器。原生加密上传与分享链接正在接线，未上线前不声称传输完成。",
+                        "选择文件后主动确认加密上传。文件名和正文均在本机加密，服务器只接收密文。",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(
-                        onClick = { launchNativeDocumentPicker(false) },
+                        enabled=!transferBusy,onClick = { launchNativeDocumentPicker(false) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("从手机选择文件") }
+                    if(workspace==MailWorkspace.ORDINARY&&nativeDeviceClient.isBound()){
+                        var confirmDiscard by androidx.compose.runtime.remember(nativeDeviceClient.currentId()){mutableStateOf(false)}
+                        Text("网络中断或重启后，可继续上传或恢复已就绪的分享链接。保存链接后清理暂存，才可开始新的上传。",style=MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            OutlinedButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick=::resumeNativeUpload,modifier=Modifier.weight(1f)){Text("继续 / 恢复链接")}
+                            TextButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick={confirmDiscard=true},modifier=Modifier.weight(1f)){Text("清理暂存")}
+                        }
+                        if(confirmDiscard&&!transferBusy)AlertDialog(onDismissRequest={confirmDiscard=false},title={Text("清理本机加密暂存？")},
+                            text={Text("先保存已就绪的完整分享链接。此操作仅删除本机恢复材料（包括旧设备暂存）；不会删除服务器文件或退还额度。清理后不能继续上传或找回原链接。")},
+                            confirmButton={TextButton(onClick={confirmDiscard=false;discardNativeUploadCheckpoint()}){Text("确认清理")}},
+                            dismissButton={TextButton(onClick={confirmDiscard=false}){Text("取消")}})
+                    }
                     if (nativePickedFiles.isNotEmpty()) {
                         Text("本机已选择 ${nativePickedFiles.size} 个文件（均未上传）",
                             style = MaterialTheme.typography.titleSmall)
@@ -2689,9 +3410,10 @@ class MainActivity : FragmentActivity() {
                                 (if(file.sizeBytes >= 0) " · ${file.sizeBytes} B" else " · 大小未知"),
                                 style=MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedButton(onClick={nativePickedFiles = emptyList()}) {
+                        OutlinedButton(enabled=!transferBusy,onClick={nativePickedFiles = emptyList()}) {
                             Text("清空本机选择")
                         }
+                        if(workspace==MailWorkspace.ORDINARY&&nativeDeviceClient.isBound()) NativeTransferUploadConfirm(enabled=!transferBusy&&transferFilename.isBlank(),files=nativePickedFiles,onConfirm=::uploadNativeTransfer)
                     }
                 }
             }
@@ -2700,9 +3422,30 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("上传与下载", style = MaterialTheme.typography.titleMedium)
-                    Text("原生 API 尚未接通。这里不会显示虚构的进度、文件或完成状态。",
-                        style = MaterialTheme.typography.bodySmall)
+                    Text("接收加密文件", style = MaterialTheme.typography.titleMedium)
+                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP，密钥仅在本机内存中使用。",style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value=transferLink,onValueChange={transferLink=it.take(512)},
+                        enabled=!transferBusy&&transferFilename.isEmpty(),label={Text("粘贴完整分享链接")},
+                        visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
+                    if(transferFilename.isBlank())Button(enabled=!transferBusy&&transferLink.isNotBlank(),onClick=::prepareTransferReceive,modifier=Modifier.fillMaxWidth()){Text("验证分享链接")}
+                    else {
+                        Text(transferFilename,maxLines=2,style=MaterialTheme.typography.titleSmall)
+                        Text("${transferSize} B",style=MaterialTheme.typography.labelSmall)
+                        Button(enabled=!transferBusy,onClick=::chooseTransferDestination,modifier=Modifier.fillMaxWidth()){Text("确认下载并保存")}
+                        Text("完整校验后先确认服务端下载次数，再写入目标文件；保存失败可能仍消耗一次下载。",style=MaterialTheme.typography.labelSmall)
+                    }
+                    if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消传输")}
+                    if(transferShare.isNotBlank()) {
+                        Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页隐藏链接；清理暂存前可重新核验并恢复。",style=MaterialTheme.typography.bodySmall)
+                        Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
+                    }
+                    Text("单文件直接保存，多文件保存为 ZIP；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
+                    OutlinedButton(enabled=!transferBusy,onClick={
+                        try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://inbox.kango99w.de/transfer/"))) }
+                        catch(_:Exception){transferNotice="无法打开官方文件传输网页。"}
+                    },modifier=Modifier.fillMaxWidth()){Text("在官方网页上传或接收多文件")}
                 }
             }
         }
@@ -2716,10 +3459,17 @@ class MainActivity : FragmentActivity() {
         val generation = privateMailGeneration.incrementAndGet()
         val nativeEpoch = privateMailClient.epoch()
         val adminEpoch = nativeAdminClient.requestEpoch()
+        val expectedOwner = adminUsername
+        privateDraftOwner = null
         privateMailBusy = true
         privateMailError = ""
         privateMailNotice = ""
         privateMailIo.execute {
+            val status = nativeAdminClient.get("/api/admin/status",adminEpoch)
+            val verifiedOwner = status.value?.optString("username")?.takeIf {
+                status.status == 200 && status.value?.optBoolean("authenticated") == true &&
+                    it == expectedOwner && PrivateMailDraftStore.validOwner(it)
+            }
             val handoff = nativeAdminClient.post("/api/admin/private-mail-handoff",
                 JSONObject(), adminEpoch)
             val token = if (handoff.status == 200)
@@ -2730,7 +3480,8 @@ class MainActivity : FragmentActivity() {
             else NativePrivateMailClient.Reply(handoff.status,null,
                 handoff.error ?: "PRIVATE_HANDOFF_DENIED")
             runOnUiThread {
-                if (!unlocked || privateMailGeneration.get() != generation)
+                if (!unlocked || workspace != MailWorkspace.ADMIN ||
+                    privateMailGeneration.get() != generation)
                     return@runOnUiThread
                 privateMailBusy = false
                 val ok = connection.status == 200 &&
@@ -2738,6 +3489,7 @@ class MainActivity : FragmentActivity() {
                     privateMailClient.hasLocalSession()
                 privateMailReady = ok
                 if (ok) {
+                    privateDraftOwner=verifiedOwner?.takeIf { adminAuthenticated && adminUsername == it }
                     privateMailNotice = "已建立私人发信会话（8 小时）；不使用普通账号权限。"
                 } else {
                     privateMailError = "私人发信授权失败：管理员 HTTP ${handoff.status}；" +
@@ -2777,6 +3529,24 @@ class MainActivity : FragmentActivity() {
         return items
     }
 
+    /** Only an explicitly selected, verified administrator message may seed the
+     * independent private sender. Never overwrite a live draft or retry ID. */
+    private fun openPrivateQuickCompose(seed:PrivateMailSeed,owner:String) {
+        if(privateDraftScope()!=owner || privateMailBusy || activeSection!=MailSection.ADMIN ||
+            adminSelectedMessage==null || adminSelectedMessageId!=adminSelectedMessage?.id)return
+        if(privateDraftAttempted || privateDraftLinked || privateMailFiles.isNotEmpty() ||
+            listOf(privateMailTo,privateMailCc,privateMailBcc,privateMailSubject,privateMailText,privateMailScheduledAt).any{it.isNotBlank()}) {
+            message="写信页已有内容或未确认发送，请先处理原邮件。"
+            return
+        }
+        clearPrivateCompose()
+        privateMailTo=seed.to
+        privateMailSubject=seed.subject
+        privateMailText=seed.body
+        privateMailNotice="已预填新邮件；请确认发件身份、收件人和内容。未自动发送。"
+        openSection(MailSection.PRIVATE)
+    }
+
     private fun sendNativePrivateMail() {
         if (!unlocked || privateMailBusy || !privateMailReady) return
         if (privateMailFrom !in NativePrivateMailClient.SENDERS ||
@@ -2809,13 +3579,27 @@ class MainActivity : FragmentActivity() {
         val body = privateMailText
         val requestId = privateMailRequestId
         val files = privateMailFiles.toList()
+        val linkedDraft = privateDraftLinked
+        val draftEpoch = privateDraftStore.epoch()
+        val draftOwner = privateDraftScope()
+        val sentEpoch=privateSentStore.epoch()
+        if (linkedDraft && draftOwner == null) {
+            privateMailError = "请重新核验草稿所属管理员身份，再发送。"
+            return
+        }
+        privateDraftAttempted = true
         privateMailBusy = true
         privateMailError = ""
         privateMailNotice = ""
         privateMailIo.execute {
             var error: String? = null
             var response: NativePrivateMailClient.Reply? = null
+            var receiptSaved=false
             try {
+                // Remove the submitted draft first: a timeout or killed process must
+                // not offer an old draft as a new unsent message.
+                if (linkedDraft && (draftOwner == null || !privateDraftStore.delete(draftOwner,draftEpoch)))
+                    throw IllegalStateException("无法删除待提交草稿，已停止发送。")
                 val json = JSONObject().put("from",sender)
                     .put("to",to).put("cc",cc).put("bcc",bcc)
                     .put("subject",subject).put("text",body)
@@ -2823,6 +3607,8 @@ class MainActivity : FragmentActivity() {
                 if (schedule.isNotBlank()) json.put("scheduled_at",schedule)
                 if (files.isNotEmpty()) json.put("attachments",privateAttachmentPayload(files))
                 response = privateMailClient.sendMessage(json, epoch)
+                val receipt=PrivateSentReceipt.accepted(response.status,response.value,sender,to,subject,schedule,System.currentTimeMillis())
+                if(receipt!=null && draftOwner!=null)receiptSaved=privateSentStore.append(draftOwner,sentEpoch,receipt)
             } catch (e: Exception) {
                 error = e.message?.take(160) ?: "附件读取失败"
             }
@@ -2837,6 +3623,7 @@ class MainActivity : FragmentActivity() {
                         "服务器已接受定时邮件 · ID: ${privateMailLastScheduledId}"
                         else "发信服务已接受邮件 · ID: " +
                             response.value?.optString("id").orEmpty()
+                    if(!receiptSaved)privateMailNotice+="；本机提交记录未保存。"
                     privateMailTo = ""
                     privateMailCc = ""
                     privateMailBcc = ""
@@ -2845,8 +3632,13 @@ class MainActivity : FragmentActivity() {
                     privateMailScheduledAt = ""
                     privateMailFiles = emptyList()
                     privateMailRequestId = UUID.randomUUID().toString()
+                    privateDraftLinked = false
+                    privateDraftAttempted = false
                 } else {
-                    if (response?.status == 401) privateMailReady = false
+                    if (response?.status == 401) {
+                        privateMailReady = false
+                        privateDraftOwner = null
+                    }
                     // Keep the same idempotency request ID after ambiguous
                     // upstream timeouts to prevent accidental duplicate sends.
                     privateMailError = error ?: "发送未获服务器成功确认：HTTP " +
@@ -2857,22 +3649,27 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun cancelNativePrivateScheduled() {
-        val id = privateMailLastScheduledId
+    private fun cancelNativePrivateScheduled() = cancelPrivateScheduledById(privateMailLastScheduledId)
+
+    private fun cancelPrivateScheduledById(id:String) {
         if (!unlocked || !privateMailReady || privateMailBusy ||
-            id.isBlank()) return
+            !PrivateSentReceipt.validId(id)) return
+        val owner=privateDraftScope()
+        val sentEpoch=privateSentStore.epoch()
         val generation = privateMailGeneration.incrementAndGet()
         val epoch = privateMailClient.epoch()
         privateMailBusy = true
         privateMailIo.execute {
             val response = privateMailClient.cancelScheduled(id,epoch)
+            val accepted=response.status==200&&response.value?.opt("ok")==true
+            val saved=accepted&&owner!=null&&privateSentStore.canceled(owner,sentEpoch,id)
             runOnUiThread {
                 if (!unlocked || generation != privateMailGeneration.get())
                     return@runOnUiThread
                 privateMailBusy = false
                 if (response.status == 200 && response.value?.optBoolean("ok") == true) {
-                    privateMailLastScheduledId=""
-                    privateMailNotice="定时发信已被服务器确认取消。"
+                    if(privateMailLastScheduledId==id)privateMailLastScheduledId=""
+                    privateMailNotice="定时发信已被服务器确认取消。"+if(saved)"" else "本机记录未确认更新。"
                 } else privateMailError="取消失败：HTTP ${response.status}，原任务状态未更改。"
             }
         }
@@ -2880,19 +3677,21 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativePrivateMailContent() {
-        Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        Column(modifier=Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(modifier=Modifier.fillMaxWidth(),
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("私人邮箱 · 写信",style=MaterialTheme.typography.headlineSmall)
-                    Text("Resend 发信 · 六种已验证发件身份",
+                    Text("私人发信 · 六种发件身份",
                         style=MaterialTheme.typography.labelSmall)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
                     privateMailClient.clearLocalSession()
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
                     privateMailReady=false
                     privateMailNotice="已退出私人发信会话。"
                     privateMailError=""
@@ -2926,6 +3725,79 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } else {
+                var draftExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                val contactOwner=privateDraftScope()
+                if(contactOwner==null) OutlinedButton(enabled=!privateMailBusy && adminAuthenticated,onClick=::connectPrivateMail,modifier=Modifier.fillMaxWidth()){Text("核验发信身份以启用额度及联系人")}
+                var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
+                var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                if(contactOwner!=null) {
+                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
+                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
+                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
+                }
+                if(contactOwner!=null) {
+                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
+                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
+                        sendBusy=privateMailBusy)
+                    if(showContacts) PrivateContactsDialog(owner=contactOwner,store=privateContactsStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},
+                        onDismiss={showContacts=false},onPick={email->
+                            if(privateDraftScope()==contactOwner && !privateMailBusy) {
+                                val current=when(contactTarget){"cc"->privateMailCc;"bcc"->privateMailBcc;else->privateMailTo}
+                                val updated=PrivateContactPolicy.append(current,email,if(contactTarget=="to")1200 else 1000)
+                                if(updated!=null)when(contactTarget){"cc"->privateMailCc=updated;"bcc"->privateMailBcc=updated;else->privateMailTo=updated}
+                                else privateMailError="地址格式、人数或长度超出限制；原内容已保留。"
+                                showContacts=false
+                            }
+                        })
+                }
+                var confirmSend by androidx.compose.runtime.remember(contactOwner,privateMailRequestId,privateMailClient.epoch()) { mutableStateOf(false) }
+                val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
+                val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
+                val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
+                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
+                        }
+                        if(draftExpanded) {
+                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
+                            style=MaterialTheme.typography.bodySmall)
+                        if(privateDraftScope()==null) {
+                            OutlinedButton(enabled=!privateMailBusy,onClick={
+                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
+                            }) { Text("核验草稿身份") }
+                        } else {
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
+                                TextButton(enabled=!privateMailBusy,
+                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
+                            }
+                        }
+                        }
+                    }
+                }
+                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
+                    onDismissRequest={privateDraftConfirm=""},
+                    title={Text("确认本地草稿操作？")},
+                    text={Text(when(privateDraftConfirm) {
+                        "save" -> "覆盖本管理员已保存的文字草稿。"
+                        "load" -> "用本地草稿替换当前输入的文字与附件。"
+                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
+                    })},
+                    confirmButton={TextButton(onClick={
+                        val action=privateDraftConfirm
+                        privateDraftConfirm=""
+                        privateDraftAction(action)
+                    }) { Text("确认") }},
+                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
                 Text("发件人",style=MaterialTheme.typography.labelLarge)
                 Box(modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(enabled=!privateMailBusy,
@@ -2945,28 +3817,57 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text("收件人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
+                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("＋ 联系人") }
+                }
                 OutlinedTextField(value=privateMailTo,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailTo=it.take(1200)},
-                    label={Text("收件人（多个地址用逗号分隔）")},
+                    label={Text("收件人")},
+                    supportingText={Text(if(privateMailTo.isNotBlank()&&!recipientValid)"请检查邮箱地址（最多20个）" else "多个地址用逗号、分号或换行分隔")},
+                    isError=privateMailTo.isNotBlank()&&!recipientValid,
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
                     singleLine=false,maxLines=3,modifier=Modifier.fillMaxWidth())
+                if(contactOwner!=null && !showContacts) PrivateContactSuggestions(contactOwner,privateContactsStore,
+                    privateMailTo,enabled=!privateMailBusy,stillAuthorized={privateDraftScope()==contactOwner},
+                    onSelect={address->if(privateDraftScope()==contactOwner && !privateMailBusy){
+                        PrivateContactPolicy.complete(privateMailTo,address)?.let{privateMailTo=it}
+                    }})
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
                     Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
                 }
                 if(privateMailExpandCc) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                        TextButton(enabled=!privateMailBusy&&contactOwner!=null,onClick={contactTarget="cc";showContacts=true}){Text("＋ 抄送联系人")}
+                    }
                     OutlinedTextField(value=privateMailCc,
+                    enabled=!privateMailBusy,
                         onValueChange={privateMailCc=it.take(1000)},
-                        label={Text("CC 抄送")},modifier=Modifier.fillMaxWidth())
+                        label={Text("CC 抄送")},
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
+                        isError=!NativePrivateMailClient.validEmailList(privateMailCc),modifier=Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                        TextButton(enabled=!privateMailBusy&&contactOwner!=null,onClick={contactTarget="bcc";showContacts=true}){Text("＋ 密送联系人")}
+                    }
                     OutlinedTextField(value=privateMailBcc,
+                    enabled=!privateMailBusy,
                         onValueChange={privateMailBcc=it.take(1000)},
-                        label={Text("BCC 密送")},modifier=Modifier.fillMaxWidth())
+                        label={Text("BCC 密送")},
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
+                        isError=!NativePrivateMailClient.validEmailList(privateMailBcc),modifier=Modifier.fillMaxWidth())
                 }
                 OutlinedTextField(value=privateMailSubject,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailSubject=it.take(200)},
                     label={Text("主题")},singleLine=true,
+                    supportingText={Text("${privateMailSubject.length}/200")},
                     modifier=Modifier.fillMaxWidth())
                 OutlinedTextField(value=privateMailText,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
-                    label={Text("邮件正文")},minLines=7,maxLines=18,
+                    label={Text("邮件正文")},minLines=8,maxLines=18,
+                    supportingText={Text("${privateMailText.length}/20000")},
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
                     verticalAlignment=Alignment.CenterVertically) {
@@ -2974,7 +3875,7 @@ class MainActivity : FragmentActivity() {
                         onClick={launchNativeDocumentPicker(true)}) {
                         Text("添加附件")
                     }
-                    Text("最多 3 个 · 共 5 MiB",style=MaterialTheme.typography.labelSmall)
+                    Text(attachmentSummary,style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
                 }
                 privateMailFiles.forEach { file ->
                     Row(modifier=Modifier.fillMaxWidth(),
@@ -2989,22 +3890,42 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                OutlinedTextField(value=privateMailScheduledAt,
+                var scheduleExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
+                TextButton(enabled=!privateMailBusy,onClick={scheduleExpanded=!scheduleExpanded}) {
+                    Text(if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) "定时发送 · ${privateMailScheduledAt.ifBlank { "未设置" }}" else "定时发送（可选）")
+                }
+                if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) OutlinedTextField(value=privateMailScheduledAt,
+                    enabled=!privateMailBusy,
                     onValueChange={privateMailScheduledAt=it.take(40)},
                     label={Text("定时发送 UTC（选填）")},
-                    placeholder={Text("2026-11-10T09:00:00Z")},
+                    placeholder={Text("YYYY-MM-DDTHH:MM:SSZ")},
                     singleLine=true,modifier=Modifier.fillMaxWidth())
                 Text("定时邮件最多提前 30 天；不能附加文件。发送失败保留正文，" +
                     "网络超时重试沿用同一请求 ID。",
                     style=MaterialTheme.typography.labelSmall)
-                Button(enabled=!privateMailBusy &&
-                    privateMailTo.isNotBlank() && privateMailSubject.isNotBlank() &&
-                    privateMailText.isNotBlank(),
-                    onClick=::sendNativePrivateMail,
+                val scheduleError=PrivateComposePresentation.scheduleError(privateMailScheduledAt,privateMailFiles.isNotEmpty(),System.currentTimeMillis())
+                if(scheduleError!=null)Text(scheduleError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                val canSubmit=!privateMailBusy && privateMailReady && recipientValid && copyValid &&
+                    privateMailSubject.isNotBlank() && privateMailText.isNotBlank() && scheduleError==null
+                Button(enabled=canSubmit,
+                    onClick={confirmSend=true},
                     modifier=Modifier.fillMaxWidth()) {
                     Text(if(privateMailBusy) "正在提交…" else
                         if(privateMailScheduledAt.isNotBlank()) "安排发送" else "发送邮件")
                 }
+                if(confirmSend&&canSubmit) AlertDialog(
+                    onDismissRequest={confirmSend=false},title={Text("确认发信？")},
+                    text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("发件人：$privateMailFrom")
+                        Text("收件人 · ${PrivateComposePresentation.recipientCount(privateMailTo)} 个",style=MaterialTheme.typography.labelMedium)
+                        Text(PrivateComposePresentation.recipientSummary(privateMailTo),style=MaterialTheme.typography.bodySmall)
+                        if(privateMailCc.isNotBlank())Text("抄送：\n"+PrivateComposePresentation.recipientSummary(privateMailCc))
+                        if(privateMailBcc.isNotBlank())Text("密送：\n"+PrivateComposePresentation.recipientSummary(privateMailBcc))
+                        Text(privateMailSubject,style=MaterialTheme.typography.titleMedium,maxLines=3)
+                        Text(attachmentSummary)
+                        if(privateMailScheduledAt.isNotBlank())Text("定时（UTC）：$privateMailScheduledAt")
+                    }},confirmButton={TextButton(enabled=canSubmit,onClick={confirmSend=false;if(canSubmit&&privateMailReady&&!privateMailBusy)sendNativePrivateMail()}){Text("确认提交")}},
+                    dismissButton={TextButton(onClick={confirmSend=false}){Text("继续编辑")}})
                 if(privateMailLastScheduledId.isNotBlank())
                     OutlinedButton(enabled=!privateMailBusy,
                         onClick=::cancelNativePrivateScheduled) {
@@ -3037,6 +3958,15 @@ class MainActivity : FragmentActivity() {
                 val loginWasJustAccepted=adminLoginVerificationPending
                 adminLoginVerificationPending=false
                 adminSessionUnknown=status.status!=200 || status.value==null
+                val owner = privateDraftOwner
+                if (owner != null && (!authorized || status.value?.optString("username") != owner)) {
+                    privateMailGeneration.incrementAndGet()
+                    privateMailClient.clearLocalSession()
+                    privateMailBusy=false
+                    privateMailReady=false
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
+                }
                 adminAuthenticated=authorized
                 adminLastServerVerifiedAtMs = if (authorized)
                     SystemClock.elapsedRealtime() else 0L
@@ -3153,39 +4083,63 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** Unknown server or missing domain association = no Passkey button. */
-    private fun probeNativeAdminPasskeys() {
-        if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyProbeBusy) return
+    /** Unverified capabilities remain disabled; offer a visible retry instead of hiding the feature. */
+    private fun probeNativeAdminPasskeys(force:Boolean=false) {
+        if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyProbeBusy || adminPasskeyBusy) return
         val now=SystemClock.elapsedRealtime()
-        if(adminPasskeyProbeAtMs>0L && now-adminPasskeyProbeAtMs in 0..300_000L)
+        if(!force && adminPasskeyProbeAtMs>0L && now-adminPasskeyProbeAtMs in 0..300_000L)
             return
         adminPasskeyProbeBusy=true
+        adminPasskeyCapability=null
+        adminPasskeyAvailability="正在核验通行密钥服务…"
         adminPasskeyProbeAtMs=now
         val token=adminPasskeyGeneration.get()
         val epoch=nativeAdminClient.requestEpoch()
         adminReadIo.execute {
             val response=nativeAdminClient.get("/api/admin/passkeys/capabilities",epoch)
-            val capability=if(response.status==200)
+            val capability=if(response.status==200 && nativeAdminPasskeys.matchesInstalledCertificate(response.value))
                 NativeAdminPasskeyGateway.Capability.parse(
                     response.value,BuildConfig.APPLICATION_ID)
                 else null
             runOnUiThread {
-                adminPasskeyProbeBusy=false
                 if(unlocked && workspace==MailWorkspace.ADMIN &&
-                    adminPasskeyGeneration.get()==token)
+                    adminPasskeyGeneration.get()==token) {
+                    adminPasskeyProbeBusy=false
+                    if(epoch!=nativeAdminClient.requestEpoch()){
+                        adminPasskeyProbeAtMs=0L
+                        adminPasskeyCapability=null
+                        adminPasskeyAvailability="管理员会话已变化，请重新核验通行密钥。"
+                        return@runOnUiThread
+                    }
                     adminPasskeyCapability=capability
+                    adminPasskeyAvailability=when {
+                        capability!=null -> "通行密钥服务已核验"
+                        response.status!=200 -> "通行密钥服务暂不可用（HTTP ${response.status}）"
+                        response.value?.optString("reason")=="PASSKEY_VERIFIER_NOT_READY" -> "服务端验证尚未启用；请使用密码及 2FA"
+                        response.value?.opt("enabled")==true -> "当前 APK 签名或服务端关联协议未通过核验；请勿重新绑定或卸载原应用。"
+                        else -> "服务端或应用签名关联尚未核验；请使用原登录方式"
+                    }
+                }
             }
         }
     }
 
     /** No private key or raw biometric data enters the APK or its cache.
      * Registration requires an authenticated admin session; sign-in does not. */
-    private fun beginNativeAdminPasskey(registration:Boolean) {
+    private fun beginNativeAdminPasskey(registration:Boolean, reauth:JSONObject=JSONObject()) {
         val enabled=if(registration)adminPasskeyCapability?.registration==true
             else adminPasskeyCapability?.signIn==true
         if(!enabled || !unlocked || workspace!=MailWorkspace.ADMIN ||
-            adminPasskeyBusy || adminBusy || (registration!=adminAuthenticated))
+            adminPasskeyProbeBusy || adminPasskeyBusy || adminBusy || (registration!=adminAuthenticated)){
+            reauth.remove("current_password");reauth.remove("current_totp")
             return
+        }
+        if(adminPasskeyProbeAtMs<=0L || SystemClock.elapsedRealtime()-adminPasskeyProbeAtMs !in 0..300_000L){
+            reauth.remove("current_password");reauth.remove("current_totp")
+            adminPasskeyNotice="通行密钥能力核验已过期，请重新检测后手动发起。"
+            probeNativeAdminPasskeys(force=true)
+            return
+        }
         val generation=adminPasskeyGeneration.incrementAndGet()
         val epoch=nativeAdminClient.requestEpoch()
         val prefix=if(registration)"/api/admin/passkeys/registration"
@@ -3193,17 +4147,22 @@ class MainActivity : FragmentActivity() {
         adminPasskeyBusy=true
         adminPasskeyNotice=""
         adminReadIo.execute {
-            val response=nativeAdminClient.post(prefix+"/options",JSONObject(),epoch)
+            val response=try { nativeAdminClient.post(prefix+"/options",reauth,epoch) }
+                finally { reauth.remove("current_password"); reauth.remove("current_totp") }
             val challenge=if(response.status==200)
-                NativeAdminPasskeyGateway.Challenge.parse(response.value)
+                NativeAdminPasskeyGateway.Challenge.parse(response.value,registration)
                 else null
             runOnUiThread {
                 if(!unlocked || workspace!=MailWorkspace.ADMIN ||
                     adminPasskeyGeneration.get()!=generation)return@runOnUiThread
+                if(epoch!=nativeAdminClient.requestEpoch()){
+                    adminPasskeyBusy=false
+                    adminPasskeyNotice="管理员会话已变化，请重新发起通行密钥操作。"
+                    return@runOnUiThread
+                }
                 if(challenge==null) {
                     adminPasskeyBusy=false
-                    adminPasskeyNotice="通行密钥挑战暂不可用（HTTP "+
-                        response.status+"）；请使用原登录方式。"
+                    adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(response.status,response.value?.optString("error").orEmpty())
                     return@runOnUiThread
                 }
                 adminPasskeySheetAtMs=SystemClock.elapsedRealtime()
@@ -3211,10 +4170,14 @@ class MainActivity : FragmentActivity() {
                     adminPasskeySheetAtMs=0L
                     if(!unlocked || workspace!=MailWorkspace.ADMIN ||
                         adminPasskeyGeneration.get()!=generation) {
+                        // A superseded callback cannot mutate the next ceremony.
+                    } else if(epoch!=nativeAdminClient.requestEpoch()){
                         adminPasskeyBusy=false
+                        adminPasskeyNotice="管理员会话已变化，请重新发起通行密钥操作。"
                     } else if(credential==null) {
                         adminPasskeyBusy=false
-                        adminPasskeyNotice=error ?: "通行密钥未完成。"
+                        if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
+                        else adminPasskeyNotice=error ?: "通行密钥未完成。"
                     } else {
                         adminReadIo.execute {
                             val verified=nativeAdminClient.post(
@@ -3228,15 +4191,13 @@ class MainActivity : FragmentActivity() {
                                     adminPasskeyNotice=if(verified.status==201 &&
                                         verified.value?.optBoolean("registered")==true)
                                         "通行密钥已由服务器验证并登记。"
-                                    else "通行密钥未完成服务端登记（HTTP "+
-                                        verified.status+"）。"
+                                    else NativeAdminPasskeyGateway.serverFeedback(verified.status,verified.value?.optString("error").orEmpty())
                                 } else if(verified.status==200 &&
                                     verified.value?.optBoolean("authenticated")==true) {
                                     // Only a fresh /api/admin/status grants dashboard access.
                                     refreshNativeAdmin()
                                 } else {
-                                    adminPasskeyNotice="服务器未接受通行密钥（HTTP "+
-                                        verified.status+"）；原登录方式仍可使用。"
+                                    adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(verified.status,verified.value?.optString("error").orEmpty())
                                 }
                             }
                         }
@@ -3244,6 +4205,54 @@ class MainActivity : FragmentActivity() {
                 }
                 if(registration) nativeAdminPasskeys.register(challenge,callback)
                 else nativeAdminPasskeys.signIn(challenge,callback)
+            }
+        }
+    }
+
+    @Composable
+    private fun NativePasskeyReauthDialog() {
+        val action=adminPasskeyReauthAction
+        var password by androidx.compose.runtime.remember(action) { mutableStateOf("") }
+        var totp by androidx.compose.runtime.remember(action) { mutableStateOf("") }
+        fun dismiss() { password="";totp="";adminPasskeyReauthAction="" }
+        AlertDialog(onDismissRequest={dismiss()},
+            title={Text(if(action=="revoke") "撤销所有通行密钥" else "安全登记通行密钥")},
+            text={
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text(if(action=="revoke") "撤销后管理员会话将退出，需要重新登录。"
+                        else "请再次输入管理员密码和当前动态码。二者只用于本次服务端校验，不保存。")
+                    OutlinedTextField(value=password,onValueChange={password=it.take(128)},
+                        label={Text("当前管理员密码")},singleLine=true,
+                        visualTransformation=PasswordVisualTransformation())
+                    OutlinedTextField(value=totp,onValueChange={totp=it.filter { ch->ch in '0'..'9' }.take(6)},
+                        label={Text("当前 2FA 动态码")},singleLine=true)
+                }
+            },confirmButton={TextButton(enabled=password.isNotBlank()&&totp.length==6,onClick={
+                val payload=JSONObject().put("current_password",password).put("current_totp",totp)
+                dismiss()
+                if(action=="register") beginNativeAdminPasskey(true,payload)
+                else revokeNativeAdminPasskeys(payload)
+            }) { Text("确认") }},
+            dismissButton={TextButton(onClick={dismiss()}){Text("取消")}})
+    }
+
+    private fun revokeNativeAdminPasskeys(payload:JSONObject) {
+        if(!unlocked || workspace!=MailWorkspace.ADMIN || !adminAuthenticated ||
+            adminPasskeyCapability?.registration!=true || adminBusy || adminPasskeyBusy) return
+        val generation=adminPasskeyGeneration.incrementAndGet()
+        val epoch=nativeAdminClient.requestEpoch()
+        adminPasskeyBusy=true
+        adminReadIo.execute {
+            val response=try { nativeAdminClient.post("/api/admin/passkeys/revoke-all",payload,epoch) }
+                finally { payload.remove("current_password");payload.remove("current_totp") }
+            runOnUiThread {
+                if(!unlocked || workspace!=MailWorkspace.ADMIN || adminPasskeyGeneration.get()!=generation)
+                    return@runOnUiThread
+                adminPasskeyBusy=false
+                if(response.status==200 && response.value?.optBoolean("revoked")==true) {
+                    lock()
+                    message="所有通行密钥已撤销，请重新登录管理员账号。"
+                } else adminPasskeyNotice="撤销未完成（HTTP ${response.status}）；请重新核验。"
             }
         }
     }
@@ -3399,6 +4408,7 @@ class MainActivity : FragmentActivity() {
         adminSelectedMailbox = mailbox
         adminSelectedMessage = null
         adminSelectedMessageId = null
+        adminDetailCache.clear()
         if(!sameMailbox) {
             adminSearchQuery=""
             adminMessages=emptyList()
@@ -3451,7 +4461,7 @@ class MainActivity : FragmentActivity() {
 
     private fun openNativeAdminMessage(id: String) {
         val mailbox = adminSelectedMailbox ?: return
-        if (!unlocked || !adminAuthenticated ||
+        if (!unlocked || !adminAuthenticated || !adminMessagesLoaded || adminInboxLoading ||
             !AdminNativeModels.validId(id) ||
             adminMessages.none { it.id == id }) return
         val cacheKey=adminDetailKey(mailbox,id)
@@ -3494,7 +4504,11 @@ class MainActivity : FragmentActivity() {
                     adminDetailCache[cacheKey]=SystemClock.elapsedRealtime() to detail
                     if(adminDetailCache.size>12)
                         adminDetailCache.remove(adminDetailCache.keys.first())
-                } else adminError = "管理员邮件正文读取失败：HTTP ${response.status}"
+                } else {
+                    adminSelectedMessageId = null
+                    adminDetailCache.remove(cacheKey)
+                    adminError = "管理员邮件正文读取失败：HTTP ${response.status}"
+                }
             }
         }
     }
@@ -3622,6 +4636,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun logoutNativeAdmin() {
+        showAdminVerificationCenter=false
         if (!unlocked || adminBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
         val requestEpoch = nativeAdminClient.requestEpoch()
@@ -3632,6 +4647,10 @@ class MainActivity : FragmentActivity() {
                 if (!unlocked || adminGeneration.get() != generation) return@runOnUiThread
                 adminBusy = false
                 if (response.status == 200) {
+                    privateMailClient.clearLocalSession()
+                    resetPrivateDraftIdentity()
+                    clearPrivateCompose()
+                    privateMailReady=false
                     adminAuthenticated = false
                     adminUsername = ""
                     adminMailboxes = emptyList()
@@ -3899,6 +4918,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openAdminNativePane(pane: String,force:Boolean=false) {
+        showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy ||
             pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
         val cacheKey=if(pane=="records")"records:"+adminLedgerTab else pane
@@ -4557,17 +5577,38 @@ class MainActivity : FragmentActivity() {
                 }
             }
             HorizontalDivider()
+            if(adminPane=="security") {
+                Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
+                    shape=RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text("通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
+                        Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
+                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
+                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy,
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/")}) {
+                            Text("在系统浏览器管理通行密钥")
+                        }
+                        Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
+                            style=MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
             if(adminPane=="security" && adminPasskeyCapability?.registration==true) {
                 OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
-                    onClick={beginNativeAdminPasskey(true)},
+                    onClick={adminPasskeyReauthAction="register"},
                     modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp)) {
                     Text(if(adminPasskeyBusy)"正在登记通行密钥…" else
                         "为管理员账号创建通行密钥")
                 }
+                TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
+                    onClick={adminPasskeyReauthAction="revoke"}) { Text("撤销全部通行密钥") }
                 if(adminPasskeyNotice.isNotBlank())
                     Text(adminPasskeyNotice,modifier=Modifier.padding(14.dp),
                         style=MaterialTheme.typography.bodySmall)
             }
+            if(adminPane=="security" && adminPasskeyReauthAction.isNotBlank())
+                NativePasskeyReauthDialog()
             when (adminPane) {
                 "domains" -> AdminDomainManagement(
                     rows=AdminDomainInventoryModels.combine(
@@ -4749,6 +5790,22 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeAdminContent() {
+        if(showAdminVerificationCenter && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN) {
+            val epoch=androidx.compose.runtime.remember { nativeAdminClient.requestEpoch() }
+            AdminVerificationCenterDialog(
+                load={nativeAdminClient.get("/api/admin/verification-center",epoch)},
+                stillAuthorized={showAdminVerificationCenter && unlocked && adminAuthenticated &&
+                    workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN &&
+                    epoch==nativeAdminClient.requestEpoch()},
+                onUnauthorized={showAdminVerificationCenter=false;lock()},
+                onDismiss={showAdminVerificationCenter=false},
+                onCopy={code->
+                    if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText(MailCodeCandidate.clipboardLabel(),code)))
+                        message=MailCodeCandidate.copiedNotice()
+                },
+                formatTime={formatNativeMessageTime(it)}
+            )
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 11.dp),
@@ -4775,6 +5832,8 @@ class MainActivity : FragmentActivity() {
                             onClick={adminQuickMenuOpen=true}){Text("更多 ▾")}
                         DropdownMenu(expanded=adminQuickMenuOpen,
                             onDismissRequest={adminQuickMenuOpen=false}) {
+                            DropdownMenuItem(text={Text("验证码中心")},
+                                onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
                             DropdownMenuItem(text={Text("字符图鉴")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("glyphs")})
                             DropdownMenuItem(text={Text("邮箱使用记录")},
@@ -4883,6 +5942,12 @@ class MainActivity : FragmentActivity() {
                             Text("检测当前已登录的管理员会话")
                         }
                     }
+                    if(!adminTotpRequired && adminPasskeyCapability?.signIn!=true) {
+                        Text("通行密钥 · "+adminPasskeyAvailability,
+                            style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
+                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新检测通行密钥") }
+                    }
                     if(adminPasskeyCapability?.signIn==true && !adminTotpRequired &&
                         !adminSessionUnknown)
                         OutlinedButton(
@@ -4892,6 +5957,15 @@ class MainActivity : FragmentActivity() {
                             Text(if(adminPasskeyBusy)"正在通过系统通行密钥验证…" else
                                 "使用通行密钥免密码登录")
                         }
+                    if(!adminTotpRequired && !adminSessionUnknown) {
+                        OutlinedButton(enabled=!adminPasskeyBusy&&!adminBusy&&!adminSystemCredentialBusy,
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/")},
+                            modifier=Modifier.fillMaxWidth()) {
+                            Text("使用系统浏览器登录")
+                        }
+                        Text("系统通行密钥不可用时可在官方网页继续；网页会话不会自动迁入 App。",
+                            style=MaterialTheme.typography.bodySmall)
+                    }
                     if(adminPasskeyNotice.isNotBlank())
                         Text(adminPasskeyNotice,style=MaterialTheme.typography.bodySmall)
                     if(adminCredentialNotice.isNotBlank())
@@ -4963,19 +6037,51 @@ class MainActivity : FragmentActivity() {
                             style=MaterialTheme.typography.titleLarge)
                         Text("发件人：${detail.sender}",
                             style=MaterialTheme.typography.bodyMedium)
+                        val senderContact=PrivateContactPolicy.fromSender(detail.sender)
+                        val contactOwner=privateDraftScope()
+                        var saveSender by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf(false)}
+                        if(senderContact!=null && contactOwner!=null) {
+                            TextButton(onClick={saveSender=true}){Text("添加发件人为联系人")}
+                            if(saveSender)PrivateContactsDialog(contactOwner,privateContactsStore,
+                                stillAuthorized={privateDraftScope()==contactOwner},onDismiss={saveSender=false},
+                                onPick={},initialContact=senderContact,allowPick=false)
+                        }
+                        var quickAction by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf("")}
+                        val replySeed=PrivateMailQuickAction.reply(detail.sender,detail.subject)
+                        val forwardSeed=PrivateMailQuickAction.forward(detail.sender,detail.subject,detail.text.ifBlank{detail.htmlText})
+                        if(contactOwner!=null) {
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && replySeed!=null,onClick={quickAction="reply"},modifier=Modifier.weight(1f)){Text("回复")}
+                                OutlinedButton(enabled=!privateMailBusy && forwardSeed!=null,onClick={quickAction="forward"},modifier=Modifier.weight(1f)){Text("转发")}
+                            }
+                            val seed=if(quickAction=="reply")replySeed else if(quickAction=="forward")forwardSeed else null
+                            if(seed!=null)AlertDialog(onDismissRequest={quickAction=""},title={Text(if(quickAction=="reply")"撰写回复？" else "转发纯文本？")},
+                                text={Text(if(quickAction=="reply")"仅预填邮件发件人（不是已核验的 Reply-To）：${seed.to}。将使用独立私人发信身份，请核对地址及发件身份。"
+                                    else "仅预填可读正文及主题，不携带附件、HTML 或原邮件授权；需手动选择收件人，并检查正文是否包含私密信息。")},
+                                confirmButton={TextButton(onClick={quickAction="";openPrivateQuickCompose(seed,contactOwner)}){Text("继续写信")}},
+                                dismissButton={TextButton(onClick={quickAction=""}){Text("取消")}})
+                        } else if(adminAuthenticated) TextButton(enabled=!privateMailBusy,onClick={openSection(MailSection.PRIVATE)}){Text("连接私人发信后使用回复与转发")}
                         Text("收件人：${detail.recipient}",
                             style=MaterialTheme.typography.bodySmall)
                         Text(formatNativeMessageTime(detail.time),
                             style=MaterialTheme.typography.labelSmall)
                         HorizontalDivider()
-                        if (detail.possibleCode.matches(Regex("^[A-Za-z0-9-]{4,16}$")))
+                        val codeCandidate = androidx.compose.runtime.remember(detail.possibleCode, detail.subject, detail.text, detail.htmlText) {
+                            MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.text.ifBlank { detail.htmlText })
+                        }
+                        if (codeCandidate != null)
                             Card(modifier=Modifier.fillMaxWidth()) {
                                 Column(modifier=Modifier.padding(14.dp)) {
-                                    Text("可能的验证码",style=MaterialTheme.typography.labelSmall)
+                                    Text(MailCodeCandidate.label(codeCandidate),style=MaterialTheme.typography.labelSmall)
                                     SelectionContainer {
-                                        Text(detail.possibleCode,
+                                        Text(codeCandidate.value,
                                             style=MaterialTheme.typography.headlineMedium)
                                     }
+                                    TextButton(onClick = {
+                                        if (SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText(MailCodeCandidate.clipboardLabel(), codeCandidate.value))) {
+                                message = MailCodeCandidate.copiedNotice()
+                            }
+                                    }) { Text(MailCodeCandidate.copyAction()) }
                                 }
                             }
                         NativeMailReadingContent(
@@ -4983,8 +6089,9 @@ class MainActivity : FragmentActivity() {
                             plainText=detail.text.ifBlank{detail.htmlText},
                             htmlBody=detail.htmlBody,
                             safeLinks=detail.safeLinks,
-                            possibleCode=detail.possibleCode
+                            possibleCode=codeCandidate?.value.orEmpty()
                         )
+                        NativeAdminMailQrPanel(selected,detail)
                     }
                 } else if (adminSelectedMessageId != null) {
                     Column(modifier=Modifier.padding(20.dp)) {
@@ -5000,9 +6107,12 @@ class MainActivity : FragmentActivity() {
                     }
                 } else {
                     val query=adminSearchQuery.trim()
-                    val messages=if (query.isBlank()) adminMessages else
-                        adminMessages.filter { it.subject.contains(query,ignoreCase=true) ||
-                            it.sender.contains(query,ignoreCase=true) }
+                    var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
+                    val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly) {
+                        adminMessages.filter { (!unreadOnly || !it.read) &&
+                            (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
+                                it.sender.contains(query,ignoreCase=true)) }
+                    }
                     OutlinedTextField(value=adminSearchQuery,
                         onValueChange={adminSearchQuery=it.take(70)},
                         label={Text("搜索发件人或主题")},
@@ -5010,9 +6120,15 @@ class MainActivity : FragmentActivity() {
                         modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=7.dp))
                     Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
                         verticalAlignment=Alignment.CenterVertically) {
-                        Text("邮件 · ${messages.size} / ${adminMessages.size}",
-                            modifier=Modifier.weight(1f),
-                            style=MaterialTheme.typography.labelLarge)
+                        Column(modifier=Modifier.weight(1f)) {
+                            Text("邮件 · ${messages.size} / ${adminMessages.size}",
+                                style=MaterialTheme.typography.labelLarge)
+                            Text("未读 · ${adminMessages.count{!it.read}}",
+                                style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},
+                            label={Text("未读")})
                         TextButton(enabled=!adminBusy,
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
@@ -5025,6 +6141,7 @@ class MainActivity : FragmentActivity() {
                     if(messages.isEmpty() && !adminBusy) {
                         Text(when {
                             !adminMessagesLoaded -> "邮件列表尚未验证，不能判定为空邮箱。"
+                            unreadOnly && adminMessages.isNotEmpty() -> "没有匹配的未读邮件，可关闭未读筛选。"
                             adminMessages.isNotEmpty() -> "搜索过滤了当前邮件，请清除搜索词。"
                             selected.messageCount>0 ->
                                 "服务器邮箱统计为 "+selected.messageCount+
@@ -5038,44 +6155,14 @@ class MainActivity : FragmentActivity() {
                         contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
                         verticalArrangement=Arrangement.spacedBy(8.dp)
                     ) {
-                        items(messages,key={it.id},contentType={ "mail" }) { item ->
-                            Card(
-                                modifier=Modifier.fillMaxWidth()
-                                    .clickable(enabled=adminAuthenticated) {
-                                        openNativeAdminMessage(item.id)
-                                    },
-                                shape=RoundedCornerShape(18.dp),
-                                colors=CardDefaults.cardColors(
-                                    containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))
-                            ) {
-                                Row(modifier=Modifier.fillMaxWidth()
-                                    .padding(horizontal=14.dp,vertical=14.dp),
-                                    verticalAlignment=Alignment.CenterVertically) {
-                                    MailAvatar(item.sender,44)
-                                    Spacer(Modifier.padding(horizontal=7.dp))
-                                    Column(modifier=Modifier.weight(1f),
-                                        verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                                        Row(verticalAlignment=Alignment.CenterVertically) {
-                                            Text(item.sender.ifBlank{"未知发件人"},maxLines=1,
-                                                style=if(item.read) MaterialTheme.typography.bodyMedium
-                                                else MaterialTheme.typography.titleSmall,
-                                                modifier=Modifier.weight(1f))
-                                            if(!item.read) {
-                                                Box(Modifier.size(8.dp)
-                                                    .background(MaterialTheme.colorScheme.primary,CircleShape))
-                                            }
-                                        }
-                                        Text(item.subject.ifBlank{"（无主题）"},maxLines=2,
-                                            style=MaterialTheme.typography.bodyMedium)
-                                        Text(formatNativeMessageTime(item.time),
-                                            style=MaterialTheme.typography.labelSmall,
-                                            color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Spacer(Modifier.padding(horizontal=4.dp))
-                                    Text("›",style=MaterialTheme.typography.titleLarge,
-                                        color=MaterialTheme.colorScheme.primary)
-                                }
-                            }
+                        items(messages.distinctBy { it.id },key={it.id},contentType={ "mail" }) { item ->
+                            OrbitInboxMailRow(sender=item.sender,subject=item.subject,
+                                receivedAt=formatNativeMessageTime(item.time),unread=!item.read,
+                                possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
+                                historical=!adminMessagesLoaded,
+                                enabled=adminAuthenticated && adminMessagesLoaded && !adminInboxLoading,
+                                onOpen={openNativeAdminMessage(item.id)},
+                                avatar={MailAvatar(item.sender,42)})
                         }
                     }
                 }
@@ -5133,7 +6220,7 @@ class MainActivity : FragmentActivity() {
                     "暂无管理员邮箱，或尚未获得列表权限。",
                     modifier=Modifier.padding(20.dp))
                 LazyColumn(modifier=Modifier.weight(1f)) {
-                    items(boxes,key={"${if(it.privateMailbox) "p" else "o"}:${it.id}"}) { box ->
+                    items(boxes.distinctBy { it.privateMailbox to it.id },key={"${if(it.privateMailbox) "p" else "o"}:${it.id}"}) { box ->
                         val isActive=box.status=="active" &&
                             (box.privateMailbox || box.expiresAt>System.currentTimeMillis())
                         val activation=AdminMailboxActivationPolicy.forMailbox(
@@ -5464,17 +6551,7 @@ class MainActivity : FragmentActivity() {
                             enabled = !nativeApiLoading,
                             onClick = ::revokeNativeDeviceOnServer
                         ) { Text(if (nativeApiLoading) "正在撤销…" else "安全解绑 · 撤销服务器授权") }
-                        OutlinedButton(onClick = {
-                            nativeRequestGeneration.incrementAndGet()
-                            nativeOfflineCache.clear()
-                            nativeLastSuccessfulSyncMs=0L
-                            nativeDeviceClient.clearLocalBinding()
-                            setPushOptIn(false)
-                            nativeApiActive = false
-                            nativeInbox = null
-                            backgroundPushStatus = "本机通知已关闭；服务器设备登记仍须单独撤销。"
-                            message = "仅本机密钥与通知许可已清除；须在网站设备管理撤销服务器授权。"
-                        }) { Text("只清除本机设备凭据") }
+                        OutlinedButton(onClick = { showClearDeviceConfirm = true }) { Text("只清除本机设备凭据") }
                     }
                     OutlinedButton(onClick = {
                         openSection(MailSection.ADMIN)
@@ -5567,6 +6644,8 @@ class MainActivity : FragmentActivity() {
                 activeSection == MailSection.SETTINGS -> openSection(previousWebSection)
                 (activeSection == MailSection.INBOX || activeSection == MailSection.MAILBOXES) && showNativeMail -> {
                     if (pendingNativeMessageId != null || nativeMailDetail != null) {
+                        invalidateAttachmentSave()
+                        ordinaryReadGeneration.incrementAndGet()
                         pendingNativeMessageId=null
                         nativeMailDetail=null
                     } else if (activeSection == MailSection.MAILBOXES) openSection(MailSection.INBOX)
@@ -5603,6 +6682,35 @@ class MainActivity : FragmentActivity() {
                 else -> lock()
             }
         }
+        if (showClearDeviceConfirm && unlocked) {
+            AlertDialog(
+                onDismissRequest = { showClearDeviceConfirm = false },
+                title = { Text("清除本机设备凭据？") },
+                text = { Text("将删除本机设备密钥、离线邮件缓存及通知许可。下次需重新绑定。服务器设备授权仍需单独撤销。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showClearDeviceConfirm = false
+                        nativeRequestGeneration.incrementAndGet()
+                        ordinaryReadGeneration.incrementAndGet()
+                        nativeOfflineCache.clear()
+                        nativeLastSuccessfulSyncMs=0L
+                        val transferOwner=nativeDeviceClient.currentId()
+                        invalidateTransferReceive()
+                        nativeDeviceClient.clearLocalBinding()
+                        if(transferOwner!=null)purgeRevokedTransferCheckpoint(transferOwner)
+                        setPushOptIn(false)
+                        nativeApiActive = false
+                        nativeInbox = null
+                        nativeMailDetail = null
+                        pendingNativeMessageId = null
+                        ordinaryDetailCache.clear()
+                        backgroundPushStatus = "本机通知已关闭；服务器设备登记仍须单独撤销。"
+                        message = "仅本机密钥与通知许可已清除；须在网站设备管理撤销服务器授权。"
+                    }) { Text("确认清除") }
+                },
+                dismissButton = { TextButton(onClick = { showClearDeviceConfirm = false }) { Text("取消") } }
+            )
+        }
         if (showClearConfirm) {
             AlertDialog(
                 onDismissRequest = { showClearConfirm = false },
@@ -5610,7 +6718,7 @@ class MainActivity : FragmentActivity() {
                 text = {
                     Text("将清除本 APK 中所有网站页面（含管理员）的 Cookie 和网站存储。"
                         + "普通账号的 Android Keystore 原生设备授权保留，不会重新绑定。"
-                        + "网站服务器会话与可信设备授权并未撤销；需要时请在各自安全中心单独撤销。")
+                        + "同时清除本机管理员可信设备凭据，下次可能需要 2FA。服务器授权并未撤销；需在安全中心单独撤销。")
                 },
                 confirmButton = {
                     TextButton(onClick = ::clearLocalSession) { Text("清除并锁定") }
@@ -5713,6 +6821,10 @@ class MainActivity : FragmentActivity() {
                                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                            TextButton(onClick = {
+                                updateResumeOrbitPreference(false)
+                                lock()
+                            }) { Text("入口") }
                             TextButton(onClick={openSection(MailSection.SETTINGS)}) {
                                 Icon(painterResource(R.drawable.ic_settings),
                                     contentDescription="应用设置")
@@ -5896,13 +7008,25 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun clearLocalSession() {
+        invalidateTransferReceive()
+        invalidateAttachmentSave()
+        clearNativeCreateDraft()
         showClearConfirm = false
+        resetPrivateDraftIdentity()
+        val draftsCleared=privateDraftStore.clearAll()
+        val contactsCleared=privateContactsStore.clearAll()
+        val sentCleared=privateSentStore.clearAll()
+        if (!draftsCleared || !contactsCleared || !sentCleared) message="部分本地草稿、联系人或提交记录未确认清除。"
+        clearPrivateCompose()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
         privateMailReady = false
         privateMailBusy = false
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
+        // Explicit local data erasure also forgets the native-only admin trust token.
+        // Normal biometric locking still preserves the trusted-device credential.
+        nativeAdminClient.clearNativeTrustedDevice()
         glyphGeneration.incrementAndGet()
         glyphClient.invalidate()
         glyphSnapshot = null
@@ -5945,24 +7069,42 @@ class MainActivity : FragmentActivity() {
                     web.loadUrl(scope.address ?: MailSection.INBOX.address!!)
                 }
                 nativeInbox = null
-                message = "网站 Cookie 与页面存储已清除；原生账号设备授权仍保留，管理员网站需重新登录。"
+                message = "网站数据与本机管理员可信凭据已清除；普通原生设备授权保留，管理员需重新登录。"
             }
         }
         lock()
     }
 
     private fun lock() {
+        invalidateTransferReceive()
+        invalidateAttachmentSave()
+        clearNativeCreateDraft()
+        showAdminVerificationCenter=false
+        nativeListValidator = null
+        SensitiveMailClipboard.clearOwned(this)
+        nativeSearchQuery = ""
+        nativeCodesOnly = false
         unlocked = false
+        cancelWebFileSelection()
+        pickerPending = false
+        pickerLaunchedAtMs = 0L
+        showClearDeviceConfirm = false
+        showClearConfirm = false
         showProductChooser = true
         adminPasskeyGeneration.incrementAndGet()
+        nativeAdminPasskeys.cancel()
         adminPasskeyCapability=null
         adminPasskeyProbeAtMs=0L
+        adminPasskeyProbeBusy=false
         adminPasskeyBusy=false
         adminPasskeySheetAtMs=0L
+        adminPasskeyAvailability="尚未核验通行密钥服务"
+            adminPasskeyReauthAction=""
         // An explicit lock, logout or failure must never preserve fast return.
         // onStop() may install a new short-lived ticket AFTER scrubbing state.
         adminFastResumeBackgroundAtMs = 0L
         // Plaintext from read messages is never retained after local lock.
+        ordinaryReadGeneration.incrementAndGet()
         ordinaryDetailCache.clear()
         adminDetailCache.clear()
         adminInboxReadGeneration.incrementAndGet()
@@ -6001,7 +7143,19 @@ class MainActivity : FragmentActivity() {
         privateMailNotice = ""
         // Keep the server-bound private cookie for next biometric unlock,
         // but never retain secret compose text in the locked UI.
+        resetPrivateDraftIdentity()
+        privateMailFrom=NativePrivateMailClient.SENDERS.first()
+        privateMailTo = ""
+        privateMailCc = ""
+        privateMailBcc = ""
+        privateMailSubject = ""
         privateMailText = ""
+        privateMailScheduledAt = ""
+        privateMailFiles = emptyList()
+        privateMailExpandCc = false
+        privateMailSenderDropdown = false
+        privateMailLastScheduledId = ""
+        privateMailRequestId = UUID.randomUUID().toString()
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
         adminGlyphGeneration.incrementAndGet()
@@ -6318,6 +7472,11 @@ class MainActivity : FragmentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 if (view == null || sectionBrowsers[key] !== view) return
+                if (webFileOwner === view) {
+                    cancelWebFileSelection()
+                    pickerPending = false
+                    pickerLaunchedAtMs = 0L
+                }
                 // Do not display a stale native inbox during any new full-page navigation.
                 if (key == MailSection.INBOX) {
                     nativeInbox = null
@@ -6357,16 +7516,11 @@ class MainActivity : FragmentActivity() {
                 // A renderer can report termination after its old WebView was
                 // already evicted. It may not invalidate a newly created page.
                 if (view == null || sectionBrowsers[key] !== view) return true
+                if (webFileOwner === view) cancelWebFileSelection()
                 (view.parent as? ViewGroup)?.removeView(view)
-                view?.destroy()
-                pendingFileCallback?.onReceiveValue(null)
-                pendingFileCallback = null
-                deferredFileUris = null
-                pickerPending = false
-                pickerLaunchedAtMs = 0
                 sectionBrowsers.remove(key)
-                if (key == MailSection.INBOX) nativeInbox = null
-                unlocked = false
+                view.destroy()
+                lock()
                 message = "网页进程意外退出，重新解锁后可恢复管理页面。"
                 return true
             }
@@ -6381,10 +7535,19 @@ class MainActivity : FragmentActivity() {
                 filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
                 fileChooserParams: FileChooserParams?
             ): Boolean {
-                if (!unlocked || webView == null ||
-                    sectionBrowsers[key] !== webView || filePathCallback == null) return false
-                pendingFileCallback?.onReceiveValue(null)
+                if (filePathCallback == null) return false
+                val source = webView?.url
+                if (!unlocked || webView == null || webView !== browser || pickerPending ||
+                    documentPickerOutstanding || source == null ||
+                    !AdminUrlPolicy.isTrustedMainFrame(source) ||
+                    sectionBrowsers[key] !== webView) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
                 pendingFileCallback = filePathCallback
+                webFileOwner = webView
+                webFileSourceUrl = source
+                documentPickerOutstanding = true
                 allowMultipleFiles = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                 val accepted = fileChooserParams?.acceptTypes.orEmpty().map { it.trim() }
                     .filter { it.matches(Regex("^[A-Za-z0-9.+*-]+/[A-Za-z0-9.+*-]+$")) }
@@ -6397,12 +7560,11 @@ class MainActivity : FragmentActivity() {
                     else singleFilePicker.launch(accepted)
                     true
                 } catch (_: Exception) {
-                    pendingFileCallback = null
-                    deferredFileUris = null
+                    documentPickerOutstanding = false
+                    cancelWebFileSelection()
                     pickerPending = false
-                    pickerLaunchedAtMs = 0
-                    filePathCallback.onReceiveValue(null)
-                    false
+                    pickerLaunchedAtMs = 0L
+                    true
                 }
             }
         }
@@ -6433,6 +7595,12 @@ class MainActivity : FragmentActivity() {
         if (pickerPending && !pickerReturnAllowed()) lock()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        // Once per fresh Activity launch; never automatically reprompt after cancellation.
+        if (initialUnlockPending && !unlocked) requestUnlock()
+    }
+
     override fun onResume() {
         super.onResume()
         if (pickerPending && !pickerReturnAllowed()) lock()
@@ -6458,6 +7626,11 @@ class MainActivity : FragmentActivity() {
             }
             tryRegisterPush()
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) SensitiveMailClipboard.clearExpired(this)
     }
 
     override fun onStop() {
@@ -6552,9 +7725,14 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
+        accountOverviewGeneration.incrementAndGet()
+        accountOverviewClient.invalidate()
+        accountOverviewIo.shutdownNow()
         avenqirStatusIo.shutdownNow()
         adminIo.shutdownNow()
         adminReadIo.shutdownNow()
+        invalidateTransferReceive()
+        nativeTransferIo.shutdownNow()
         nativeReadIo.shutdownNow()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
@@ -6563,10 +7741,10 @@ class MainActivity : FragmentActivity() {
         glyphClient.invalidate()
         glyphIo.shutdownNow()
         nativeRequestGeneration.incrementAndGet()
+        ordinaryReadGeneration.incrementAndGet()
         nativeIo.shutdownNow()
-        pendingFileCallback?.onReceiveValue(null)
-        pendingFileCallback = null
-        deferredFileUris = null
+        cancelWebFileSelection()
+        documentPickerOutstanding = false
         nativeInbox = null
         pickerPending = false
         pickerLaunchedAtMs = 0

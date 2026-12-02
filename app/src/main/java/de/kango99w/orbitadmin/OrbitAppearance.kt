@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 /** App-only appearance; never changes Android system colors or third-party pages. */
 enum class OrbitAppearanceMode(val title: String, val description: String) {
     SYSTEM("跟随系统", "随设备明暗变化，支持系统动态配色"),
-    DAY("日光", "清爽明亮的邮件视图"),
+    DAY("日光 · 薄荷", "柔和薄荷色与清晰的邮件视图"),
     NIGHT("深海", "深蓝底色与清晰的文字对比"),
     SOFT("柔和护眼", "低饱和暖色阅读配色（不替代系统护眼功能）");
 
@@ -28,20 +28,23 @@ enum class OrbitAppearanceMode(val title: String, val description: String) {
 }
 
 private val daylight = lightColorScheme(
-    primary=Color(0xFF2658A2), onPrimary=Color.White,
-    primaryContainer=Color(0xFFD8E6FF), onPrimaryContainer=Color(0xFF0E3265),
-    secondary=Color(0xFF51657E),
-    secondaryContainer=Color(0xFFDBE5F2),
-    background=Color(0xFFF7F9FC), surface=Color(0xFFFFFFFF),
-    surfaceVariant=Color(0xFFE9EFF6), onSurface=Color(0xFF172436),
-    onSurfaceVariant=Color(0xFF526274),
-    outline=Color(0xFF8493A5), error=Color(0xFFB3261E)
+    primary=Color(0xFF28685C), onPrimary=Color.White,
+    primaryContainer=Color(0xFFD5F3E8), onPrimaryContainer=Color(0xFF174C41),
+    secondary=Color(0xFF65578A), onSecondary=Color.White,
+    secondaryContainer=Color(0xFFECE3FA), onSecondaryContainer=Color(0xFF443368),
+    tertiary=Color(0xFF8D4F60), onTertiary=Color.White,
+    tertiaryContainer=Color(0xFFFFE3E9), onTertiaryContainer=Color(0xFF693745),
+    background=Color(0xFFF5F8F6), surface=Color(0xFFFFFFFF),
+    surfaceVariant=Color(0xFFE8EFEA), onSurface=Color(0xFF24352F),
+    onSurfaceVariant=Color(0xFF4E655C),
+    outline=Color(0xFF74897E), error=Color(0xFFB3261E)
 )
 private val midnight = darkColorScheme(
     primary=Color(0xFFA8C8FA), onPrimary=Color(0xFF123458),
     primaryContainer=Color(0xFF24476C), onPrimaryContainer=Color(0xFFD2E5FF),
     secondary=Color(0xFFB2C7DC),
-    secondaryContainer=Color(0xFF344B60),
+    secondaryContainer=Color(0xFF344B60), onSecondaryContainer=Color(0xFFDAE9FA),
+    tertiaryContainer=Color(0xFF563B52), onTertiaryContainer=Color(0xFFFFD9EE),
     background=Color(0xFF101923), surface=Color(0xFF18232F),
     surfaceVariant=Color(0xFF243342), onSurface=Color(0xFFE7EEF6),
     onSurfaceVariant=Color(0xFFC4D0DD),
@@ -51,7 +54,8 @@ private val soft = lightColorScheme(
     primary=Color(0xFF77613F), onPrimary=Color(0xFFFFFEFA),
     primaryContainer=Color(0xFFEDE1C9), onPrimaryContainer=Color(0xFF44361F),
     secondary=Color(0xFF6A7160),
-    secondaryContainer=Color(0xFFE1E6D4),
+    secondaryContainer=Color(0xFFE1E6D4), onSecondaryContainer=Color(0xFF3B4934),
+    tertiaryContainer=Color(0xFFF7DDD9), onTertiaryContainer=Color(0xFF6C4540),
     background=Color(0xFFF8F5EC), surface=Color(0xFFFFFBF2),
     surfaceVariant=Color(0xFFF0EADB), onSurface=Color(0xFF302E29),
     onSurfaceVariant=Color(0xFF59574F),

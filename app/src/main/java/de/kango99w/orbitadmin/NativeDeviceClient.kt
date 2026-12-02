@@ -31,7 +31,7 @@ class NativeDeviceClient(context: Context) {
         private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         private val DEVICE_ID = Regex("^[a-fA-F0-9-]{36}$")
         private val ENDPOINT = Regex(
-            "^/api/account/native-device/(?:mailboxes(?:/[A-Za-z0-9_-]{1,128}/messages(?:/[A-Za-z0-9_-]{1,128})?)?|glyphs/(?:status|collections))$"
+            "^/api/account/native-device/(?:mailboxes(?:/[A-Za-z0-9_-]{1,128}/messages(?:/[A-Za-z0-9_-]{1,128}(?:/qr-images|/attachments(?:/[A-Za-z0-9_-]{1,128})?)?)?)?|glyphs/(?:status|collections)|transfers/(?:quota|owned))$"
         )
     }
 
@@ -147,7 +147,7 @@ class NativeDeviceClient(context: Context) {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream
                          else connection.errorStream ?: return Response(code, null, "HTTP_$code")
-            val value = stream.use { input ->
+            val value = try { stream.use { input ->
                 val limit = 8192
                 val buffer = ByteArray(limit + 1)
                 var count = 0
@@ -158,6 +158,10 @@ class NativeDeviceClient(context: Context) {
                 }
                 if (count > limit) throw IOException("Native login response too large")
                 JSONObject(String(buffer, 0, count, Charsets.UTF_8))
+            } } catch (_: org.json.JSONException) {
+                return Response(code, null, "NATIVE_NON_JSON_RESPONSE")
+            } catch (_: IOException) {
+                return Response(code, null, "NATIVE_RESPONSE_READ_FAILED")
             }
             if (code == 201 && value.optString("scope") == "account_mail_read") {
                 return if (completeLoginGrant(loginEpoch, value.optString("device_id"),
@@ -217,7 +221,7 @@ class NativeDeviceClient(context: Context) {
     }
 
     /** Execute off the Android main thread. No redirects and no Cookie header. */
-    fun fetch(path: String): Response = perform(path, "GET")
+    fun fetch(path: String, inboxSnapshot: String? = null): Response = perform(path, "GET", inboxSnapshot)
 
     /** Signed server-side revocation, only an explicit user action should call this. */
     fun revokeSelf(): Response = perform("/api/account/native-device/revoke-self", "POST")
@@ -240,8 +244,17 @@ class NativeDeviceClient(context: Context) {
     private fun signedPushMutation(action: String, payload: JSONObject): Response {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Native push HTTP on UI thread" }
         if (action !in setOf("register", "revoke")) return Response(400, null, "PUSH_ACTION_INVALID")
+        return signedJsonMutation("/api/account/native-device/push/$action",payload)
+    }
+
+    fun createTransfer(payload:JSONObject):Response =
+        signedJsonMutation("/api/account/native-device/transfers/create",payload)
+
+    private fun signedJsonMutation(path:String,payload:JSONObject):Response {
+        check(Looper.myLooper()!=Looper.getMainLooper())
+        if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
+            "/api/account/native-device/transfers/create"))return Response(400,null,"NATIVE_PATH_INVALID")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
-        val path = "/api/account/native-device/push/$action"
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty() || bytes.size > 4800) return Response(400, null, "PUSH_BODY_TOO_LARGE")
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -288,11 +301,12 @@ class NativeDeviceClient(context: Context) {
         } catch (_: Exception) {
             Response(503, null, "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
+            bytes.fill(0)
             connection?.disconnect()
         }
     }
 
-    private fun perform(path: String, method: String): Response {
+    private fun perform(path: String, method: String, inboxSnapshot: String? = null): Response {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Native mail HTTP on UI thread" }
         if (!((method == "GET" && ENDPOINT.matches(path)) ||
             (method == "POST" && path == "/api/account/native-device/revoke-self")))
@@ -316,10 +330,34 @@ class NativeDeviceClient(context: Context) {
             connection.setRequestProperty("X-Orbit-Stamp", stamp.toString())
             connection.setRequestProperty("X-Orbit-Nonce", n)
             connection.setRequestProperty("X-Orbit-Signature", sign(canonical))
+            // Transport validator only; signature and device authorization are unchanged.
+            connection.useCaches = false
+            if (method == "GET" && path.endsWith("/messages") &&
+                inboxSnapshot != null && (inboxSnapshot == "full" ||
+                    inboxSnapshot.matches(Regex("^[a-f0-9]{64}$")))) {
+                connection.setRequestProperty("X-Orbit-Inbox-Snapshot", inboxSnapshot)
+            }
             val code = connection.responseCode
-            if (code !in 200..299) return Response(code, null, "HTTP_$code")
+            if (code !in 200..299) {
+                // Preserve status even when a proxy serves HTML rather than JSON.
+                val error = try {
+                    connection.errorStream?.use { input ->
+                        val buffer = ByteArray(8193)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val n = input.read(buffer, count, buffer.size-count)
+                            if (n < 0) break
+                            count += n
+                        }
+                        if (count > 8192) null else JSONObject(String(buffer,0,count,Charsets.UTF_8))
+                            .optString("error").takeIf { it.matches(Regex("^[A-Z0-9_]{1,80}$")) }
+                    }
+                } catch (_: Exception) { null }
+                return Response(code, null, error ?: "HTTP_$code")
+            }
             val stream = connection.inputStream
-            val limit = 65536
+            // Only explicit signed QR-image reads may receive the larger bounded payload.
+            val limit = if (path.endsWith("/qr-images")) 1100000 else if (Regex("/attachments/[A-Za-z0-9_-]{1,128}$").containsMatchIn(path)) 710000 else 65536
             val bytes = stream.use { input ->
                 val buf = ByteArray(limit + 1)
                 var count = 0

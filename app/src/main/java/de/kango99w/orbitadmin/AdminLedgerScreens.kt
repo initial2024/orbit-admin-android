@@ -60,7 +60,7 @@ fun AdminExternalEmailLedger(rows:List<AdminExternalEmail>,busy:Boolean,
     var status by remember { mutableStateOf("全部") }
     var order by remember { mutableStateOf("最近更新") }
     var shown by remember { mutableStateOf(20) }
-    val filtered=AdminRecordFilters.external(rows,search,provider,status,order)
+    val filtered=remember(rows,search,provider,status,order) { AdminRecordFilters.external(rows,search,provider,status,order) }
     Column(modifier=Modifier.fillMaxSize()) {
         OutlinedTextField(value=search,onValueChange={search=it.take(100)},
             label={Text("搜索邮箱、用途、服务商、备注")},singleLine=true,

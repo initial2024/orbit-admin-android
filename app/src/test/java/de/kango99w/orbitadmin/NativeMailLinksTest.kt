@@ -14,6 +14,15 @@ class NativeMailLinksTest {
             assertNull(url,NativeMailLinks.approved(url))
         }
     }
+    @Test fun rejectsAmbiguousNumericHosts() {
+        for (url in listOf("https://0x7f.1/", "https://127.1/",
+            "https://0177.0.0.1/", "https://0x7f.0x0.0x0.0x1/",
+            "https://example.123/")) {
+            assertNull(url, NativeMailLinks.approved(url))
+        }
+        assertNotNull(NativeMailLinks.approved("https://a1.example.com/verify"))
+        assertNotNull(NativeMailLinks.approved("https://xn--bcher-kva.example/"))
+    }
     @Test fun parsesDeduplicatesAndBoundsServerLinks() {
         val json=JSONArray("""[
           {"url":"https://accounts.example.com/verify?a=1","label":"确认邮箱"},

@@ -1,0 +1,219 @@
+package de.kango99w.orbitadmin
+
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.net.URI
+import java.net.URL
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.HttpsURLConnection
+
+/** Native reader for browser v2 single-file and v3 multi-file transfers.
+ * No account cookies, no arbitrary URL fetch, no key in HTTP requests. */
+internal object NativeLargeDropReceiver {
+    const val CHUNK=8*1024*1024
+    const val MAX=100L*1024*1024
+    private const val ORIGIN="https://inbox.kango99w.de"
+    private val idPattern=Regex("^[A-Za-z0-9_-]{20,64}$")
+    private val tokenPattern=Regex("^[A-Za-z0-9_-]{32,128}$")
+    data class Link(val id:String,val key:ByteArray)
+    data class Entry(val name:String,val size:Long)
+    data class Manifest(val name:String,val size:Long,val count:Int,val hashes:List<String>,val entries:List<Entry> = listOf(Entry(name,size)))
+    class Prepared(val link:Link,val token:String,val manifest:Manifest) {
+        fun wipe(){link.key.fill(0)}
+    }
+    fun parse(raw:String):Link? {
+        if(raw.length>512)return null
+        return try {
+            val uri=URI(raw.trim())
+            if(uri.scheme!="https"||uri.host!="inbox.kango99w.de"||uri.port!=-1||
+                uri.rawUserInfo!=null||uri.rawPath!="/")return null
+            val query=Regex("^large-drop=([A-Za-z0-9_-]{20,64})$").matchEntire(uri.rawQuery.orEmpty())?:return null
+            val fragment=Regex("^v=2&k=([A-Za-z0-9_-]{43})$").matchEntire(uri.rawFragment.orEmpty())?:return null
+            val key=Base64.getUrlDecoder().decode(fragment.groupValues[1])
+            if(key.size!=32||Base64.getUrlEncoder().withoutPadding().encodeToString(key)!=fragment.groupValues[1])return null
+            Link(query.groupValues[1],key)
+        }catch(_:Exception){null}
+    }
+    private fun exactNumber(v:Any?):Long {
+        val n=v as? Number?:throw IOException("TRANSFER_CONTRACT")
+        val l=n.toLong()
+        if(n.toDouble()!=l.toDouble()||l<0)throw IOException("TRANSFER_CONTRACT")
+        return l
+    }
+    private fun entryName(raw:Any?):String {
+        val name=raw as? String?:throw IOException("TRANSFER_FILENAME")
+        if(name.isBlank()||name.length>180||name.all{it=='.'}||name.any{it.isISOControl()||it=='/'||it=='\\'||Character.getType(it)==Character.FORMAT.toInt()})throw IOException("TRANSFER_FILENAME")
+        return name
+    }
+    fun manifest(v:JSONObject):Manifest {
+        val version=exactNumber(v.opt("v"))
+        if(version !in 2L..3L)throw IOException("TRANSFER_VERSION")
+        val size=exactNumber(v.opt("size"))
+        if(size !in 1..MAX||exactNumber(v.opt("chunk_size"))!=CHUNK.toLong())throw IOException("TRANSFER_SIZE")
+        val entries=if(version==2L)listOf(Entry(entryName(v.opt("name")),size)) else {
+            val files=v.optJSONArray("files")?:throw IOException("TRANSFER_CONTRACT")
+            if(files.length() !in 2..10)throw IOException("TRANSFER_FILE_COUNT")
+            (0 until files.length()).map { i->
+                val row=files.optJSONObject(i)?:throw IOException("TRANSFER_CONTRACT")
+                val bytes=exactNumber(row.opt("size"))
+                if(bytes !in 1..MAX)throw IOException("TRANSFER_SIZE")
+                Entry(entryName(row.opt("name")),bytes)
+            }.also { if(it.sumOf{entry->entry.size}!=size)throw IOException("TRANSFER_SIZE") }
+        }
+        val count=((size+CHUNK-1)/CHUNK).toInt()
+        if(exactNumber(v.opt("chunk_count"))!=count.toLong())throw IOException("TRANSFER_CONTRACT")
+        val hashes=v.optJSONArray("chunk_plain_sha256")?:throw IOException("TRANSFER_CONTRACT")
+        if(hashes.length()!=count)throw IOException("TRANSFER_CONTRACT")
+        val rows=(0 until count).map {
+            val hash=hashes.opt(it) as? String?:throw IOException("TRANSFER_CONTRACT")
+            if(!Regex("^[A-Za-z0-9_-]{43}$").matches(hash))throw IOException("TRANSFER_CONTRACT")
+            hash
+        }
+        return Manifest(if(version==2L)entries.first().name else "Orbit-files.zip",size,count,rows,entries)
+    }
+    // Numbered, flat entries prevent collisions (including case-insensitive
+    // filesystems), path traversal and Windows device/stream filename tricks.
+    internal fun archiveName(index:Int,name:String):String {
+        val clean=name.map{if(it in ":*?\"<>|") '_' else it}.joinToString("").trimEnd(' ','.')
+        return (index+1).toString().padStart(2,'0')+"-"+clean.ifBlank{"file.bin"}
+    }
+    internal fun writeVerifiedPayload(m:Manifest,out:OutputStream,allowed:()->Boolean,chunk:(Int)->ByteArray) {
+        fun write(stream:OutputStream,zip:ZipOutputStream?) {
+            var fileIndex=0
+            var remaining=m.entries.first().size
+            if(zip!=null)zip.putNextEntry(ZipEntry(archiveName(fileIndex,m.entries[fileIndex].name)))
+            for(i in 0 until m.count){
+                if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+                val plain=chunk(i)
+                try{
+                    val expected=minOf(CHUNK.toLong(),m.size-i.toLong()*CHUNK).toInt()
+                    if(plain.size!=expected)throw IOException("TRANSFER_LENGTH")
+                    var offset=0
+                    while(offset<plain.size){
+                        if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+                        val n=minOf(8192L,remaining,(plain.size-offset).toLong()).toInt()
+                        if(n<=0)throw IOException("TRANSFER_LENGTH")
+                        stream.write(plain,offset,n);offset+=n;remaining-=n
+                        if(remaining==0L){
+                            zip?.closeEntry()
+                            fileIndex++
+                            if(fileIndex<m.entries.size){
+                                remaining=m.entries[fileIndex].size
+                                zip?.putNextEntry(ZipEntry(archiveName(fileIndex,m.entries[fileIndex].name)))
+                            }
+                        }
+                    }
+                }finally{plain.fill(0)}
+            }
+            if(fileIndex!=m.entries.size||remaining!=0L||!allowed())throw IOException("TRANSFER_LENGTH_OR_CANCELLED")
+            stream.flush()
+        }
+        if(m.entries.size==1)out.use{write(it,null)}
+        else ZipOutputStream(out).use{zip->zip.setLevel(0);write(zip,zip)}
+    }
+    fun decrypt(packet:ByteArray,link:Link,label:String,index:Int?=null,count:Int?=null):ByteArray {
+        if(packet.size<29||packet.size>CHUNK+28||link.key.size!=32||!idPattern.matches(link.id))throw IOException("TRANSFER_PACKET")
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,SecretKeySpec(link.key,"AES"),GCMParameterSpec(128,packet.copyOfRange(0,12)))
+        cipher.updateAAD("kango-large-temp-drop:v2:${link.id}:$label:${index?:""}:${count?:""}".toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(packet,12,packet.size-12)
+    }
+    fun verifyChunk(packet:ByteArray,prepared:Prepared,index:Int):ByteArray {
+        val m=prepared.manifest
+        if(index !in 0 until m.count)throw IOException("TRANSFER_INDEX")
+        val size=minOf(CHUNK.toLong(),m.size-index.toLong()*CHUNK).toInt()
+        if(packet.size!=size+28)throw IOException("TRANSFER_LENGTH")
+        val plain=decrypt(packet,prepared.link,"chunk",index,m.count)
+        val hash=Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(plain))
+        if(plain.size!=size||hash!=m.hashes[index]){plain.fill(0);throw IOException("TRANSFER_HASH")}
+        return plain
+    }
+    private fun request(id:String,path:String,method:String,token:String?,limit:Int,mime:String?):ByteArray {
+        require(idPattern.matches(id))
+        require(path in setOf("downloads","downloads/commit","manifest")||Regex("^chunks/[0-9]{1,2}$").matches(path))
+        require(token==null||tokenPattern.matches(token))
+        val c=URL("$ORIGIN/api/large-drops/$id/$path").openConnection() as HttpsURLConnection
+        try {
+            c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=15000;c.readTimeout=30000
+            c.requestMethod=method
+            c.setRequestProperty("Accept",mime?:"application/json")
+            c.setRequestProperty("Cache-Control","no-store")
+            if(token!=null)c.setRequestProperty("Authorization","Bearer $token")
+            val code=c.responseCode
+            if(code !in 200..299)throw NativeTransferChunkRetry.HttpFailure(code)
+            if(limit==0)return ByteArray(0)
+            if(c.contentType?.substringBefore(';')?.trim()?.lowercase()!=mime)throw IOException("TRANSFER_MIME")
+            if(c.contentLengthLong>limit)throw IOException("TRANSFER_LENGTH")
+            return c.inputStream.use { input->
+                val buf=ByteArray(limit+1);var n=0
+                while(n<buf.size){val k=input.read(buf,n,buf.size-n);if(k<0)break;if(k==0)throw IOException("TRANSFER_BODY_READ");n+=k}
+                if(n>limit)throw IOException("TRANSFER_LENGTH")
+                buf.copyOf(n)
+            }
+        }finally{c.disconnect()}
+    }
+    private fun json(id:String,path:String,method:String,token:String?)=
+        JSONObject(String(request(id,path,method,token,65536,"application/json"),Charsets.UTF_8))
+    fun prepare(link:Link,allowed:()->Boolean):Prepared {
+        var token:String?=null
+        try {
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            val lease=json(link.id,"downloads","POST",null)
+            token=(lease.opt("lease_token") as? String)?.takeIf{tokenPattern.matches(it)}?:throw IOException("TRANSFER_LEASE")
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            val packet=request(link.id,"manifest","GET",token,65536,"application/octet-stream")
+            val plain=decrypt(packet,link,"manifest")
+            val m=try{manifest(JSONObject(String(plain,Charsets.UTF_8)))}finally{plain.fill(0)}
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            return Prepared(link,token,m)
+        }catch(e:Exception){
+            if(token!=null)abandon(link.id,token)
+            link.key.fill(0)
+            throw e
+        }
+    }
+    private fun abandon(id:String,token:String){try{request(id,"downloads","DELETE",token,0,null)}catch(_:Exception){}}
+    fun cancel(p:Prepared){p.wipe();abandon(p.link.id,p.token)}
+    /** Stage only ciphertext in app-private cache, authenticate every chunk, then
+     * count the download before releasing plaintext to the explicit destination. */
+    fun save(p:Prepared,cache:File,allowed:()->Boolean,progress:(Int,Int)->Unit,output:()->OutputStream?):Boolean {
+        val dir=File(cache,"orbit-transfer-"+UUID.randomUUID())
+        var committed=false
+        try {
+            if(!allowed()||cache.usableSpace<p.manifest.size+10485760||!dir.mkdir())throw IOException("TRANSFER_STORAGE")
+            for(i in 0 until p.manifest.count){
+                if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                val expected=minOf(CHUNK.toLong(),p.manifest.size-i.toLong()*CHUNK).toInt()+28
+                val packet=NativeTransferChunkRetry.run(allowed){
+                    val bytes=request(p.link.id,"chunks/$i","GET",p.token,expected,"application/octet-stream")
+                    if(bytes.size<expected)throw java.io.EOFException("TRANSFER_TRUNCATED_CHUNK")
+                    bytes
+                }
+                val plain=verifyChunk(packet,p,i);plain.fill(0)
+                if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                File(dir,i.toString()).writeBytes(packet)
+                progress(i+1,p.manifest.count)
+            }
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            val reply=json(p.link.id,"downloads/commit","POST",p.token)
+            if(reply.opt("committed")!=true)throw IOException("TRANSFER_COMMIT")
+            committed=true
+            if(!allowed())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+            val out=output()?:throw IOException("TRANSFER_OUTPUT_AFTER_COMMIT")
+            writeVerifiedPayload(p.manifest,out,allowed){ i->
+                verifyChunk(File(dir,i.toString()).readBytes(),p,i)
+            }
+            return true
+        }catch(_:Exception){return false}
+        finally{dir.deleteRecursively();p.wipe();if(!committed)abandon(p.link.id,p.token)}
+    }
+}

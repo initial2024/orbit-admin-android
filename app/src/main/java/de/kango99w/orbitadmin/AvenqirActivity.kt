@@ -14,6 +14,7 @@ import android.content.Intent
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -61,6 +62,12 @@ class AvenqirActivity : FragmentActivity() {
     private var restoredPageUrl: String? = null
     private var pendingUpload: ValueCallback<Array<Uri>>? = null
     private var pendingExport: String? = null
+    private var documentPickerOutstanding = false
+    private var documentSourceUrl: String? = null
+    private var documentSourceSerial = -1L
+    private var documentLaunchAt = 0L
+    private var selectedUpload: Array<Uri>? = null
+    private var selectedExport: Uri? = null
     private var navigatingToExternal = false
     private var lastFailedMainFrameUrl: String? = null
     private var initialHomeRetryUsed = false
@@ -71,19 +78,73 @@ class AvenqirActivity : FragmentActivity() {
     private val uploadPicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val cb = pendingUpload
-        pendingUpload = null
-        cb?.onReceiveValue(
-            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        )
+        documentPickerOutstanding = false
+        if (pendingUpload == null || !validDocumentContinuation()) {
+            cancelDocumentSelection()
+            return@registerForActivityResult
+        }
+        selectedUpload = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+            ?.filter { it.scheme == "content" }?.take(10)?.toTypedArray()
+        if (selectedUpload.isNullOrEmpty()) cancelDocumentSelection()
+        else finishDocumentSelection()
     }
 
     private val exportPicker = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { destination ->
-        val url = pendingExport
+        documentPickerOutstanding = false
+        if (pendingExport == null || destination?.scheme != "content" || !validDocumentContinuation()) {
+            cancelDocumentSelection()
+            return@registerForActivityResult
+        }
+        selectedExport = destination
+        finishDocumentSelection()
+    }
+
+    private fun validDocumentContinuation(): Boolean =
+        !isFinishing && !isDestroyed &&
+            AvenqirUrlPolicy.documentContinuationAllowed(documentSourceUrl, webView?.url,
+                documentSourceSerial, navigationSerial, documentLaunchAt, SystemClock.elapsedRealtime())
+
+    private fun beginDocumentSelection(): Boolean {
+        val url = webView?.url ?: return false
+        if (backgroundLocked || documentPickerOutstanding || pendingUpload != null ||
+            pendingExport != null || !AvenqirUrlPolicy.isFirstParty(url)) return false
+        documentSourceUrl = url
+        documentSourceSerial = navigationSerial
+        documentLaunchAt = SystemClock.elapsedRealtime()
+        documentPickerOutstanding = true
+        return true
+    }
+
+    private fun cancelDocumentSelection() {
+        val callback = pendingUpload
+        pendingUpload = null
         pendingExport = null
-        if (destination != null && url != null) saveAuthenticatedJson(url, destination)
+        selectedUpload = null
+        selectedExport = null
+        documentSourceUrl = null
+        documentSourceSerial = -1L
+        documentLaunchAt = 0L
+        callback?.onReceiveValue(null)
+    }
+
+    private fun finishDocumentSelection() {
+        if (documentPickerOutstanding) return
+        if (!validDocumentContinuation()) {
+            cancelDocumentSelection()
+            return
+        }
+        if (backgroundLocked) return // No upload or authenticated HTTP while locked.
+        val callback = pendingUpload
+        val upload = selectedUpload
+        val export = pendingExport
+        val destination = selectedExport
+        pendingUpload = null
+        cancelDocumentSelection()
+        if (callback != null && !upload.isNullOrEmpty()) callback.onReceiveValue(upload)
+        else if (export != null && destination != null && AvenqirUrlPolicy.isBackupExport(export))
+            saveAuthenticatedJson(export, destination)
     }
 
     // This is a local identity diagnostic, NOT proof to a remote server.
@@ -173,12 +234,18 @@ class AvenqirActivity : FragmentActivity() {
                     lockCurtain?.visibility = View.GONE
                     val safeRestore = restoredPageUrl
                     restoredPageUrl = null
-                    if (safeRestore != null) webView?.loadUrl(safeRestore)
-                    else webView?.onResume()
+                    if (safeRestore != null) {
+                        cancelDocumentSelection()
+                        webView?.loadUrl(safeRestore)
+                    } else {
+                        webView?.onResume()
+                        finishDocumentSelection()
+                    }
                 }
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     promptActive = false
                     // Keep the underlying page obscured after cancellation.
+                    cancelDocumentSelection()
                 }
                 override fun onAuthenticationFailed() {
                     // Android may retry while the biometric prompt remains open.
@@ -361,14 +428,17 @@ class AvenqirActivity : FragmentActivity() {
                 fileChooserParams: FileChooserParams?
             ): Boolean {
                 if (filePathCallback == null || fileChooserParams == null) return false
-                pendingUpload?.onReceiveValue(null)
+                if (webView !== this@AvenqirActivity.webView || !beginDocumentSelection()) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
                 pendingUpload = filePathCallback
                 return try {
                     uploadPicker.launch(fileChooserParams.createIntent())
                     true
                 } catch (_: Exception) {
-                    pendingUpload = null
-                    filePathCallback.onReceiveValue(null)
+                    documentPickerOutstanding = false
+                    cancelDocumentSelection()
                     Toast.makeText(this@AvenqirActivity,
                         "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
                     true
@@ -400,6 +470,7 @@ class AvenqirActivity : FragmentActivity() {
             ) {
                 super.onPageStarted(view, url, favicon)
                 navigationSerial++
+                cancelDocumentSelection()
                 if (url != null && AvenqirUrlPolicy.isFirstParty(url)) {
                     lastFailedMainFrameUrl = null
                     failureBar.visibility = View.GONE
@@ -485,14 +556,19 @@ class AvenqirActivity : FragmentActivity() {
         page.setDownloadListener { url, _, _, mimeType, _ ->
             // Only JSON backups from AVENQIR's existing authenticated PHP pages.
             // Never send its Cookie to a foreign host or arbitrary downloader.
-            if (!AvenqirUrlPolicy.isFirstParty(url) ||
-                !(url.contains("/admin.php") || url.contains("/feedback-admin.php")) ||
-                !url.contains("export") || !mimeType.orEmpty().contains("json", true)) {
+            if (!AvenqirUrlPolicy.isBackupExport(url) ||
+                !mimeType.orEmpty().contains("json", true) || backgroundLocked) {
                 Toast.makeText(this, "此下载不属于 AVENQIR JSON 备份",
                     Toast.LENGTH_SHORT).show()
-            } else {
+            } else if (beginDocumentSelection()) {
                 pendingExport = url
-                exportPicker.launch("avenqir-backup-${System.currentTimeMillis()}.json")
+                try {
+                    exportPicker.launch("avenqir-backup-${System.currentTimeMillis()}.json")
+                } catch (_: Exception) {
+                    documentPickerOutstanding = false
+                    cancelDocumentSelection()
+                    Toast.makeText(this, "无法打开系统保存界面", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         navigation.setOnClickListener {
@@ -681,7 +757,7 @@ class AvenqirActivity : FragmentActivity() {
         Thread({
             var connection: HttpsURLConnection? = null
             try {
-                if (!AvenqirUrlPolicy.isFirstParty(url)) error("Unexpected export host")
+                if (!AvenqirUrlPolicy.isBackupExport(url)) error("Unexpected export endpoint")
                 val conn = URL(url).openConnection() as HttpsURLConnection
                 connection = conn
                 conn.instanceFollowRedirects = false
@@ -819,9 +895,8 @@ class AvenqirActivity : FragmentActivity() {
     override fun onDestroy() {
         passkeyBridge?.close()
         passkeyBridge = null
-        pendingUpload?.onReceiveValue(null)
-        pendingUpload = null
-        pendingExport = null
+        cancelDocumentSelection()
+        documentPickerOutstanding = false
         webView?.stopLoading()
         webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
