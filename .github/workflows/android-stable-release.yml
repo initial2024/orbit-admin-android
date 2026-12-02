@@ -12,6 +12,14 @@ on:
         description: "BUILD_SIGNED_DEVICE_CANDIDATE: 1-day Actions artifact (public repo, not private); PUBLISH_SIGNED_STABLE: only after real-device/server gates pass"
         required: true
         type: string
+      candidate_run_id:
+        description: "Stable only: successful, device-tested candidate workflow run ID"
+        required: false
+        type: string
+      candidate_apk_sha256:
+        description: "Stable only: SHA-256 of the actual APK tested on the phone"
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -162,6 +170,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     outputs:
       tag: ${{ steps.seal.outputs.tag }}
       apk: ${{ steps.seal.outputs.apk }}
@@ -299,7 +308,74 @@ jobs:
             echo 'Build artifact is already signed; refuse'; exit 1
           fi
           "$TOOLS/zipalign" -P 16 -f 4 input/orbit-unsigned.apk "$RUNNER_TEMP/orbit-aligned.apk"
+      - name: Verify prior candidate workflow provenance
+        if: inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+        id: prior
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          TESTED_SHA: ${{ inputs.candidate_apk_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          [[ "$TESTED_SHA" =~ ^[a-fA-F0-9]{64}$ ]]
+          test "$CANDIDATE_RUN" != "$GITHUB_RUN_ID"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" > "$RUNNER_TEMP/prior-run.json"
+          python3 - <<'PY'
+          import json, os
+          with open(os.environ['RUNNER_TEMP']+'/prior-run.json') as f:
+              r=json.load(f)
+          assert str(r['id'])==os.environ['CANDIDATE_RUN']
+          assert r['head_sha']==os.environ['GITHUB_SHA'] and r['head_branch']=='main'
+          assert r['event']=='workflow_dispatch' and r['status']=='completed' and r['conclusion']=='success'
+          assert r['path']=='.github/workflows/android-stable-release.yml'
+          assert r['repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert r['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          attempt=r['run_attempt']
+          assert type(attempt) is int and attempt>0
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write(f"artifact=orbit-device-candidate-{r['id']}-{attempt}\n")
+              f.write(f"attempt={attempt}\n")
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+        with:
+          name: ${{ steps.prior.outputs.artifact }}
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: prior-candidate
+      - name: Reuse exact device-tested APK without signing again
+        if: inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE'
+        shell: bash
+        env:
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ steps.prior.outputs.attempt }}
+          TESTED_SHA: ${{ inputs.candidate_apk_sha256 }}
+          EXPECTED_CONFIG: ${{ needs.build.outputs.config_digest }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          AVENQIR_MODE: ${{ inputs.avenqir_passkey_mode }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil
+          d=pathlib.Path('prior-candidate')
+          apk=d/('Orbit-Mail-v'+os.environ['VERSION']+'-DEVICE-CANDIDATE.apk')
+          meta=d/'CANDIDATE_PROVENANCE.json'
+          assert apk.is_file() and not apk.is_symlink() and 0<apk.stat().st_size<200_000_000
+          assert meta.is_file() and not meta.is_symlink() and meta.stat().st_size<8192
+          digest=hashlib.file_digest(apk.open('rb'),'sha256').hexdigest()
+          expected=dict(source_sha=os.environ['GITHUB_SHA'],run_id=os.environ['CANDIDATE_RUN'],
+            run_attempt=os.environ['CANDIDATE_ATTEMPT'],version=os.environ['VERSION'],
+            version_code=os.environ['VERSION_CODE'],config_sha256=os.environ['EXPECTED_CONFIG'],
+            avenqir_mode=os.environ['AVENQIR_MODE'],apk_sha256=os.environ['TESTED_SHA'].lower())
+          assert json.loads(meta.read_text())==expected and digest==expected['apk_sha256']
+          shutil.copyfile(apk,pathlib.Path(os.environ['RUNNER_TEMP'])/'orbit-signed.apk')
+          print('EXACT_DEVICE_TESTED_APK=PASS')
+          PY
       - name: Sign isolated APK using original protected key
+        if: inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'
         shell: bash
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE_BASE64 }}
@@ -330,6 +406,9 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           VERSION_CODE: ${{ needs.build.outputs.version_code }}
           RELEASE_ACK: ${{ inputs.acknowledgement }}
+          EXPECTED_CONFIG: ${{ needs.build.outputs.config_digest }}
+          AVENQIR_MODE: ${{ inputs.avenqir_passkey_mode }}
+          TESTED_SHA: ${{ inputs.candidate_apk_sha256 }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -368,6 +447,19 @@ jobs:
           NAME="Orbit-Mail-v${VERSION}${SUFFIX}.apk"
           cp "$SRC" "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
+          if test "$RELEASE_ACK" = "BUILD_SIGNED_DEVICE_CANDIDATE"; then
+            export APK_SHA="$(sha256sum "$NAME" | cut -d' ' -f1)"
+            python3 - <<'PY'
+          import json, os
+          keys=dict(source_sha='GITHUB_SHA',run_id='GITHUB_RUN_ID',run_attempt='GITHUB_RUN_ATTEMPT',
+            version='VERSION',version_code='VERSION_CODE',config_sha256='EXPECTED_CONFIG',
+            avenqir_mode='AVENQIR_MODE',apk_sha256='APK_SHA')
+          with open('CANDIDATE_PROVENANCE.json','w') as f:
+              json.dump({k:os.environ[v] for k,v in keys.items()},f,sort_keys=True)
+          PY
+          else
+            test "$(sha256sum "$NAME" | cut -d' ' -f1)" = "${TESTED_SHA,,}"
+          fi
           # Preserve the original R8/resource-minified APK byte-for-byte.
           # ZIP -9 is an optional delivery wrapper, never APK recompression or
           # a change to the protected signing certificate.
@@ -381,7 +473,7 @@ jobs:
           Source commit: $GITHUB_SHA
           Build: release R8 minification and resource shrink.
           Cert SHA-256 (pinned Production): $ACTUAL_CERT
-          APK was signed in the isolated Production job; ZIP -9 contains the exact same signed APK.
+          APK uses the original Production signer; stable publication reuses the exact device-tested APK. ZIP -9 contains the exact same signed APK.
           If this first Production certificate differs from an installed debug
           APK's certificate, direct upgrade is impossible. Back up device data
           before any intentional uninstall and new sign-in.
@@ -413,6 +505,7 @@ jobs:
             ${{ steps.seal.outputs.zip }}
             ${{ steps.seal.outputs.zip_sha }}
             INSTALL_NOTES.txt
+            CANDIDATE_PROVENANCE.json
           retention-days: 1
           if-no-files-found: error
 

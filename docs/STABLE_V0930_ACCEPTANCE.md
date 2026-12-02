@@ -62,3 +62,6 @@ No FCM bypass is provided. A successful signed candidate does not itself prove
 physical-device or server acceptance. After actual owner tests, the existing
 separate `PUBLISH_SIGNED_STABLE` acknowledgement and Production gate remain
 mandatory; compare source commit, variant and config to the tested candidate.
+
+### Exact-binary promotion amendment
+Stable publication now requires the successful candidate run ID and SHA-256 of the actual APK tested by the owner. The stable invocation reruns source tests and live DAL checks, then under Production verifies the candidate's workflow/repository/main/commit/run-attempt provenance, source and configuration digest, AVENQIR mode, version and tested APK digest. It reuses the signed bytes; no re-sign or substitution is allowed. The original certificate and package checks still run. If the candidate expired (one-day retention), the source/config changed, or the hash differs, stop and repeat candidate acceptance. These are provenance checks, not proof that the human actually performed the device tests; the owner must attest separately through the existing stable acknowledgment.
