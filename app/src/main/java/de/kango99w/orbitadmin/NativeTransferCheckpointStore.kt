@@ -41,6 +41,7 @@ internal class NativeTransferCheckpointStore(context:Context) {
         val total:Long,val hashes:List<String>,val manifestHash:String,val finalizing:Boolean=false){
         val count:Int get()=((total+CHUNK-1)/CHUNK).toInt()
         fun wipe(){key.fill(0)}
+        override fun toString()="NativeTransferCheckpoint(redacted)"
     }
     private fun dir(owner:String):File{
         require(ownerPattern.matches(owner))
@@ -60,12 +61,14 @@ internal class NativeTransferCheckpointStore(context:Context) {
         }.generateKey()
     }
     fun exists(owner:String):Boolean=try{dir(owner).exists()}catch(_:Exception){false}
-    fun begin(owner:String):Boolean {
+    fun begin(owner:String,requiredBytes:Long=MAX):Boolean {
+        require(requiredBytes in 1..MAX)
         val d=dir(owner)
         if(d.exists())return false
         // Bound disk consumption even if an older device binding was abandoned.
         if(!root.isDirectory&&!root.mkdirs())return false
         if(root.listFiles()?.isNotEmpty()!=false)return false
+        if(root.usableSpace<requiredBytes+2L*1024*1024)return false
         return d.mkdir()
     }
     private fun packet(owner:String,index:Int):File{
