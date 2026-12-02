@@ -60,4 +60,15 @@ class MailCodeCandidateTest {
         assertEquals("Copy", MailCodeCandidate.copyAction(english))
         assertEquals("Code copied. Be mindful of clipboard privacy.", MailCodeCandidate.copiedNotice(english))
     }
+    @Test fun groupedTraditionalCodesAndExplicitReverseLabels() {
+        assertEquals("012345",MailCodeCandidate.find("","您的驗證碼：０１２－３４５","")?.value)
+        assertEquals("123456",MailCodeCandidate.find("","","一次性通行碼：12 34 56")?.value)
+        assertEquals("123456",MailCodeCandidate.find("","","123456 是您的驗證碼")?.value)
+        assertEquals("654321",MailCodeCandidate.find("","您的驗證碼","6 5 4 3 2 1")?.value)
+        assertNull(MailCodeCandidate.find("","","驗證碼：123-456-789"))
+        assertNull(MailCodeCandidate.find("","","驗證碼：20261202"))
+        assertNull(MailCodeCandidate.find("","","驗證碼：2026"))
+        assertNull(MailCodeCandidate.find("","驗證碼：123-456","確認碼：654-321"))
+        assertNull(MailCodeCandidate.find("","訂單編號","123456"))
+    }
 }
