@@ -51,6 +51,25 @@ class NativeLargeDropUploaderTest {
         assertThrows(java.io.IOException::class.java){NativeLargeDropUploader.uploadedIndexes(invalid,123456L,3)}
     }
  }
+ @Test fun finalizingCheckpointOnlyRecoversConfirmedMatchingReadyFile(){
+    val now=100000L
+    val id="a".repeat(32)
+    val r=NativeTransferCheckpointStore.Record(id,"b".repeat(43),ByteArray(32),now+60000,
+        10L,listOf("c".repeat(43)),"d".repeat(43),true)
+    val ready=OwnedTransfer(id,now-1000,r.expires,"ready",r.total,1,1,1)
+    fun decide(record:NativeTransferCheckpointStore.Record,row:OwnedTransfer?,at:Long=now)=
+        NativeLargeDropUploader.recoveryAction(record,row,at)
+    assertEquals(NativeLargeDropUploader.RecoveryAction.RECOVER_LINK,decide(r,ready))
+    assertEquals(NativeLargeDropUploader.RecoveryAction.WAIT,decide(r,ready.copy(status="uploading")))
+    assertEquals(NativeLargeDropUploader.RecoveryAction.RESUME,decide(r.copy(finalizing=false),ready.copy(status="uploading")))
+    assertEquals(NativeLargeDropUploader.RecoveryAction.DENY,decide(r.copy(finalizing=false),ready))
+    for(row in listOf(null,ready.copy(id="x".repeat(32)),ready.copy(size=11),ready.copy(expires=r.expires+1),
+        ready.copy(chunks=2),ready.copy(uploaded=0),ready.copy(downloads=0),ready.copy(status="unknown"))){
+        assertEquals(NativeLargeDropUploader.RecoveryAction.DENY,decide(r,row))
+    }
+    assertEquals(NativeLargeDropUploader.RecoveryAction.DENY,decide(r,ready,r.expires))
+    r.wipe()
+ }
  @Test fun cancellationStopsRetryBeforeAnotherNetworkRequest(){
     var allowed=true;var calls=0
     assertThrows(java.io.IOException::class.java){
