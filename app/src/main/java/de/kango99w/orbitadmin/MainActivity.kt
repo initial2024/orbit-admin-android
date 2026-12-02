@@ -3662,6 +3662,7 @@ class MainActivity : FragmentActivity() {
                 val contactOwner=privateDraftScope()
                 if(contactOwner==null) OutlinedButton(enabled=!privateMailBusy && adminAuthenticated,onClick=::connectPrivateMail,modifier=Modifier.fillMaxWidth()){Text("核验发信身份以启用额度及联系人")}
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
                     OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
@@ -3677,9 +3678,10 @@ class MainActivity : FragmentActivity() {
                         stillAuthorized={privateDraftScope()==contactOwner},
                         onDismiss={showContacts=false},onPick={email->
                             if(privateDraftScope()==contactOwner && !privateMailBusy) {
-                                val updated=PrivateContactPolicy.append(privateMailTo,email)
-                                if(updated!=null)privateMailTo=updated
-                                else privateMailError="收件人格式或人数超出限制。"
+                                val current=when(contactTarget){"cc"->privateMailCc;"bcc"->privateMailBcc;else->privateMailTo}
+                                val updated=PrivateContactPolicy.append(current,email,if(contactTarget=="to")1200 else 1000)
+                                if(updated!=null)when(contactTarget){"cc"->privateMailCc=updated;"bcc"->privateMailBcc=updated;else->privateMailTo=updated}
+                                else privateMailError="地址格式、人数或长度超出限制；原内容已保留。"
                                 showContacts=false
                             }
                         })
@@ -3750,7 +3752,7 @@ class MainActivity : FragmentActivity() {
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Text("收件人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={showContacts=true}) { Text("＋ 联系人") }
+                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("＋ 联系人") }
                 }
                 OutlinedTextField(value=privateMailTo,
                     enabled=!privateMailBusy,
@@ -3769,12 +3771,18 @@ class MainActivity : FragmentActivity() {
                     Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
                 }
                 if(privateMailExpandCc) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                        TextButton(enabled=!privateMailBusy&&contactOwner!=null,onClick={contactTarget="cc";showContacts=true}){Text("＋ 抄送联系人")}
+                    }
                     OutlinedTextField(value=privateMailCc,
                     enabled=!privateMailBusy,
                         onValueChange={privateMailCc=it.take(1000)},
                         label={Text("CC 抄送")},
                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false),
                         isError=!NativePrivateMailClient.validEmailList(privateMailCc),modifier=Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                        TextButton(enabled=!privateMailBusy&&contactOwner!=null,onClick={contactTarget="bcc";showContacts=true}){Text("＋ 密送联系人")}
+                    }
                     OutlinedTextField(value=privateMailBcc,
                     enabled=!privateMailBusy,
                         onValueChange={privateMailBcc=it.take(1000)},
