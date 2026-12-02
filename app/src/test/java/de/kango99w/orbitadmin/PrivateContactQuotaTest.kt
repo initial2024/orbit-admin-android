@@ -16,6 +16,10 @@ class PrivateContactQuotaTest {
    assertNull(PrivateContactPolicy.fromSender("a@example.com,b@example.com"))
    assertEquals(rows.first(),PrivateContactPolicy.suggestions(rows,"bob@example.com, al").single())
    assertEquals("bob@example.com, alice@example.com",PrivateContactPolicy.complete("bob@example.com, al","alice@example.com"))
+   assertEquals("bob@example.com, alice@example.com",PrivateContactPolicy.complete("bob@example.com","alice@example.com"))
+   assertTrue(PrivateContactPolicy.suggestions(rows,"alice@example.com").isEmpty())
+   assertNull(PrivateContactPolicy.append("bob@example.com","alice@example.com",20))
+   assertNull(PrivateContactPolicy.append("invalid","alice@example.com",1000))
  }
  @Test fun observedQuotaIsDistinctAndUnknownLimitIsNotUnlimited(){
    val now=1800000000000L
