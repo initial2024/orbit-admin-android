@@ -3,6 +3,10 @@ package de.kango99w.orbitadmin
 import java.io.IOException
 import java.io.InputStream
 import java.net.URL
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.io.EOFException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -12,6 +16,32 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** Only for individually idempotent chunks, never create/complete/lease allocation.
+ * A caller must reuse the same ciphertext on every upload attempt. */
+internal object NativeTransferChunkRetry {
+    private val retryStatuses=setOf(408,500,502,503,504)
+    internal class HttpFailure(val status:Int):IOException("TRANSFER_HTTP_$status")
+    internal fun retryable(error:IOException):Boolean = when(error){
+        is HttpFailure->error.status in retryStatuses
+        is SocketTimeoutException,is SocketException,is UnknownHostException,is EOFException->true
+        else->false
+    }
+    fun <T> run(allowed:()->Boolean, pause:(Long)->Unit={Thread.sleep(it)}, operation:()->T):T {
+        for(attempt in 0..2){
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            try{return operation()}catch(error:IOException){
+                if(attempt==2||!retryable(error)||!allowed())throw error
+                // Bounded delays, checking cancellation throughout.
+                repeat(if(attempt==0)5 else 10){
+                    if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                    pause(100L)
+                }
+            }
+        }
+        throw IOException("TRANSFER_RETRY_EXHAUSTED")
+    }
+}
 
 /** Existing browser protocol: bounded streaming, ciphertext-only network, explicit
  * step-up at creation. No background upload, no automatic replay of create. */
@@ -84,8 +114,10 @@ internal object NativeLargeDropUploader {
             val v=res.value?:throw IOException("TRANSFER_CREATE_RESPONSE")
             id=(v.opt("id") as? String)?.takeIf{ids.matches(it)}?:throw IOException("TRANSFER_CREATE_RESPONSE")
             val transferId=id
-            if((v.opt("chunk_count") as? Number)?.toInt()!=count||(v.opt("chunk_size") as? Number)?.toInt()!=CHUNK||
-                (v.opt("expires_at") as? Number)?.toLong()?.let{it>System.currentTimeMillis()}!=true)throw IOException("TRANSFER_CREATE_RESPONSE")
+            val expires=(v.opt("expires_at") as? Number)?.toLong()?:throw IOException("TRANSFER_CREATE_RESPONSE")
+            if((v.opt("chunk_count") as? Number)?.toDouble()!=count.toDouble()||(v.opt("chunk_size") as? Number)?.toDouble()!=CHUNK.toDouble()||
+                expires<=System.currentTimeMillis())throw IOException("TRANSFER_CREATE_RESPONSE")
+            val canContinue={allowed()&&System.currentTimeMillis()<expires}
             val hashes=JSONArray()
             for(index in 0 until count){
                 if(!allowed())throw IOException("CANCELLED")
@@ -109,12 +141,16 @@ internal object NativeLargeDropUploader {
                     hashes.put(b64(MessageDigest.getInstance("SHA-256").digest(plain)))
                     val packet=encrypt(plain,transferId,key,"chunk",index,count)
                     if(!allowed())throw IOException("CANCELLED")
-                    val status=http(transferId,"chunks/$index","POST",token,packet)
-                    if(status !in 200..299)throw IOException("CHUNK_FAILED")
+                    // Encryption happens once. A lost response may mean the server
+                    // already stored this packet; the same index and bytes are retried.
+                    NativeTransferChunkRetry.run(canContinue){
+                        val status=http(transferId,"chunks/$index","POST",token,packet)
+                        if(status !in 200..299)throw NativeTransferChunkRetry.HttpFailure(status)
+                    }
                     progress(index+1,count)
                 }finally{plain.fill(0)}
             }
-            if(fileIndex!=files.size||!allowed())throw IOException("FILE_CHANGED_OR_CANCELLED")
+            if(fileIndex!=files.size||!canContinue())throw IOException("FILE_CHANGED_OR_CANCELLED")
             val entries=JSONArray()
             files.forEach{entries.put(JSONObject().put("name",safeName(it.name)).put("mime","application/octet-stream").put("size",it.size))}
             val manifest=JSONObject().put("v",if(files.size==1)2 else 3).put("size",total).put("chunk_size",CHUNK)
@@ -123,7 +159,7 @@ internal object NativeLargeDropUploader {
             else manifest.put("files",entries)
             val bytes=manifest.toString().toByteArray(Charsets.UTF_8)
             val packet=try{encrypt(bytes,transferId,key,"manifest")}finally{bytes.fill(0)}
-            if(!allowed())throw IOException("CANCELLED")
+            if(!canContinue())throw IOException("CANCELLED")
             finalizing=true
             if(http(transferId,"complete","POST",token,packet) !in 200..299)throw IOException("COMPLETE_FAILED")
             if(!allowed())return Result(null,"传输已提交但授权已切换，链接未保留。请从账号文件空间管理。")
