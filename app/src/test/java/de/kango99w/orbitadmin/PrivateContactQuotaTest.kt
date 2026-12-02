@@ -38,4 +38,16 @@ class PrivateContactQuotaTest {
    assertNull(PrivateQuota.parse(data,now)!!.daily.limit)
    assertNull(PrivateQuota.parse(data,now+700000))
  }
+ @Test fun quotaSnapshotExpiresAtProviderResetEvenBeforeTenMinutes(){
+   val now=java.time.Instant.parse("2028-01-01T00:00:00Z").toEpochMilli()
+   val w=org.json.JSONObject().put("used",10).put("sent",8).put("received",2).put("limit",100).put("remaining",90).put("resets_at","2028-01-01T00:01:00Z")
+   val data=org.json.JSONObject().put("v",1).put("scope","resend_account").put("checked_at",now).put("daily",w).put("monthly",w)
+   val parsed=PrivateQuota.parse(data,now)!!
+   assertTrue(parsed.isFresh(now+59999))
+   assertFalse(parsed.isFresh(now+60000))
+   assertNull(PrivateQuota.parse(data,now+60000))
+   w.put("resets_at","2028-02-01T00:00:00Z")
+   val longer=PrivateQuota.parse(data,now)!!
+   assertFalse(longer.isFresh(now+600000))
+ }
 }
