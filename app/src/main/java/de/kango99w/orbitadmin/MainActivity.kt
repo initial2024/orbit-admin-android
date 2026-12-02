@@ -5375,9 +5375,43 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    /** Mutate a usage record only; never a mailbox or underlying account. */
+    private fun mutateUsageRecord(id:String,external:Boolean,body:JSONObject?,onDone:(Boolean,String)->Unit) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||adminBusy||!AdminNativeModels.validId(id))return
+        val pane=adminPane
+        if(pane!="records"&&pane!="users")return
+        val selectedExternal=adminSelectedExternalEmail
+        if(external && (pane!="records"||adminLedgerTab!="external"||adminSelectedExternalDetail?.registrations?.none{it.id==id}!=false))return
+        if(!external && adminSelectedRegistration?.id!=id)return
+        val epoch=nativeAdminClient.requestEpoch()
+        val path=if(external)"/api/admin/external-emails/registrations/"+id else "/api/admin/account-registry/registrations/"+id
+        adminBusy=true
+        adminReadIo.execute {
+            val result=if(body==null)nativeAdminClient.delete(path,epoch) else nativeAdminClient.patch(path,body,epoch)
+            val ok=result.status==200 && if(body==null)result.value?.optBoolean("deleted")==true&&result.value?.optString("id")==id else result.value?.optJSONObject("registration")?.optString("id")==id
+            runOnUiThread {
+                if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||epoch!=nativeAdminClient.requestEpoch())return@runOnUiThread
+                adminBusy=false
+                if(result.status==401){adminAuthenticated=false;adminLoadedAt.clear();adminSelectedRegistration=null;adminSelectedExternalEmail=null;adminSelectedExternalDetail=null;adminError="管理员会话已过期";return@runOnUiThread}
+                if(adminPane!=pane)return@runOnUiThread
+                onDone(ok,if(ok)"服务器已确认" else "未完成（HTTP "+result.status+"）")
+                if(ok) {
+                    if(external && selectedExternal!=null && adminSelectedExternalEmail?.id==selectedExternal.id)loadAdminExternalDetail(selectedExternal)
+                    else if(!external){adminSelectedRegistration=null;openAdminNativePane(pane,force=true)}
+                }
+            }
+        }
+    }
+
     @Composable
     private fun AdminRegistrationDetailDialog() {
         val entry=adminSelectedRegistration ?: return
+        var action by remember(entry.id) { mutableStateOf("") }
+        if(action.isNotBlank()) {
+            UsageRecordEditDialog(entry.service,entry.accountLabel,entry.note,entry.lifecycle,action=="delete",adminBusy,
+                onDismiss={action=""},onSubmit={body,done->mutateUsageRecord(entry.id,false,body,done)})
+            return
+        }
         AlertDialog(
             onDismissRequest={adminSelectedRegistration=null},
             title={Text("账户登记详情")},
@@ -5399,6 +5433,10 @@ class MainActivity : FragmentActivity() {
                     if(entry.note.isNotBlank()) {
                         Text("登记备注",style=MaterialTheme.typography.titleSmall)
                         SelectionContainer { Text(entry.note) }
+                    }
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled=!adminBusy,onClick={action="edit"}){Text("修改记录")}
+                        TextButton(enabled=!adminBusy,onClick={action="delete"}){Text("删除记录",color=MaterialTheme.colorScheme.error)}
                     }
                     Text("本页是已登记账户信息；平台用户总数、密码、令牌及恢复码不会在此展示。",
                         style=MaterialTheme.typography.labelSmall,
@@ -6071,6 +6109,8 @@ class MainActivity : FragmentActivity() {
                             style=MaterialTheme.typography.titleLarge)
                         Text("发件人：${detail.sender}",
                             style=MaterialTheme.typography.bodyMedium)
+                        detail.intent?.let { Text("自动来源："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
+                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+detail.categoryOverride,style=MaterialTheme.typography.labelSmall)
                         val senderContact=PrivateContactPolicy.fromSender(detail.sender)
                         val contactOwner=privateDraftScope()
                         var saveSender by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf(false)}
@@ -6142,10 +6182,12 @@ class MainActivity : FragmentActivity() {
                 } else {
                     val query=adminSearchQuery.trim()
                     var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
-                    val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly) {
-                        adminMessages.filter { (!unreadOnly || !it.read) &&
+                    var platform by remember(selected.id) { mutableStateOf("") }
+                    val platforms=remember(adminMessages) { adminMessages.mapNotNull { it.intent?.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
+                    val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly,platform) {
+                        adminMessages.filter { (platform.isBlank() || it.intent?.platform==platform) && (!unreadOnly || !it.read) &&
                             (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
-                                it.sender.contains(query,ignoreCase=true)) }
+                                it.sender.contains(query,ignoreCase=true) || it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true) }
                     }
                     OutlinedTextField(value=adminSearchQuery,
                         onValueChange={adminSearchQuery=it.take(70)},
@@ -6167,6 +6209,10 @@ class MainActivity : FragmentActivity() {
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
                         }
+                    }
+                    if(platforms.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected=platform.isBlank(),onClick={platform=""},label={Text("全部来源")})
+                        platforms.forEach { value -> FilterChip(selected=platform==value,onClick={platform=value},label={Text(value+" · "+adminMessages.count { it.intent?.platform==value })}) }
                     }
                     if(adminMessagesError.isNotBlank())
                         Text(adminMessagesError,modifier=Modifier.padding(14.dp),
@@ -6190,6 +6236,7 @@ class MainActivity : FragmentActivity() {
                         verticalArrangement=Arrangement.spacedBy(8.dp)
                     ) {
                         items(messages.distinctBy { it.id },key={it.id},contentType={ "mail" }) { item ->
+                            Column {
                             OrbitInboxMailRow(sender=item.sender,subject=item.subject,
                                 receivedAt=formatNativeMessageTime(item.time),unread=!item.read,
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
@@ -6197,6 +6244,9 @@ class MainActivity : FragmentActivity() {
                                 enabled=adminAuthenticated && adminMessagesLoaded && !adminInboxLoading,
                                 onOpen={openNativeAdminMessage(item.id)},
                                 avatar={MailAvatar(item.sender,42)})
+                            item.intent?.let { Text(it.label(),modifier=Modifier.padding(horizontal=12.dp,vertical=2.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary) }
+                            if(item.categoryOverride.isNotBlank()) Text("人工分类："+item.categoryOverride,modifier=Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -6788,7 +6838,8 @@ class MainActivity : FragmentActivity() {
             val selected=adminSelectedExternalEmail!!
             AdminExternalEmailDetailDialog(
                 selected=selected,detail=adminSelectedExternalDetail,
-                loading=adminExternalDetailBusy,error=adminExternalDetailError,
+                loading=adminExternalDetailBusy||adminBusy,error=adminExternalDetailError,
+                onMutation={id,body,done->mutateUsageRecord(id,true,body,done)},
                 onDismiss={
                     adminExternalDetailGeneration.incrementAndGet()
                     adminSelectedExternalEmail=null
@@ -6824,93 +6875,29 @@ class MainActivity : FragmentActivity() {
             NativeAccountClosureInfo()
         Scaffold(
             topBar = {
-                val nativeMailTab = (activeSection == MailSection.INBOX ||
-                    activeSection == MailSection.MAILBOXES) && showNativeMail
-                val nativeToolsTab = (activeSection == MailSection.TRANSFER ||
-                    activeSection == MailSection.DECOR ||
-                    activeSection == MailSection.ADMIN ||
-                    activeSection == MailSection.PRIVATE) && showNativeToolsPanel
-                val nativeTab = nativeMailTab || nativeToolsTab ||
-                    activeSection == MailSection.SETTINGS
-                Surface(shadowElevation=2.dp) {
-                    Column(modifier=Modifier.fillMaxWidth()) {
-                        Row(modifier=Modifier.fillMaxWidth()
-                            .padding(horizontal=14.dp,vertical=6.dp),
-                            horizontalArrangement=Arrangement.SpaceBetween,
-                            verticalAlignment=Alignment.CenterVertically) {
-                            Row(verticalAlignment=Alignment.CenterVertically,
-                                modifier=Modifier.weight(1f)) {
-                                Box(modifier=Modifier.size(36.dp)
-                                    .background(MaterialTheme.colorScheme.primaryContainer,CircleShape),
-                                    contentAlignment=Alignment.Center) {
-                                    Icon(painterResource(R.drawable.ic_mail),
-                                        contentDescription=null,
-                                        tint=MaterialTheme.colorScheme.onPrimaryContainer)
-                                }
-                                Spacer(Modifier.padding(horizontal=5.dp))
-                                Column {
-                                    Text("Orbit Mail",style=MaterialTheme.typography.titleMedium)
-                                    Text(if(nativeTab)"原生邮箱 · 隐私优先" else "网页登录 · 独立授权",
-                                        style=MaterialTheme.typography.labelSmall,
-                                        color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                // Single non-overlapping toolbar; account choice lives in a popup,
+                // not a second permanent row. Scaffold reserves its measured height.
+                Surface(shadowElevation=1.dp) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            TextButton(onClick={workspaceSwitcherExpanded = !workspaceSwitcherExpanded}) {
+                                Text(if(workspace==MailWorkspace.ADMIN) "Orbit Mail · 管理员 ▾" else "Orbit Mail · 普通 ▾",
+                                    maxLines=1,style=MaterialTheme.typography.labelLarge)
                             }
-                            TextButton(onClick = {
-                                updateResumeOrbitPreference(false)
-                                lock()
-                            }) { Text("入口") }
-                            TextButton(onClick={openSection(MailSection.SETTINGS)}) {
-                                Icon(painterResource(R.drawable.ic_settings),
-                                    contentDescription="应用设置")
-                            }
-                            TextButton(onClick=::lock) { Text("锁定") }
-                        }
-                        // A compact, collapsed-by-default workspace selector keeps the inbox tall.
-                        // It is UI-only: neither account's credentials nor session are shared.
-                        Surface(
-                            modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=5.dp),
-                            color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.55f),
-                            shape=RoundedCornerShape(16.dp)
-                        ) {
-                        Row(modifier=Modifier.fillMaxWidth()
-                            .padding(horizontal=12.dp),
-                            verticalAlignment=Alignment.CenterVertically) {
-                            TextButton(
-                                onClick={workspaceSwitcherExpanded = !workspaceSwitcherExpanded}
-                            ) {
-                                Text((if(workspace==MailWorkspace.ORDINARY) "普通邮箱" else "管理员") +
-                                    (if(workspaceSwitcherExpanded) "  ▴ 收起" else "  ▾ 切换"),
-                                    maxLines=1)
-                            }
-                            Text(
-                                if(workspace==MailWorkspace.ORDINARY)
-                                    (if(nativeDeviceClient.isBound())"本机已绑定"
-                                    else "需要登录")
-                                else (if(adminAuthenticated)"管理员已验证"
-                                    else "需要独立验证"),
-                                modifier=Modifier.weight(1f).padding(start=8.dp),
-                                style=MaterialTheme.typography.labelSmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines=1
-                            )
-                        }
-                        }
-                        if(workspaceSwitcherExpanded) {
-                            Row(modifier=Modifier.fillMaxWidth()
-                                .padding(horizontal=12.dp,vertical=2.dp),
-                                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick={switchWorkspace(MailWorkspace.ORDINARY)},
-                                    modifier=Modifier.weight(1f)) {
-                                    Text((if(workspace==MailWorkspace.ORDINARY)"✓ " else "")+
-                                        "普通邮箱",maxLines=1)
-                                }
-                                OutlinedButton(onClick={switchWorkspace(MailWorkspace.ADMIN)},
-                                    modifier=Modifier.weight(1f)) {
-                                    Text((if(workspace==MailWorkspace.ADMIN)"✓ " else "")+
-                                        "管理员",maxLines=1)
-                                }
+                            DropdownMenu(expanded=workspaceSwitcherExpanded,
+                                onDismissRequest={workspaceSwitcherExpanded=false}) {
+                                DropdownMenuItem(text={Text((if(workspace==MailWorkspace.ORDINARY)"✓ " else "")+"普通邮箱")},
+                                    onClick={switchWorkspace(MailWorkspace.ORDINARY)})
+                                DropdownMenuItem(text={Text((if(workspace==MailWorkspace.ADMIN)"✓ " else "")+"管理员")},
+                                    onClick={switchWorkspace(MailWorkspace.ADMIN)})
                             }
                         }
+                        TextButton(onClick={updateResumeOrbitPreference(false);lock()}) { Text("入口") }
+                        IconButton(onClick={openSection(MailSection.SETTINGS)}) {
+                            Icon(painterResource(R.drawable.ic_settings),contentDescription="应用设置")
+                        }
+                        TextButton(onClick=::lock) { Text("锁定") }
                     }
                 }
             },
