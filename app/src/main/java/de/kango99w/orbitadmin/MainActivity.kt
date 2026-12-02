@@ -558,7 +558,8 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
-    private val transferReceivePicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){ uri->
+    private val transferReceivePicker=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){ result->
+        val uri=if(result.resultCode==android.app.Activity.RESULT_OK)result.data?.data else null
         val p=transferPrepared;transferPrepared=null
         val epoch=transferPickerEpoch
         documentPickerOutstanding=false
@@ -588,7 +589,12 @@ class MainActivity : FragmentActivity() {
         if(transferBusy||pickerPending||documentPickerOutstanding||!unlocked||activeSection!=MailSection.TRANSFER)return
         transferPickerEpoch=transferEpoch.get();transferBusy=true;documentPickerOutstanding=true;pickerPending=true
         pickerLaunchedAtMs=SystemClock.elapsedRealtime()
-        try{transferReceivePicker.launch(p.manifest.name)}catch(_:Exception){
+        try{
+            val intent=Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(if(p.manifest.entries.size>1)"application/zip" else "application/octet-stream")
+                .putExtra(Intent.EXTRA_TITLE,p.manifest.name)
+            transferReceivePicker.launch(intent)
+        }catch(_:Exception){
             documentPickerOutstanding=false;pickerPending=false;pickerLaunchedAtMs=0L
             invalidateTransferReceive();transferNotice="无法打开系统保存选择器。"
         }
@@ -3678,7 +3684,7 @@ class MainActivity : FragmentActivity() {
                             }
                         })
                 }
-                var confirmSend by androidx.compose.runtime.remember { mutableStateOf(false) }
+                var confirmSend by androidx.compose.runtime.remember(contactOwner,privateMailRequestId,privateMailClient.epoch()) { mutableStateOf(false) }
                 val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
                 val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
                 val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
@@ -3822,24 +3828,28 @@ class MainActivity : FragmentActivity() {
                 Text("定时邮件最多提前 30 天；不能附加文件。发送失败保留正文，" +
                     "网络超时重试沿用同一请求 ID。",
                     style=MaterialTheme.typography.labelSmall)
-                Button(enabled=!privateMailBusy && recipientValid && copyValid &&
-                    privateMailSubject.isNotBlank() && privateMailText.isNotBlank(),
+                val scheduleError=PrivateComposePresentation.scheduleError(privateMailScheduledAt,privateMailFiles.isNotEmpty(),System.currentTimeMillis())
+                if(scheduleError!=null)Text(scheduleError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                val canSubmit=!privateMailBusy && privateMailReady && recipientValid && copyValid &&
+                    privateMailSubject.isNotBlank() && privateMailText.isNotBlank() && scheduleError==null
+                Button(enabled=canSubmit,
                     onClick={confirmSend=true},
                     modifier=Modifier.fillMaxWidth()) {
                     Text(if(privateMailBusy) "正在提交…" else
                         if(privateMailScheduledAt.isNotBlank()) "安排发送" else "发送邮件")
                 }
-                if(confirmSend) AlertDialog(
+                if(confirmSend&&canSubmit) AlertDialog(
                     onDismissRequest={confirmSend=false},title={Text("确认发信？")},
-                    text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         Text("发件人：$privateMailFrom")
-                        Text("收件人：${PrivateComposePresentation.recipientCount(privateMailTo)} 个")
-                        if(privateMailCc.isNotBlank())Text("抄送：${PrivateComposePresentation.recipientCount(privateMailCc)} 个")
-                        if(privateMailBcc.isNotBlank())Text("密送：${PrivateComposePresentation.recipientCount(privateMailBcc)} 个")
+                        Text("收件人 · ${PrivateComposePresentation.recipientCount(privateMailTo)} 个",style=MaterialTheme.typography.labelMedium)
+                        Text(PrivateComposePresentation.recipientSummary(privateMailTo),style=MaterialTheme.typography.bodySmall)
+                        if(privateMailCc.isNotBlank())Text("抄送：\n"+PrivateComposePresentation.recipientSummary(privateMailCc))
+                        if(privateMailBcc.isNotBlank())Text("密送：\n"+PrivateComposePresentation.recipientSummary(privateMailBcc))
                         Text(privateMailSubject,style=MaterialTheme.typography.titleMedium,maxLines=3)
                         Text(attachmentSummary)
                         if(privateMailScheduledAt.isNotBlank())Text("定时（UTC）：$privateMailScheduledAt")
-                    }},confirmButton={TextButton(enabled=!privateMailBusy,onClick={confirmSend=false;sendNativePrivateMail()}){Text("确认提交")}},
+                    }},confirmButton={TextButton(enabled=canSubmit,onClick={confirmSend=false;if(canSubmit&&privateMailReady&&!privateMailBusy)sendNativePrivateMail()}){Text("确认提交")}},
                     dismissButton={TextButton(onClick={confirmSend=false}){Text("继续编辑")}})
                 if(privateMailLastScheduledId.isNotBlank())
                     OutlinedButton(enabled=!privateMailBusy,
