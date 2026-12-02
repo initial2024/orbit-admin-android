@@ -8,10 +8,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 internal data class PrivateQuotaWindow(val used:Long,val limit:Long?,val sent:Long?,val received:Long?,val reset:String)
 internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,val monthly:PrivateQuotaWindow,val observed:Boolean=false,val scheduledMonthly:Long=0) {
+    fun freshUntil():Long = minOf(checked+600000L,java.time.Instant.parse(daily.reset).toEpochMilli(),java.time.Instant.parse(monthly.reset).toEpochMilli())
+    fun isFresh(now:Long=System.currentTimeMillis()):Boolean = checked<=now+120000L && now<freshUntil()
     companion object {
         fun parse(value:JSONObject?,now:Long=System.currentTimeMillis()):PrivateQuota? {
             if(value==null || (value.opt("v") as? Number)?.toDouble()!=1.0)return null
@@ -45,7 +48,7 @@ internal data class PrivateQuota(val checked:Long,val daily:PrivateQuotaWindow,v
             val monthly=window(value.optJSONObject("monthly"))?:return null
             val scheduled=if(observed)(number(value.opt("scheduled_monthly"))?:return null) else 0L
             if(observed&&(daily.used>monthly.used||scheduled>monthly.used))return null
-            return PrivateQuota(checked,daily,monthly,observed,scheduled)
+            return PrivateQuota(checked,daily,monthly,observed,scheduled).takeIf{it.isFresh(now)}
         }
     }
 }
@@ -59,12 +62,12 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
     var data by remember(owner){mutableStateOf<PrivateQuota?>(null)}
     var notice by remember(owner){mutableStateOf("展开查看真实日/月额度")}
     LaunchedEffect(owner,refreshKey,revision,expanded,sendBusy) {
-        if(!expanded||sendBusy||!stillAuthorized()){loading=false;return@LaunchedEffect}
+        if(!expanded||sendBusy||!stillAuthorized()){data=null;loading=false;notice=if(sendBusy)"提交完成后重新核对额度" else "展开或刷新以查看额度";return@LaunchedEffect}
         data=null
         loading=true
         val epoch=client.epoch()
         val reply=withContext(Dispatchers.IO){client.usage(epoch)}
-        if(!stillAuthorized()||epoch!=client.epoch())return@LaunchedEffect
+        if(!stillAuthorized()||epoch!=client.epoch()){data=null;loading=false;notice="会话已变化，请重新核验额度";return@LaunchedEffect}
         data=if(reply.status==200)PrivateQuota.parse(reply.value) else null
         notice=when{
             data!=null -> ""
@@ -74,6 +77,14 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
         }
         loading=false
     }
+    LaunchedEffect(data,expanded,sendBusy) {
+        val snapshot=data?:return@LaunchedEffect
+        if(!expanded||sendBusy)return@LaunchedEffect
+        // Do not keep a verified label across a provider reset or after ten minutes.
+        while(snapshot.isFresh()&&stillAuthorized())delay(minOf(1000L,(snapshot.freshUntil()-System.currentTimeMillis()).coerceAtLeast(1L)))
+        if(data===snapshot){data=null;notice="额度快照已过期或会话已变化，请刷新。"}
+    }
+    val visibleData=data?.takeIf{it.isFresh()&&!sendBusy&&stillAuthorized()}
     Surface(shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
         color=MaterialTheme.colorScheme.secondaryContainer.copy(alpha=.5f),modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -83,7 +94,7 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
             }
             if(expanded) {
                 if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                data?.let{q->
+                visibleData?.let{q->
                     Text(if(q.observed)"Orbit 本服务统计 · 非官方余额" else "Resend 官方已核验",style=MaterialTheme.typography.labelLarge)
                     val unknown=if(q.observed)"上限未配置" else "不限额"
                     listOf("今日" to q.daily,"本月" to q.monthly).forEach{(label,w)->
@@ -98,7 +109,7 @@ internal fun PrivateQuotaCard(owner:String,refreshKey:String,client:NativePrivat
                     Text("查询时间："+java.time.Instant.ofEpochMilli(q.checked).toString(),style=MaterialTheme.typography.labelSmall)
                 }
                 if(notice.isNotBlank()&&!loading)Text(notice,style=MaterialTheme.typography.bodySmall)
-                if(data?.observed!=true)Text("服务商账户共享额度（收发合计），不是单个发件地址额度。",style=MaterialTheme.typography.labelSmall)
+                if(visibleData!=null&&visibleData.observed!=true)Text("服务商账户共享额度（收发合计），不是单个发件地址额度。",style=MaterialTheme.typography.labelSmall)
                 TextButton(enabled=!loading&&!sendBusy,onClick={revision++}){Text("刷新额度")}
             } else Text("查看日/月用量与来源",style=MaterialTheme.typography.labelSmall)
         }
