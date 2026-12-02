@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import android.os.SystemClock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
@@ -81,11 +83,13 @@ internal fun AdminVerificationCenterDialog(
     var refresh by remember { mutableIntStateOf(0) }
     var feed by remember { mutableStateOf<AdminVerificationFeed?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var loadedAt by remember { mutableLongStateOf(0L) }
+    fun fresh():Boolean = loadedAt>0L && SystemClock.elapsedRealtime()-loadedAt in 0 until 120_000L
     var error by remember { mutableStateOf("") }
     var realm by remember { mutableStateOf("all") }
     var query by remember { mutableStateOf("") }
     LaunchedEffect(refresh) {
-        loading=true;feed=null;error=""
+        loading=true;feed=null;loadedAt=0L;error=""
         val response=try { withContext(Dispatchers.IO) { load() } }
         catch(e:kotlinx.coroutines.CancellationException){throw e}
         catch(_:Exception){
@@ -99,7 +103,15 @@ internal fun AdminVerificationCenterDialog(
         if(feed==null)error=t("验证码中心暂不可用（HTTP ${response.status}），未显示旧结果。",
             "驗證碼中心暫時無法使用（HTTP ${response.status}），未顯示舊結果。",
             "Verification center unavailable (HTTP ${response.status}); stale results were not shown.")
+        if(feed!=null)loadedAt=SystemClock.elapsedRealtime()
         loading=false
+    }
+    LaunchedEffect(loadedAt) {
+        if(loadedAt==0L)return@LaunchedEffect
+        while(fresh()&&stillAuthorized())delay(1000L)
+        feed=null;loadedAt=0L
+        if(!stillAuthorized()){onDismiss();return@LaunchedEffect}
+        error=t("验证码列表已过期，请刷新。","驗證碼清單已過期，請重新整理。","Code list expired. Refresh to continue.")
     }
     AlertDialog(onDismissRequest=onDismiss,
         title={Text(t("验证码中心","驗證碼中心","Verification codes"),style=MaterialTheme.typography.titleLarge)},
@@ -121,7 +133,7 @@ internal fun AdminVerificationCenterDialog(
                     label={Text(t("搜索邮箱、发件人、主题或验证码","搜尋信箱、寄件者、主旨或驗證碼","Search mailbox, sender, subject or code"))})
                 if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-                val snapshot=feed
+                val snapshot=feed?.takeIf{fresh()&&stillAuthorized()}
                 if(snapshot!=null){
                     Text(t("已扫描 ${snapshot.scanned} 封","已掃描 ${snapshot.scanned} 封","Scanned ${snapshot.scanned}")+
                         if(snapshot.unavailable>0)t(" · ${snapshot.unavailable} 封读取失败",
@@ -151,7 +163,7 @@ internal fun AdminVerificationCenterDialog(
                                     Text((if(row.realm=="private")t("固定邮箱","固定信箱","Private") else t("临时邮箱","臨時信箱","Temporary"))+" · "+formatTime(row.time),style=MaterialTheme.typography.labelSmall)
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Text(row.code,modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                                        TextButton(onClick={if(stillAuthorized())onCopy(row.code)else onDismiss()}) {
+                                        TextButton(onClick={if(!stillAuthorized())onDismiss()else if(fresh())onCopy(row.code)else{feed=null;loadedAt=0L;error=t("请刷新验证码列表。","請重新整理驗證碼清單。","Refresh the code list.")}}) {
                                             Text(t("复制","複製","Copy"))
                                         }
                                     }
