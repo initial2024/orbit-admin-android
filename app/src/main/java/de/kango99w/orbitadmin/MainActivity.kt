@@ -554,9 +554,9 @@ class MainActivity : FragmentActivity() {
                 NativeLargeDropUploader.resume(transferCheckpoint,device,{record->
                     val response=nativeDeviceClient.fetch("/api/account/native-device/transfers/owned")
                     denied=response.status==401
-                    allowed()&&response.status==200&&NativeTransferReadPolicy.owned(response.value)?.any{
-                        it.id==record.id&&it.size==record.total&&it.chunks==record.count&&it.expires==record.expires&&it.status=="uploading"
-                    }==true
+                    if(allowed()&&response.status==200)NativeTransferReadPolicy.owned(response.value)?.singleOrNull{
+                        it.id==record.id
+                    }else null
                 },allowed,{done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已确认分片 $done / $total"}})
             }
             runOnUiThread{
@@ -567,6 +567,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+    private fun purgeRevokedTransferCheckpoint(owner:String){
+        // Queue behind any active transfer on this Activity, never delete a
+        // different/new binding's slot. Revocation already invalidates the epoch.
+        try{nativeTransferIo.execute{
+            val cleaned=NativeTransferCheckpointStore.exclusive({false}){transferCheckpoint.clear(owner)}
+            if(!cleaned)runOnUiThread{if(unlocked)transferNotice="旧设备暂存清理未完成；请在文件中心主动清理。"}
+        }}catch(_:Exception){}
     }
     private fun discardNativeUploadCheckpoint(){
         val device=nativeDeviceClient.currentId()?:return
@@ -2043,6 +2051,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
         nativeListValidator = null
@@ -2122,6 +2131,8 @@ class MainActivity : FragmentActivity() {
     /** Revocation is performed by signed request; failures never falsely claim success. */
     private fun revokeNativeDeviceOnServer() {
         if (!unlocked || !nativeDeviceClient.isBound() || nativeApiLoading) return
+        val transferOwner=nativeDeviceClient.currentId()?:return
+        invalidateTransferReceive()
         clearNativeCreateDraft()
         nativeRequestGeneration.incrementAndGet()
         ordinaryReadGeneration.incrementAndGet()
@@ -2141,6 +2152,7 @@ class MainActivity : FragmentActivity() {
                 try { nativeDeviceClient.clearLocalBinding() } catch (_: Exception) {
                     // Server revocation already succeeded. The stale device ID cannot authenticate.
                 }
+                purgeRevokedTransferCheckpoint(transferOwner)
             }
             runOnUiThread {
                 nativeApiLoading = false
@@ -3380,13 +3392,13 @@ class MainActivity : FragmentActivity() {
                     ) { Text("从手机选择文件") }
                     if(workspace==MailWorkspace.ORDINARY&&nativeDeviceClient.isBound()){
                         var confirmDiscard by androidx.compose.runtime.remember(nativeDeviceClient.currentId()){mutableStateOf(false)}
-                        Text("网络中断或重启后，可主动继续已完整暂存的上传；不会重新扣除创建额度。",style=MaterialTheme.typography.bodySmall)
+                        Text("网络中断或重启后，可继续上传或恢复已就绪的分享链接。保存链接后清理暂存，才可开始新的上传。",style=MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            OutlinedButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick=::resumeNativeUpload,modifier=Modifier.weight(1f)){Text("继续上传")}
+                            OutlinedButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick=::resumeNativeUpload,modifier=Modifier.weight(1f)){Text("继续 / 恢复链接")}
                             TextButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick={confirmDiscard=true},modifier=Modifier.weight(1f)){Text("清理暂存")}
                         }
                         if(confirmDiscard&&!transferBusy)AlertDialog(onDismissRequest={confirmDiscard=false},title={Text("清理本机加密暂存？")},
-                            text={Text("仅删除本机上传恢复材料（包括旧设备暂存）；不会删除服务器文件或退还额度。清理后不能继续原上传。")},
+                            text={Text("先保存已就绪的完整分享链接。此操作仅删除本机恢复材料（包括旧设备暂存）；不会删除服务器文件或退还额度。清理后不能继续上传或找回原链接。")},
                             confirmButton={TextButton(onClick={confirmDiscard=false;discardNativeUploadCheckpoint()}){Text("确认清理")}},
                             dismissButton={TextButton(onClick={confirmDiscard=false}){Text("取消")}})
                     }
@@ -3426,7 +3438,7 @@ class MainActivity : FragmentActivity() {
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消传输")}
                     if(transferShare.isNotBlank()) {
-                        Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页将清除链接。",style=MaterialTheme.typography.bodySmall)
+                        Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页隐藏链接；清理暂存前可重新核验并恢复。",style=MaterialTheme.typography.bodySmall)
                         Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
                     }
                     Text("单文件直接保存，多文件保存为 ZIP；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
@@ -6682,7 +6694,10 @@ class MainActivity : FragmentActivity() {
                         ordinaryReadGeneration.incrementAndGet()
                         nativeOfflineCache.clear()
                         nativeLastSuccessfulSyncMs=0L
+                        val transferOwner=nativeDeviceClient.currentId()
+                        invalidateTransferReceive()
                         nativeDeviceClient.clearLocalBinding()
+                        if(transferOwner!=null)purgeRevokedTransferCheckpoint(transferOwner)
                         setPushOptIn(false)
                         nativeApiActive = false
                         nativeInbox = null
