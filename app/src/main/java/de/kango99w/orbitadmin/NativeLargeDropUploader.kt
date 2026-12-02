@@ -154,8 +154,9 @@ internal object NativeLargeDropUploader {
                 store.seal(owner,r.copy(finalizing=true));finalizing=true
                 if(http(r.id,"complete","POST",r.token,manifest) !in 200..299)throw IOException("COMPLETE_FAILED")
             }finally{manifest.fill(0)}
-            // Keep the sealed finalizing record until explicit user discard. A
-            // crash between server acknowledgment and UI delivery must not lose the key.
+            // Keep only the sealed finalizing record after confirmed readiness.
+            // A crash between acknowledgment and UI delivery must not lose the key.
+            store.compactReadyUpload(owner,r.copy(finalizing=true))
             if(!allowed())return Result(null,"传输已完成，但授权已切换；重新核验后可恢复链接。")
             return Result(shareLink(r),"上传已确认就绪。请保存分享链接，再清理本机暂存以开始新上传。")
         }catch(_:Exception){
@@ -189,7 +190,11 @@ internal object NativeLargeDropUploader {
                     // The authenticated ready state is authoritative. No POST,
                     // lease creation, quota allocation or automatic deletion.
                     if(!allowed())Result(null,"设备授权已失效。")
-                    else Result(shareLink(r),"服务器已确认上传就绪，已恢复原分享链接；请保存后清理暂存。")
+                    else {
+                        store.compactReadyUpload(owner,r)
+                        if(!allowed())Result(null,"设备授权已失效。")
+                        else Result(shareLink(r),"服务器已确认上传就绪，已恢复原分享链接；请保存后清理暂存。")
+                    }
                 }
                 RecoveryAction.WAIT->Result(null,"服务器尚未确认完成；不会重放最终提交。请稍后主动核验。")
                 RecoveryAction.DENY->Result(null,"服务端未确认有效文件归属或已无下载次数；未发送任何分片。")
