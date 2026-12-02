@@ -3441,7 +3441,7 @@ class MainActivity : FragmentActivity() {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("接收加密文件", style = MaterialTheme.typography.titleMedium)
-                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP。完整下载密文可加密暂存10分钟，恢复须重新输入原链接。",style=MaterialTheme.typography.bodySmall)
+                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP。完整下载密文加密暂存，10分钟内可恢复；过期后需清理。恢复须重新输入原链接。",style=MaterialTheme.typography.bodySmall)
                     var clearReceive by androidx.compose.runtime.remember{mutableStateOf(false)}
                     TextButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick={clearReceive=true}){Text("清理下载暂存")}
                     if(clearReceive&&!transferBusy)AlertDialog(onDismissRequest={clearReceive=false},title={Text("清理下载恢复材料？")},
