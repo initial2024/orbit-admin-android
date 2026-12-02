@@ -70,4 +70,12 @@ class NativeAdminPasskeyCapabilityTest {
         }
         assertFalse(NativeAdminPasskeyGateway.serverFeedback(401,"private-json-secret").contains("private-json-secret"))
     }
+
+    @Test fun cancellationAndProviderStateAreNotServerRejections(){
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_USER_CANCELED",true).contains("[PROVIDER_CANCEL]"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_INVALID_STATE_ERROR",true).contains("[PROVIDER_STATE]"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_NO_CREATE_OPTION",true).contains("[PROVIDER_NO_OPTION]"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_INTERRUPTED",true).contains("[PROVIDER_INTERRUPTED]"))
+        assertFalse(NativeAdminPasskeyGateway.providerFeedback("private-untrusted-message",true).contains("private-untrusted-message"))
+    }
 }
