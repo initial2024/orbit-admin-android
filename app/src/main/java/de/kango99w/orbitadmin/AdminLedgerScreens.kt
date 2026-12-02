@@ -147,10 +147,18 @@ fun AdminExternalEmailLedger(rows:List<AdminExternalEmail>,busy:Boolean,
 @Composable
 fun AdminExternalEmailDetailDialog(
     selected:AdminExternalEmail,detail:AdminExternalEmailDetail?,
-    loading:Boolean,error:String,onDismiss:()->Unit,onRetry:()->Unit
+    loading:Boolean,error:String,onDismiss:()->Unit,onRetry:()->Unit,
+    onMutation:(String,org.json.JSONObject?,(Boolean,String)->Unit)->Unit
 ) {
     var visible by remember(selected.id) { mutableStateOf(12) }
     val mail=detail?.email ?: selected
+    var action by remember(selected.id){mutableStateOf<Pair<AdminExternalRegistration,Boolean>?>(null)}
+    val target=action
+    if(target!=null){
+        UsageRecordEditDialog(target.first.service,target.first.accountLabel,target.first.note,target.first.lifecycle,target.second,loading,
+            onDismiss={action=null},onSubmit={body,done->onMutation(target.first.id,body){ok,msg->done(ok,msg);if(ok)action=null}})
+        return
+    }
     AlertDialog(onDismissRequest=onDismiss,
         title={Text("外部邮箱详情",style=MaterialTheme.typography.titleMedium)},
         text={Column(modifier=Modifier.fillMaxWidth().heightIn(max=410.dp)
@@ -183,6 +191,10 @@ fun AdminExternalEmailDetailDialog(
                     if(item.registeredAt>0)
                         Text("登记："+DateFormat.getDateInstance().format(
                             Date(item.registeredAt)),style=MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        TextButton(enabled=!loading,onClick={action=item to false}){Text("修改记录")}
+                        TextButton(enabled=!loading,onClick={action=item to true}){Text("删除记录",color=MaterialTheme.colorScheme.error)}
+                    }
                     HorizontalDivider()
                 }
                 if(visible<detail.registrations.size)
@@ -194,4 +206,24 @@ fun AdminExternalEmailDetailDialog(
         confirmButton={TextButton(onClick=onRetry,enabled=!loading){Text("刷新详情")}},
         dismissButton={TextButton(onClick=onDismiss){Text("关闭")}}
     )
+}
+
+/** A second explicit confirmation for deleting a single usage record. */
+@Composable
+fun UsageRecordEditDialog(service:String,label:String,note:String,lifecycle:String,deleting:Boolean,busy:Boolean,onDismiss:()->Unit,onSubmit:(org.json.JSONObject?,(Boolean,String)->Unit)->Unit) {
+    var s by remember { mutableStateOf(service) };var a by remember { mutableStateOf(label) };var n by remember { mutableStateOf(note) }
+    var life by remember { mutableStateOf(lifecycle.ifBlank{"active"}) };var status by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text(if(deleting)"确认删除这一条使用记录？" else "修改邮箱使用记录")},
+      text={Column(Modifier.heightIn(max=380.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        if(deleting)Text(service+" · "+label+"\n仅删除该条用途登记，不删除邮箱、邮件或其他记录。") else {
+          OutlinedTextField(s,{s=it.take(120)},label={Text("平台")},enabled=!busy,singleLine=true)
+          OutlinedTextField(a,{a=it.take(160)},label={Text("账号标签")},enabled=!busy,singleLine=true)
+          OutlinedTextField(n,{n=it.take(500)},label={Text("备注（不要填写密码）")},enabled=!busy)
+          Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { listOf("registered" to "已登记","active" to "有效","attention" to "待复核","closed" to "关闭").forEach{(key,text)->FilterChip(selected=life==key,onClick={if(!busy)life=key},label={Text(text)})} }
+        }
+        if(status.isNotBlank())Text(status,color=MaterialTheme.colorScheme.error)
+      }},confirmButton={TextButton(enabled=!busy&&(deleting||s.isNotBlank()),onClick={
+          val body=if(deleting)null else org.json.JSONObject().put("service",s.trim()).put("account_label",a).put("note",n).put("lifecycle_stage",life)
+          onSubmit(body){ok,msg->if(ok)onDismiss() else status=msg}
+      }){Text(if(deleting)"确认删除" else "保存修改")}},dismissButton={TextButton(enabled=!busy,onClick=onDismiss){Text("取消")}})
 }

@@ -23,9 +23,9 @@ class NativeFeatureCoverageContractTest {
         assertTrue(body.contains("adminSecurityState"))
         // Passkey compatibility is the only deliberate website action allowed
         // here; all mailbox and account management remains native Compose.
-        val permitted = "onClick={openAdvancedAdminWebsite(\"https://inbox.kango99w.de/admin/\")}"
+        val permitted = "onClick={openAdvancedAdminWebsite(\"https://inbox.kango99w.de/admin/#admin-screen=orbit-passkey-panel\")}"
         assertTrue(body.contains(permitted))
-        assertTrue(body.contains("在系统浏览器管理通行密钥"))
+        assertTrue(body.contains("在系统浏览器管理 Orbit Hub 通行密钥"))
         assertTrue(body.contains("浏览器登录不会自动授权此应用"))
         assertFalse(body.replace(permitted, "").contains("openAdvancedAdminWebsite"))
         assertFalse(body.contains("navigateTo("))

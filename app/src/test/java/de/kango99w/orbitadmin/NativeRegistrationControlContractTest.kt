@@ -61,4 +61,31 @@ class NativeRegistrationControlContractTest {
   assertTrue(ui.contains("adminAuthenticated=false"))
   assertTrue(ui.contains("adminRegPolicy=null"))
  }
+
+ @Test fun orbitHubPasskeysAndRegistrationHaveVisibleNativeEntryPoints() {
+  val ui=source("MainActivity.kt")
+  val main=ui.substringAfter("private fun NativeAdminContent()").substringBefore("if (!adminAuthenticated)")
+  assertTrue(main.contains("Orbit Hub 通行密钥 / 安全中心"))
+  assertTrue(main.contains("Text(\"通行密钥\")"))
+  assertTrue(main.contains("Text(\"注册控制\")"))
+  val pane=ui.substringAfter("private fun NativeAdminManagementContent()").substringBefore("when (adminPane) {")
+  assertTrue(pane.contains("Orbit Hub 通行密钥 · Passkey"))
+  assertTrue(pane.contains("adminPasskeyCapability?.registration==true&&!adminPasskeyBusy"))
+  assertTrue(pane.contains("登记暂不可用"))
+  assertTrue(pane.contains("#admin-screen=orbit-passkey-panel"))
+  assertTrue(ui.contains("if(pane==\"security\") probeNativeAdminPasskeys(force=force)"))
+ }
+
+ @Test fun nativeRegistrationStepUpNeverUsesLoginOrPasswordShortcut() {
+  val ui=source("MainActivity.kt")
+  val client=source("NativeAdminClient.kt")
+  assertTrue(client.contains("/api/admin/passkeys/registration-control/options"))
+  assertTrue(client.contains("/api/admin/passkeys/registration-control/verify"))
+  val action=ui.substringAfter("private fun beginRegistrationPolicyPasskey(").substringBefore("private fun NativeRegistrationControlContent()")
+  assertTrue(action.contains("nativeAdminPasskeys.signIn(challenge)"))
+  assertTrue(action.contains("credential.put(\"policy\",policy)"))
+  assertTrue(action.contains("result.optInt(\"revision\")==revision+1"))
+  assertFalse(action.contains("current_password"))
+  assertTrue(ui.contains("if(passwordFallback){"))
+ }
 }

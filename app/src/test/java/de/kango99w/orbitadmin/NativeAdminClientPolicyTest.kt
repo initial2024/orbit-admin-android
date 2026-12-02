@@ -116,4 +116,23 @@ class NativeAdminClientPolicyTest {
         assertFalse(NativeAdminClient.mayPersistCookie(
             "kango_admin_session=x\\r\\nX-Fake: yes"))
     }
+
+    @Test fun usageRecordMutationsAreNarrowlyScoped() {
+        val id="11111111-1111-4111-8111-111111111111"
+        for(prefix in listOf("/api/admin/account-registry/registrations/","/api/admin/external-emails/registrations/")) {
+            assertTrue(NativeAdminClient.allows("PATCH",prefix+id))
+            assertTrue(NativeAdminClient.allows("DELETE",prefix+id))
+            assertFalse(NativeAdminClient.allows("DELETE",prefix+id+"/all"))
+            assertFalse(NativeAdminClient.allows("PATCH",prefix+id+"?owner=other"))
+            assertFalse(NativeAdminClient.allows("DELETE",prefix+"%2e%2e"))
+        }
+        assertFalse(NativeAdminClient.allows("DELETE","/api/admin/external-emails/"+id))
+    }
+
+    @Test fun categoryMutationOnlyUsesExistingPrivateMessageEndpoint() {
+        val id="11111111-1111-4111-8111-111111111111"
+        assertTrue(NativeAdminClient.allows("PATCH","/api/admin/pieterj-mail/messages/"+id))
+        assertFalse(NativeAdminClient.allows("PATCH","/api/admin/ordinary-inbox/mailboxes/"+id+"/messages/"+id))
+        assertFalse(NativeAdminClient.allows("PATCH","/api/admin/pieterj-mail/messages/"+id+"/all"))
+    }
 }
