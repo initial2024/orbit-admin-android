@@ -151,6 +151,21 @@ internal class NativeTransferCheckpointStore(context:Context,private val receivi
         }
         return bytes
     }
+    /** Only after an authenticated ready response. Keep the sealed metadata
+     * and key so a lost UI response does not lose the share. Never use for receive. */
+    fun compactReadyUpload(owner:String,r:Record):Boolean {
+        if(receiving||!r.finalizing)return false
+        val persisted=load(owner)?:return false
+        try{
+            if(!persisted.finalizing||persisted.id!=r.id||persisted.token!=r.token||
+                persisted.expires!=r.expires||persisted.total!=r.total||
+                persisted.hashes!=r.hashes||persisted.manifestHash!=r.manifestHash||
+                !MessageDigest.isEqual(persisted.key,r.key))return false
+            var ok=true
+            for(i in 0..13){val f=packet(owner,i);if(f.exists()&&!f.delete())ok=false}
+            return ok
+        }finally{persisted.wipe()}
+    }
     fun clear(owner:String):Boolean=try{val d=dir(owner);!d.exists()||d.deleteRecursively()}catch(_:Exception){false}
     /** Called only on deliberate local device unbinding, not ordinary screen lock. */
     fun clearAll():Boolean=try{!root.exists()||root.deleteRecursively()}catch(_:Exception){false}
