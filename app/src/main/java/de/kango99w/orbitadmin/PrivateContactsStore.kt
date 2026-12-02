@@ -98,8 +98,12 @@ internal class PrivateContactsStore(context:Context) {
             rows.takeIf{PrivateContactPolicy.valid(it)}
         }catch(_:Exception){null}
     }
-    @Synchronized fun save(owner:String,epoch:Long,rows:List<PrivateContact>):Boolean {
-        if(epoch!=generation||!PrivateMailDraftStore.validOwner(owner)||!PrivateContactPolicy.valid(rows)||load(owner,epoch)==null)return false
+    @Synchronized fun save(owner:String,epoch:Long,rows:List<PrivateContact>,expected:List<PrivateContact>?=null):Boolean {
+        if(epoch!=generation||!PrivateMailDraftStore.validOwner(owner)||!PrivateContactPolicy.valid(rows))return false
+        val current=load(owner,epoch)?:return false
+        // Compare while holding the same store lock as the atomic write. A stale
+        // dialog may not silently overwrite contacts edited by another entry point.
+        if(expected!=null&&current!=expected)return false
         return try{
             val array=JSONArray();rows.forEach{array.put(JSONObject().put("name",it.name).put("email",it.email))}
             val bytes=JSONObject().put("v",1).put("contacts",array).toString().toByteArray(Charsets.UTF_8)
