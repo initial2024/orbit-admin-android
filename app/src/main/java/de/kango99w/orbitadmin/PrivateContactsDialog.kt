@@ -36,14 +36,18 @@ internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,still
         }
     }
     fun persist(next:List<PrivateContact>){
-        if(busy||!stillAuthorized()||rows==null)return
+        val expected=rows?:return
+        if(busy||!stillAuthorized()||epoch!=store.epoch())return
         busy=true;error=""
         scope.launch{
-            val ok=withContext(Dispatchers.IO){store.save(owner,epoch,next)}
+            val (ok,latest)=withContext(Dispatchers.IO){
+                val saved=store.save(owner,epoch,next,expected)
+                saved to if(saved)next else store.load(owner,epoch)
+            }
             if(!stillAuthorized()||epoch!=store.epoch())return@launch
             busy=false
             if(ok){rows=next;editing=false;deleting=null;name="";email="";original=null}
-            else error="通讯录保存失败，原有记录未确认更改。"
+            else {rows=latest;editing=false;deleting=null;name="";email="";original=null;error="通讯录已变化或保存失败；已重新读取，请核对后再操作。"}
         }
     }
     AlertDialog(onDismissRequest={if(!busy)onDismiss()},title={Text("联系人 · 本机加密")},
@@ -72,6 +76,7 @@ internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,still
                 OutlinedTextField(value=search,onValueChange={search=it.take(100)},label={Text("搜索姓名或邮箱")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 TextButton(enabled=!busy&&rows!=null&&rows.orEmpty().size<PrivateContactPolicy.MAX,onClick={name="";email="";original=null;editing=true;error=""}){Text("＋ 新增联系人")}
                 if(rows?.isEmpty()==true)Text("尚无联系人，添加后可直接选入收件人。")
+                else if(rows!=null&&search.isNotBlank()&&rows.orEmpty().none{it.name.contains(search,true)||it.email.contains(search,true)})Text("未找到匹配联系人。",style=MaterialTheme.typography.bodySmall)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max=280.dp)){
                     items(rows.orEmpty().filter{it.name.contains(search,true)||it.email.contains(search,true)},key={it.email}){contact->
                         Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
