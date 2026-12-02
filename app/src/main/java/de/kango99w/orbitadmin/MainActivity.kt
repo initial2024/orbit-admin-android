@@ -35,6 +35,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
@@ -6880,7 +6882,7 @@ class MainActivity : FragmentActivity() {
                 // Single non-overlapping toolbar; account choice lives in a popup,
                 // not a second permanent row. Scaffold reserves its measured height.
                 Surface(shadowElevation=1.dp) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=8.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             TextButton(onClick={workspaceSwitcherExpanded = !workspaceSwitcherExpanded}) {
@@ -6949,7 +6951,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
         ) { inner ->
-            Column(Modifier.fillMaxSize().padding(inner)) {
+            Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner)) {
                 val snapshot = nativeInbox
                 val publicSelected = activeSection == MailSection.INBOX ||
                     activeSection == MailSection.MAILBOXES
