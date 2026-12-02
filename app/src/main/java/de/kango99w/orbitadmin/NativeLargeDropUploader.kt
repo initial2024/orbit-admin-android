@@ -120,19 +120,20 @@ internal object NativeLargeDropUploader {
             val canContinue={allowed()&&System.currentTimeMillis()<expires}
             val hashes=JSONArray()
             for(index in 0 until count){
-                if(!allowed())throw IOException("CANCELLED")
+                if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
                 val size=minOf(CHUNK.toLong(),total-index.toLong()*CHUNK).toInt()
                 val plain=ByteArray(size)
                 try{
                     var offset=0
                     while(offset<size){
-                        if(!allowed())throw IOException("CANCELLED")
+                        if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
                         if(input==null)input=files[fileIndex].open()?:throw IOException("FILE_OPEN")
                         val stream=input?:throw IOException("FILE_OPEN")
                         val read=stream.read(plain,offset,minOf(left, (size-offset).toLong(),8192L).toInt())
                         if(read<=0)throw IOException("FILE_CHANGED")
                         offset+=read;left-=read
                         if(left==0L){
+                            if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
                             if(stream.read()!=-1)throw IOException("FILE_CHANGED")
                             stream.close();input=null;fileIndex++
                             if(fileIndex<files.size)left=files[fileIndex].size
@@ -140,14 +141,16 @@ internal object NativeLargeDropUploader {
                     }
                     hashes.put(b64(MessageDigest.getInstance("SHA-256").digest(plain)))
                     val packet=encrypt(plain,transferId,key,"chunk",index,count)
-                    if(!allowed())throw IOException("CANCELLED")
-                    // Encryption happens once. A lost response may mean the server
-                    // already stored this packet; the same index and bytes are retried.
-                    NativeTransferChunkRetry.run(canContinue){
-                        val status=http(transferId,"chunks/$index","POST",token,packet)
-                        if(status !in 200..299)throw NativeTransferChunkRetry.HttpFailure(status)
-                    }
-                    progress(index+1,count)
+                    try{
+                        if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
+                        // Encryption happens once; retries reuse the same index and ciphertext.
+                        NativeTransferChunkRetry.run(canContinue){
+                            val status=http(transferId,"chunks/$index","POST",token,packet)
+                            if(status !in 200..299)throw NativeTransferChunkRetry.HttpFailure(status)
+                        }
+                        if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
+                        progress(index+1,count)
+                    }finally{packet.fill(0)}
                 }finally{plain.fill(0)}
             }
             if(fileIndex!=files.size||!canContinue())throw IOException("FILE_CHANGED_OR_CANCELLED")
@@ -159,9 +162,11 @@ internal object NativeLargeDropUploader {
             else manifest.put("files",entries)
             val bytes=manifest.toString().toByteArray(Charsets.UTF_8)
             val packet=try{encrypt(bytes,transferId,key,"manifest")}finally{bytes.fill(0)}
-            if(!canContinue())throw IOException("CANCELLED")
-            finalizing=true
-            if(http(transferId,"complete","POST",token,packet) !in 200..299)throw IOException("COMPLETE_FAILED")
+            try{
+                if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
+                finalizing=true
+                if(http(transferId,"complete","POST",token,packet) !in 200..299)throw IOException("COMPLETE_FAILED")
+            }finally{packet.fill(0)}
             if(!allowed())return Result(null,"传输已提交但授权已切换，链接未保留。请从账号文件空间管理。")
             return Result("$ORIGIN/?large-drop=$transferId#v=2&k="+b64(key),"文件已加密上传并确认就绪。")
         }catch(_:Exception){
