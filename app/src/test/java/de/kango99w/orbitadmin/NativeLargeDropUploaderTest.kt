@@ -41,6 +41,16 @@ class NativeLargeDropUploaderTest {
     }
     assertEquals(3,calls)
  }
+ @Test fun uploadedStatusRequiresExactBoundedUniqueIndexes(){
+    fun status(vararg indexes:Any)=org.json.JSONObject().put("status","uploading").put("expires_at",123456L)
+        .put("chunk_count",3).put("uploaded",org.json.JSONArray(indexes.toList()))
+    assertEquals(setOf(0,2),NativeLargeDropUploader.uploadedIndexes(status(0,2),123456L,3))
+    assertEquals(emptySet<Int>(),NativeLargeDropUploader.uploadedIndexes(status(),123456L,3))
+    for(invalid in listOf(status(0,0),status(3),status(-1),status(0.5),status("1"),status(0,1,2,3),
+       status(0).put("expires_at",123457L),status(0).put("chunk_count",4),status(0).put("status","ready"))){
+        assertThrows(java.io.IOException::class.java){NativeLargeDropUploader.uploadedIndexes(invalid,123456L,3)}
+    }
+ }
  @Test fun cancellationStopsRetryBeforeAnotherNetworkRequest(){
     var allowed=true;var calls=0
     assertThrows(java.io.IOException::class.java){
