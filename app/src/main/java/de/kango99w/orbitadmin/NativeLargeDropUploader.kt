@@ -154,22 +154,46 @@ internal object NativeLargeDropUploader {
                 store.seal(owner,r.copy(finalizing=true));finalizing=true
                 if(http(r.id,"complete","POST",r.token,manifest) !in 200..299)throw IOException("COMPLETE_FAILED")
             }finally{manifest.fill(0)}
-            val cleaned=store.clear(owner)
-            if(!allowed())return Result(null,"传输已完成，但授权已切换；链接不再显示。")
-            return Result("$ORIGIN/?large-drop="+r.id+"#v=2&k="+b64(r.key),
-                if(cleaned)"文件已加密上传并确认就绪。" else "上传完成；本机暂存清理失败，请手动清理。")
+            // Keep the sealed finalizing record until explicit user discard. A
+            // crash between server acknowledgment and UI delivery must not lose the key.
+            if(!allowed())return Result(null,"传输已完成，但授权已切换；重新核验后可恢复链接。")
+            return Result(shareLink(r),"上传已确认就绪。请保存分享链接，再清理本机暂存以开始新上传。")
         }catch(_:Exception){
             return Result(null,if(finalizing)"最终提交结果未确认；不会自动重试或删除，请核对账号文件空间。"
                 else "上传暂停，已保留加密暂存；重新授权后可主动继续，不重新创建传输。")
         }
     }
-    fun resume(store:NativeTransferCheckpointStore,owner:String,verifyOwner:(NativeTransferCheckpointStore.Record)->Boolean,
+    private fun shareLink(r:NativeTransferCheckpointStore.Record)=
+        "$ORIGIN/?large-drop="+r.id+"#v=2&k="+b64(r.key)
+    internal enum class RecoveryAction { RESUME, RECOVER_LINK, WAIT, DENY }
+    internal fun recoveryAction(r:NativeTransferCheckpointStore.Record,owned:OwnedTransfer?,now:Long):RecoveryAction {
+        if(owned==null||r.expires<=now||owned.id!=r.id||owned.size!=r.total||
+            owned.expires!=r.expires||owned.chunks!=r.count)return RecoveryAction.DENY
+        return when(owned.status){
+            "uploading"->if(r.finalizing)RecoveryAction.WAIT else RecoveryAction.RESUME
+            "ready"->if(r.finalizing&&owned.uploaded==r.count&&owned.downloads>0)RecoveryAction.RECOVER_LINK else RecoveryAction.DENY
+            else->RecoveryAction.DENY
+        }
+    }
+    fun resume(store:NativeTransferCheckpointStore,owner:String,verifyOwner:(NativeTransferCheckpointStore.Record)->OwnedTransfer?,
         allowed:()->Boolean,progress:(Int,Int)->Unit):Result{
         if(!allowed())return Result(null,"设备授权已失效。")
         val r=store.load(owner)?:return Result(null,"没有完整可恢复的暂存，或暂存无法解密。可主动清理本机暂存。")
         try{
-            if(!allowed()||!verifyOwner(r)||!allowed())return Result(null,"服务端未确认此传输属于当前设备账号；未发送任何分片。")
-            return finishCheckpoint(store,owner,r,allowed,progress)
+            if(!allowed())return Result(null,"设备授权已失效。")
+            val owned=verifyOwner(r)
+            if(!allowed())return Result(null,"设备授权已失效。")
+            return when(recoveryAction(r,owned,System.currentTimeMillis())){
+                RecoveryAction.RESUME->finishCheckpoint(store,owner,r,allowed,progress)
+                RecoveryAction.RECOVER_LINK->{
+                    // The authenticated ready state is authoritative. No POST,
+                    // lease creation, quota allocation or automatic deletion.
+                    if(!allowed())Result(null,"设备授权已失效。")
+                    else Result(shareLink(r),"服务器已确认上传就绪，已恢复原分享链接；请保存后清理暂存。")
+                }
+                RecoveryAction.WAIT->Result(null,"服务器尚未确认完成；不会重放最终提交。请稍后主动核验。")
+                RecoveryAction.DENY->Result(null,"服务端未确认有效文件归属或已无下载次数；未发送任何分片。")
+            }
         }catch(_:Exception){return Result(null,"暂存核验未完成；未重新创建传输。")}
         finally{r.wipe()}
     }
