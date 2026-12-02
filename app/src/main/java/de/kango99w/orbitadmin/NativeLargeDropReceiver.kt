@@ -27,9 +27,21 @@ internal object NativeLargeDropReceiver {
     data class Link(val id:String,val key:ByteArray)
     data class Entry(val name:String,val size:Long)
     data class Manifest(val name:String,val size:Long,val count:Int,val hashes:List<String>,val entries:List<Entry> = listOf(Entry(name,size)))
-    class Prepared(val link:Link,val token:String,val manifest:Manifest) {
-        fun wipe(){link.key.fill(0)}
+    class Prepared(val link:Link,val token:String,val manifest:Manifest,
+        val manifestPacket:ByteArray?=null,val resumed:Boolean=false) {
+        fun wipe(){link.key.fill(0);manifestPacket?.fill(0)}
     }
+    // Re-entry of the exact original link is mandatory, including its secret
+    // fragment. No discovery or listing of locally saved recipient keys.
+    internal fun recoveryOwner(link:Link):String {
+        require(idPattern.matches(link.id)&&link.key.size==32)
+        val hash=MessageDigest.getInstance("SHA-256")
+        hash.update("orbit-receive-v1:".toByteArray(Charsets.UTF_8))
+        hash.update(link.id.toByteArray(Charsets.UTF_8));hash.update(0.toByte())
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(hash.digest(link.key))
+    }
+    internal fun recoveryUsable(r:NativeTransferCheckpointStore.Record,link:Link,now:Long):Boolean =
+        r.id==link.id&&r.expires>now&&MessageDigest.isEqual(r.key,link.key)
     fun parse(raw:String):Link? {
         if(raw.length>512)return null
         return try {
@@ -163,18 +175,34 @@ internal object NativeLargeDropReceiver {
     }
     private fun json(id:String,path:String,method:String,token:String?)=
         JSONObject(String(request(id,path,method,token,65536,"application/json"),Charsets.UTF_8))
-    fun prepare(link:Link,allowed:()->Boolean):Prepared {
+    fun prepare(link:Link,allowed:()->Boolean,store:NativeTransferCheckpointStore?=null):Prepared {
         var token:String?=null
         try {
             if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            if(store!=null&&store.hasAny()){
+                val owner=recoveryOwner(link)
+                val r=store.load(owner)?:throw IOException("RECEIVE_CHECKPOINT_UNAVAILABLE")
+                try{
+                    if(!recoveryUsable(r,link,System.currentTimeMillis())||!allowed())throw IOException("RECEIVE_CHECKPOINT_EXPIRED")
+                    val packet=store.readPacket(owner,r,13)
+                    try{
+                        val plain=decrypt(packet,link,"manifest")
+                        val m=try{manifest(JSONObject(String(plain,Charsets.UTF_8)))}finally{plain.fill(0)}
+                        if(m.size!=r.total||m.count!=r.count||!allowed())throw IOException("RECEIVE_CHECKPOINT_CONTRACT")
+                        return Prepared(link,r.token,m,resumed=true)
+                    }finally{packet.fill(0)}
+                }finally{r.wipe()}
+            }
             val lease=json(link.id,"downloads","POST",null)
             token=(lease.opt("lease_token") as? String)?.takeIf{tokenPattern.matches(it)}?:throw IOException("TRANSFER_LEASE")
             if(!allowed())throw IOException("TRANSFER_CANCELLED")
             val packet=request(link.id,"manifest","GET",token,65536,"application/octet-stream")
-            val plain=decrypt(packet,link,"manifest")
-            val m=try{manifest(JSONObject(String(plain,Charsets.UTF_8)))}finally{plain.fill(0)}
-            if(!allowed())throw IOException("TRANSFER_CANCELLED")
-            return Prepared(link,token,m)
+            try{
+                val plain=decrypt(packet,link,"manifest")
+                val m=try{manifest(JSONObject(String(plain,Charsets.UTF_8)))}finally{plain.fill(0)}
+                if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                return Prepared(link,token,m,packet.copyOf())
+            }finally{packet.fill(0)}
         }catch(e:Exception){
             if(token!=null)abandon(link.id,token)
             link.key.fill(0)
@@ -182,7 +210,89 @@ internal object NativeLargeDropReceiver {
         }
     }
     private fun abandon(id:String,token:String){try{request(id,"downloads","DELETE",token,0,null)}catch(_:Exception){}}
-    fun cancel(p:Prepared){p.wipe();abandon(p.link.id,p.token)}
+    fun cancel(p:Prepared){p.wipe();if(!p.resumed)abandon(p.link.id,p.token)}
+    /** Keep only fully verified ciphertext; persist count confirmation before
+     * opening an output stream. An uncertain commit may be checked only with
+     * the exact original lease, never with a newly allocated lease. */
+    fun saveRecoverable(p:Prepared,store:NativeTransferCheckpointStore,allowed:()->Boolean,
+        progress:(Int,Int)->Unit,output:()->OutputStream?,
+        confirmCount:(String,String)->Boolean={id,token->json(id,"downloads/commit","POST",token).opt("committed")==true}):Boolean {
+        var owner:String?=null
+        var started=false
+        var sealed=p.resumed
+        var record:NativeTransferCheckpointStore.Record?=null
+        try{
+            if(!allowed())throw IOException("TRANSFER_CANCELLED")
+            val slot=recoveryOwner(p.link);owner=slot
+            val r=if(p.resumed){
+                store.load(slot)?:throw IOException("RECEIVE_CHECKPOINT_UNAVAILABLE")
+            }else{
+                if(!store.begin(slot,p.manifest.size))throw IOException("RECEIVE_CHECKPOINT_STORAGE")
+                started=true
+                val hashes=mutableListOf<String>()
+                for(i in 0 until p.manifest.count){
+                    if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                    val expected=minOf(CHUNK.toLong(),p.manifest.size-i.toLong()*CHUNK).toInt()+28
+                    val packet=NativeTransferChunkRetry.run(allowed){
+                        val bytes=request(p.link.id,"chunks/$i","GET",p.token,expected,"application/octet-stream")
+                        if(bytes.size!=expected){bytes.fill(0);throw java.io.EOFException("TRANSFER_TRUNCATED_CHUNK")}
+                        bytes
+                    }
+                    try{
+                        verifyChunk(packet,p,i).fill(0)
+                        if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                        hashes.add(store.writePacket(slot,i,packet))
+                    }finally{packet.fill(0)}
+                    progress(i+1,p.manifest.count)
+                }
+                val manifestPacket=p.manifestPacket?:throw IOException("RECEIVE_CHECKPOINT_MANIFEST")
+                val next=NativeTransferCheckpointStore.Record(p.link.id,p.token,p.link.key,
+                    System.currentTimeMillis()+10*60*1000L,p.manifest.size,hashes,store.writePacket(slot,13,manifestPacket))
+                if(!allowed())throw IOException("TRANSFER_CANCELLED")
+                store.seal(slot,next);sealed=true;next
+            }
+            record=r
+            val canContinue={allowed()&&System.currentTimeMillis()<r.expires}
+            if(!recoveryUsable(r,p.link,System.currentTimeMillis())||r.token!=p.token||
+                r.total!=p.manifest.size||r.count!=p.manifest.count)throw IOException("RECEIVE_CHECKPOINT_CONTRACT")
+            // Reauthenticate every packet before a count mutation or output.
+            for(i in 0 until r.count){
+                if(!canContinue())throw IOException("TRANSFER_CANCELLED")
+                val packet=store.readPacket(slot,r,i)
+                try{verifyChunk(packet,p,i).fill(0)}finally{packet.fill(0)}
+            }
+            val manifestPacket=store.readPacket(slot,r,13)
+            try{
+                val plain=decrypt(manifestPacket,p.link,"manifest")
+                val current=try{manifest(JSONObject(String(plain,Charsets.UTF_8)))}finally{plain.fill(0)}
+                if(current!=p.manifest)throw IOException("RECEIVE_CHECKPOINT_MANIFEST")
+            }finally{manifestPacket.fill(0)}
+            if(!canContinue())throw IOException("TRANSFER_CANCELLED")
+            if(!r.committed){
+                // Persist uncertainty BEFORE the POST. The Worker supports
+                // idempotent commit confirmation for the same token (5 min).
+                store.seal(slot,r.copy(finalizing=true))
+                if(!canContinue())throw IOException("TRANSFER_CANCELLED")
+                if(!confirmCount(p.link.id,r.token))throw IOException("TRANSFER_COMMIT_UNCONFIRMED")
+                store.seal(slot,r.copy(finalizing=true,committed=true))
+            }
+            if(!canContinue())throw IOException("TRANSFER_CANCELLED_AFTER_COMMIT")
+            val out=output()?:throw IOException("TRANSFER_OUTPUT_AFTER_COMMIT")
+            writeVerifiedPayload(p.manifest,out,canContinue){i->
+                val packet=store.readPacket(slot,r,i)
+                try{verifyChunk(packet,p,i)}finally{packet.fill(0)}
+            }
+            store.clear(slot)
+            return true
+        }catch(_:Exception){return false}
+        finally{
+            if(!sealed){
+                if(started&&owner!=null)store.clear(owner)
+                abandon(p.link.id,p.token)
+            }
+            record?.wipe();p.wipe()
+        }
+    }
     /** Stage only ciphertext in app-private cache, authenticate every chunk, then
      * count the download before releasing plaintext to the explicit destination. */
     fun save(p:Prepared,cache:File,allowed:()->Boolean,progress:(Int,Int)->Unit,output:()->OutputStream?):Boolean {

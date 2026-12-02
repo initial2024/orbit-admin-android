@@ -502,6 +502,7 @@ class MainActivity : FragmentActivity() {
     private var nativePickedFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
     private val nativeTransferIo=Executors.newSingleThreadExecutor()
     private val transferCheckpoint by lazy{NativeTransferCheckpointStore(applicationContext)}
+    private val receiveCheckpoint by lazy{NativeTransferCheckpointStore(applicationContext,receiving=true)}
     private val transferEpoch=AtomicLong(0)
     private var transferLink by mutableStateOf("")
     private var transferShare by mutableStateOf("")
@@ -589,6 +590,19 @@ class MainActivity : FragmentActivity() {
             }}
         }
     }
+    private fun clearReceiveCheckpoint(){
+        if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
+        transferBusy=true
+        val epoch=transferEpoch.incrementAndGet()
+        nativeTransferIo.execute{
+            val cleaned=NativeTransferCheckpointStore.exclusive({false}){
+                transferEpoch.get()==epoch&&receiveCheckpoint.clearAll()
+            }
+            runOnUiThread{if(transferCurrent(epoch)){
+                transferBusy=false;transferNotice=if(cleaned)"本机下载恢复材料已清理；不会退还服务器下载次数。" else "下载暂存清理未完成。"
+            }}
+        }
+    }
     private fun prepareTransferReceive(){
         if(!unlocked||activeSection!=MailSection.TRANSFER||transferBusy||transferPrepared!=null)return
         val link=NativeLargeDropReceiver.parse(transferLink)
@@ -596,14 +610,16 @@ class MainActivity : FragmentActivity() {
         transferLink="";transferBusy=true;transferNotice="正在验证加密文件清单…"
         val epoch=transferEpoch.incrementAndGet()
         nativeTransferIo.execute{
-            val p=try{NativeLargeDropReceiver.prepare(link){transferEpoch.get()==epoch}}catch(_:Exception){null}
+            val p=NativeTransferCheckpointStore.exclusive({link.key.fill(0);null as NativeLargeDropReceiver.Prepared?}){
+                try{NativeLargeDropReceiver.prepare(link,{transferEpoch.get()==epoch},receiveCheckpoint)}catch(_:Exception){null}
+            }
             runOnUiThread{
                 if(!transferCurrent(epoch)){
                     if(p!=null){p.wipe();try{nativeTransferIo.execute{NativeLargeDropReceiver.cancel(p)}}catch(_:Exception){}}
                     return@runOnUiThread
                 }
                 transferBusy=false
-                if(p==null){transferNotice="无法打开分享：链接失效、密钥错误、超出100 MiB或清单无效。";return@runOnUiThread}
+                if(p==null){transferNotice="无法打开分享或恢复暂存。请确认原完整链接；若无需旧下载，请主动清理下载暂存。";return@runOnUiThread}
                 transferPrepared=p;transferFilename=p.manifest.name;transferSize=p.manifest.size
                 transferNotice=if(p.manifest.entries.size>1)"已验证 ${p.manifest.entries.size} 个文件。选择 ZIP 保存位置后才下载。" else "清单已验证。选择保存位置后才下载。"
             }
@@ -624,13 +640,15 @@ class MainActivity : FragmentActivity() {
         }
         transferBusy=true;transferNotice="下载并校验密文分片…"
         nativeTransferIo.execute{
-            val ok=NativeLargeDropReceiver.save(p,cacheDir,{transferEpoch.get()==epoch},{done,total->
-                runOnUiThread{if(transferCurrent(epoch))transferNotice="已验证分片 $done / $total"}
-            },{contentResolver.openOutputStream(uri,"w")})
+            val ok=NativeTransferCheckpointStore.exclusive({NativeLargeDropReceiver.cancel(p);false}){
+                NativeLargeDropReceiver.saveRecoverable(p,receiveCheckpoint,{transferEpoch.get()==epoch},{done,total->
+                    runOnUiThread{if(transferCurrent(epoch))transferNotice="已验证分片 $done / $total"}
+                },{contentResolver.openOutputStream(uri,"w")})
+            }
             runOnUiThread{
                 if(transferCurrent(epoch)){
                     transferBusy=false;transferFilename="";transferSize=0L
-                    transferNotice=if(ok)"文件已保存，分片完整性核验通过。" else "下载或保存失败；请检查目标文件。若服务器已计次，不会自动重试。"
+                    transferNotice=if(ok)"文件已保存，分片完整性核验通过。" else "下载或保存未完成。若完整密文已暂存，10 分钟内重新粘贴原链接并选择保存位置；不会自动创建新租约。请检查目标文件是否不完整。"
                 }
             }
         }
@@ -3423,7 +3441,13 @@ class MainActivity : FragmentActivity() {
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("接收加密文件", style = MaterialTheme.typography.titleMedium)
-                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP，密钥仅在本机内存中使用。",style=MaterialTheme.typography.bodySmall)
+                    Text("兼容官方 v2 单文件与 v3 多文件分享，最多100 MiB。多文件保存为 ZIP。完整下载密文加密暂存，10分钟内可恢复；过期后需清理。恢复须重新输入原链接。",style=MaterialTheme.typography.bodySmall)
+                    var clearReceive by androidx.compose.runtime.remember{mutableStateOf(false)}
+                    TextButton(enabled=!transferBusy&&transferFilename.isBlank(),onClick={clearReceive=true}){Text("清理下载暂存")}
+                    if(clearReceive&&!transferBusy)AlertDialog(onDismissRequest={clearReceive=false},title={Text("清理下载恢复材料？")},
+                        text={Text("只删除本机加密暂存，不退还下载次数。若已计次但尚未保存，清理后可能无法再次下载。")},
+                        confirmButton={TextButton(onClick={clearReceive=false;clearReceiveCheckpoint()}){Text("确认清理")}},
+                        dismissButton={TextButton(onClick={clearReceive=false}){Text("取消")}})
                     OutlinedTextField(value=transferLink,onValueChange={transferLink=it.take(512)},
                         enabled=!transferBusy&&transferFilename.isEmpty(),label={Text("粘贴完整分享链接")},
                         visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth())
@@ -3432,7 +3456,7 @@ class MainActivity : FragmentActivity() {
                         Text(transferFilename,maxLines=2,style=MaterialTheme.typography.titleSmall)
                         Text("${transferSize} B",style=MaterialTheme.typography.labelSmall)
                         Button(enabled=!transferBusy,onClick=::chooseTransferDestination,modifier=Modifier.fillMaxWidth()){Text("确认下载并保存")}
-                        Text("完整校验后先确认服务端下载次数，再写入目标文件；保存失败可能仍消耗一次下载。",style=MaterialTheme.typography.labelSmall)
+                        Text("确认服务端下载计次后才写入文件。若写入失败，保留完整密文与原租约；重新保存不会创建新租约。",style=MaterialTheme.typography.labelSmall)
                     }
                     if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)

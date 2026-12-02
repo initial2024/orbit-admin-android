@@ -47,9 +47,19 @@ class NativeTransferCheckpointInstrumentedTest {
           reopened.seal(owner,loaded.copy(finalizing=true))
           val finalizing=requireNotNull(reopened.load(owner))
           assertTrue(finalizing.finalizing);finalizing.wipe()
+          assertFalse(reopened.compactReadyUpload(owner,loaded))
           val file=File(folder,"chunk-0")
           val bad=file.readBytes();bad[0]=(bad[0].toInt() xor 1).toByte();file.writeBytes(bad)
           try{reopened.readPacket(owner,loaded,0);fail("tampered ciphertext accepted")}catch(_:java.io.IOException){}
+          val confirmed=requireNotNull(reopened.load(owner))
+          try{
+              assertTrue(reopened.compactReadyUpload(owner,confirmed))
+              assertFalse(File(folder,"chunk-0").exists())
+              assertFalse(File(folder,"manifest").exists())
+              val remaining=requireNotNull(reopened.load(owner))
+              assertArrayEquals(key,remaining.key)
+              assertTrue(remaining.finalizing);remaining.wipe()
+          }finally{confirmed.wipe()}
        }finally{loaded.wipe()}
     }finally{first.clearAll();key.fill(0);plain.fill(0);packet.fill(0);manifest.fill(0)}
  }

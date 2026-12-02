@@ -66,7 +66,9 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0"
       - name: Require live Orbit Mail Passkey association and capability before loading signing keys
         env:
-          ORBIT_EXPECTED_CERT_SHA256: ${{ vars.ORBIT_RELEASE_CERT_SHA256 }}
+          # Public reviewed pin: build intentionally has no Production environment.
+          # Isolated sign job still checks the protected variable and private key.
+          ORBIT_EXPECTED_CERT_SHA256: '6e3e5b0837be9708238fec5b20bd80cf51a2aa63b244f1946257401f3aee0491'
         run: |
           python3 - <<'PY'
           import json, os, re, urllib.request
