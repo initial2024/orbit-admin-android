@@ -165,6 +165,24 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
         }
     }
 
+    private fun installedOrigin():String?=try {
+        activity.packageManager.getPackageInfo(activity.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()?.let {
+            "android:apk-key-hash:"+java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(MessageDigest.getInstance("SHA-256").digest(it))
+        }
+    }catch(_:Exception){null}
+
+    private fun verifiedProviderResponse(response:JSONObject?,challenge:Challenge,registration:Boolean,
+        finish:(JSONObject?,String?)->Unit) {
+        val origin=installedOrigin()
+        if(response==null||origin==null){finish(null,"系统凭证响应或应用签名无法核验。");return}
+        val normalized=NativePasskeyResponseCodec.normalize(response,challenge.requestJson,registration,origin)
+        val value=normalized.value
+        if(value==null)finish(null,serverFeedback(400,normalized.error.orEmpty()))
+        else finish(JSONObject().put("request_id",challenge.id).put("credential",value),null)
+    }
+
     fun signIn(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
         val signal=startSignal(done)
         val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
@@ -185,9 +203,7 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         JSONObject(credential.authenticationResponseJson)
                     } catch (_:Exception) { null }
-                    if(response==null) finish(null,"通行密钥响应格式不正确。")
-                    else finish(JSONObject().put("request_id",challenge.id)
-                        .put("credential",response),null)
+                    verifiedProviderResponse(response,challenge,false,finish)
                 }
                 override fun onError(e:GetCredentialException) {
                     finish(null,providerFeedback(e.type,false))
@@ -210,9 +226,7 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         credential?.registrationResponseJson?.let { JSONObject(it) }
                     } catch (_:Exception) { null }
-                    if(response==null) finish(null,"通行密钥注册响应格式不正确。")
-                    else finish(JSONObject().put("request_id",challenge.id)
-                        .put("credential",response),null)
+                    verifiedProviderResponse(response,challenge,true,finish)
                 }
                 override fun onError(e:CreateCredentialException) {
                     finish(null,providerFeedback(e.type,true))
