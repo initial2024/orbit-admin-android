@@ -6200,6 +6200,7 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(triageOwner,triageEpoch){
                     triage=if(triageOwner!=null)withContext(Dispatchers.IO){adminTriageStore.load(triageOwner,triageEpoch)} else null
                     if(!stillTriageOwner())triage=null
+                    else if(triage==null){spamFolder=false;triageNotice="本机邮件规则暂不可读取；所有服务器邮件仍可查看。"}
                 }
                 fun changeTriage(next:AdminMailTriage?) {
                     val owner=triageOwner?:return
