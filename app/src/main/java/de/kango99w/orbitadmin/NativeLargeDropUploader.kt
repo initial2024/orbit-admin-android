@@ -93,16 +93,97 @@ internal object NativeLargeDropUploader {
             status
         }finally{connection.disconnect()}
     }
+    internal fun uploadedIndexes(v:JSONObject,expires:Long,count:Int):Set<Int>{
+        if(v.opt("status")!="uploading"||(v.opt("expires_at") as? Number)?.toDouble()!=expires.toDouble()||
+            (v.opt("chunk_count") as? Number)?.toDouble()!=count.toDouble())throw IOException("CHECKPOINT_SERVER_CONTRACT")
+        val a=v.optJSONArray("uploaded")?:throw IOException("CHECKPOINT_SERVER_CONTRACT")
+        if(a.length()>count)throw IOException("CHECKPOINT_SERVER_CONTRACT")
+        val seen=mutableSetOf<Int>()
+        for(i in 0 until a.length()){
+            val number=a.opt(i) as? Number?:throw IOException("CHECKPOINT_SERVER_CONTRACT")
+            val index=number.toInt()
+            if(number.toDouble()!=index.toDouble()||index !in 0 until count||!seen.add(index))throw IOException("CHECKPOINT_SERVER_CONTRACT")
+        }
+        return seen
+    }
+    private fun queryUploaded(r:NativeTransferCheckpointStore.Record):Set<Int>{
+        val connection=URL("$ORIGIN/api/large-drops/"+r.id+"/upload-status").openConnection() as HttpsURLConnection
+        return try{
+            connection.instanceFollowRedirects=false;connection.useCaches=false;connection.requestMethod="GET"
+            connection.connectTimeout=15000;connection.readTimeout=15000
+            connection.setRequestProperty("Authorization","Bearer "+r.token)
+            connection.setRequestProperty("Origin",ORIGIN)
+            val status=connection.responseCode
+            if(status!=200)throw NativeTransferChunkRetry.HttpFailure(status)
+            val raw=connection.inputStream.use{input->
+                val b=ByteArray(8193);var n=0
+                while(n<b.size){val got=input.read(b,n,b.size-n);if(got<0)break;if(got==0)throw IOException("CHECKPOINT_SERVER_CONTRACT");n+=got}
+                if(n>8192)throw IOException("CHECKPOINT_SERVER_CONTRACT")
+                b.copyOf(n)
+            }
+            try{uploadedIndexes(JSONObject(String(raw,Charsets.UTF_8)),r.expires,r.count)}finally{raw.fill(0)}
+        }finally{connection.disconnect()}
+    }
+    private fun finishCheckpoint(store:NativeTransferCheckpointStore,owner:String,r:NativeTransferCheckpointStore.Record,
+        allowed:()->Boolean,progress:(Int,Int)->Unit):Result{
+        if(r.finalizing)return Result(null,"上次最终提交结果未确认；不会自动重放。请先核对账号文件空间。")
+        val canContinue={allowed()&&System.currentTimeMillis()<r.expires}
+        if(!canContinue())return Result(null,"传输已过期或授权已失效；请核对文件空间并清理本机暂存。")
+        var finalizing=false
+        try{
+            for(i in 0 until r.count){if(!canContinue())throw IOException("CANCELLED");store.readPacket(owner,r,i).fill(0)}
+            store.readPacket(owner,r,13).fill(0)
+            val uploaded=NativeTransferChunkRetry.run(canContinue){queryUploaded(r)}
+            var done=uploaded.size
+            progress(done,r.count)
+            for(i in 0 until r.count){
+                if(i in uploaded)continue
+                if(!canContinue())throw IOException("CANCELLED")
+                val packet=store.readPacket(owner,r,i)
+                try{
+                    NativeTransferChunkRetry.run(canContinue){
+                        val status=http(r.id,"chunks/$i","POST",r.token,packet)
+                        if(status !in 200..299)throw NativeTransferChunkRetry.HttpFailure(status)
+                    }
+                }finally{packet.fill(0)}
+                progress(++done,r.count)
+            }
+            val manifest=store.readPacket(owner,r,13)
+            try{
+                if(!canContinue())throw IOException("CANCELLED")
+                store.seal(owner,r.copy(finalizing=true));finalizing=true
+                if(http(r.id,"complete","POST",r.token,manifest) !in 200..299)throw IOException("COMPLETE_FAILED")
+            }finally{manifest.fill(0)}
+            val cleaned=store.clear(owner)
+            if(!allowed())return Result(null,"传输已完成，但授权已切换；链接不再显示。")
+            return Result("$ORIGIN/?large-drop="+r.id+"#v=2&k="+b64(r.key),
+                if(cleaned)"文件已加密上传并确认就绪。" else "上传完成；本机暂存清理失败，请手动清理。")
+        }catch(_:Exception){
+            return Result(null,if(finalizing)"最终提交结果未确认；不会自动重试或删除，请核对账号文件空间。"
+                else "上传暂停，已保留加密暂存；重新授权后可主动继续，不重新创建传输。")
+        }
+    }
+    fun resume(store:NativeTransferCheckpointStore,owner:String,verifyOwner:(NativeTransferCheckpointStore.Record)->Boolean,
+        allowed:()->Boolean,progress:(Int,Int)->Unit):Result{
+        if(!allowed())return Result(null,"设备授权已失效。")
+        val r=store.load(owner)?:return Result(null,"没有完整可恢复的暂存，或暂存无法解密。可主动清理本机暂存。")
+        try{
+            if(!allowed()||!verifyOwner(r)||!allowed())return Result(null,"服务端未确认此传输属于当前设备账号；未发送任何分片。")
+            return finishCheckpoint(store,owner,r,allowed,progress)
+        }finally{r.wipe()}
+    }
     internal fun total(files:List<Source>):Long? {
         if(files.isEmpty()||files.size>10||files.any{it.size !in 1..MAX})return null
         return files.sumOf{it.size}.takeIf{it in 1..MAX}
     }
     fun upload(files:List<Source>,ttl:Int,downloads:Int,password:String,totp:String,
-        create:(JSONObject)->NativeDeviceClient.Response,allowed:()->Boolean,progress:(Int,Int)->Unit):Result {
+        create:(JSONObject)->NativeDeviceClient.Response,allowed:()->Boolean,progress:(Int,Int)->Unit,
+        store:NativeTransferCheckpointStore,owner:String):Result {
         val total=total(files)?:return Result(null,"请选择大小已知且合计不超过100 MiB的文件。")
         if(ttl !in listOf(5,10,20,30,60)||downloads !in 1..10||!allowed())return Result(null,"传输参数无效或已取消。")
+        if(!store.begin(owner))return Result(null,"已有本机加密暂存，请先继续或清理；未重新创建传输。")
         val key=randomBytes(32);val token=b64(randomBytes(32));val count=((total+CHUNK-1)/CHUNK).toInt()
-        var id:String?=null;var finalizing=false
+        var id:String?=null;var sealed=false
         var input:InputStream?=null
         var fileIndex=0;var left=files.first().size
         try{
@@ -119,6 +200,7 @@ internal object NativeLargeDropUploader {
                 expires<=System.currentTimeMillis())throw IOException("TRANSFER_CREATE_RESPONSE")
             val canContinue={allowed()&&System.currentTimeMillis()<expires}
             val hashes=JSONArray()
+            val cipherHashes=mutableListOf<String>()
             for(index in 0 until count){
                 if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
                 val size=minOf(CHUNK.toLong(),total-index.toLong()*CHUNK).toInt()
@@ -143,13 +225,7 @@ internal object NativeLargeDropUploader {
                     val packet=encrypt(plain,transferId,key,"chunk",index,count)
                     try{
                         if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
-                        // Encryption happens once; retries reuse the same index and ciphertext.
-                        NativeTransferChunkRetry.run(canContinue){
-                            val status=http(transferId,"chunks/$index","POST",token,packet)
-                            if(status !in 200..299)throw NativeTransferChunkRetry.HttpFailure(status)
-                        }
-                        if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
-                        progress(index+1,count)
+                        cipherHashes.add(store.writePacket(owner,index,packet))
                     }finally{packet.fill(0)}
                 }finally{plain.fill(0)}
             }
@@ -162,16 +238,15 @@ internal object NativeLargeDropUploader {
             else manifest.put("files",entries)
             val bytes=manifest.toString().toByteArray(Charsets.UTF_8)
             val packet=try{encrypt(bytes,transferId,key,"manifest")}finally{bytes.fill(0)}
-            try{
+            val record=try{
                 if(!canContinue())throw IOException("CANCELLED_OR_EXPIRED")
-                finalizing=true
-                if(http(transferId,"complete","POST",token,packet) !in 200..299)throw IOException("COMPLETE_FAILED")
+                NativeTransferCheckpointStore.Record(transferId,token,key,expires,total,cipherHashes.toList(),store.writePacket(owner,13,packet))
             }finally{packet.fill(0)}
-            if(!allowed())return Result(null,"传输已提交但授权已切换，链接未保留。请从账号文件空间管理。")
-            return Result("$ORIGIN/?large-drop=$transferId#v=2&k="+b64(key),"文件已加密上传并确认就绪。")
+            store.seal(owner,record);sealed=true
+            return finishCheckpoint(store,owner,record,allowed,progress)
         }catch(_:Exception){
-            if(!finalizing)id?.let{try{http(it,"","DELETE",token)}catch(_:Exception){}}
-            return Result(null,if(finalizing)"完成状态未确认；不会自动重试或删除，请核对账号文件空间。" else "上传失败或已取消；已尝试清理未完成传输，剩余额度以服务器为准。")
-        }finally{try{input?.close()}catch(_:Exception){};key.fill(0)}
+            if(!sealed)id?.let{try{http(it,"","DELETE",token)}catch(_:Exception){}}
+            return Result(null,if(sealed)"加密暂存已保存，可主动继续。" else "暂存未完成；已尝试清理服务器未完成传输，额度以服务器为准。")
+        }finally{try{input?.close()}catch(_:Exception){};key.fill(0);if(!sealed)store.clear(owner)}
     }
 }
