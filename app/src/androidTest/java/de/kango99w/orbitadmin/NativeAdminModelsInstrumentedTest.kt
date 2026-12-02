@@ -75,4 +75,18 @@ class NativeAdminModelsInstrumentedTest {
         assertEquals(1,rows.size)
         assertEquals("valid@example.com",rows[0].sender)
     }
+
+    @Test fun sourceClassificationKeepsServerMetadataAndRejectsMalformedConfidence() {
+        val id="11111111-1111-4111-8111-111111111111"
+        val row=JSONObject().put("id",id).put("category_override",JSONObject.NULL)
+            .put("mail_intent",JSONObject().put("platform_label","Example").put("purpose_label","Verification").put("category","verification").put("confidence",0.96))
+        val decoded=AdminNativeModels.messages(JSONObject().put("messages",org.json.JSONArray().put(row))).single()
+        assertEquals("Example",decoded.intent?.platform)
+        assertEquals(96,decoded.intent?.confidence)
+        assertEquals("",decoded.categoryOverride)
+        row.put("category_override","security")
+        assertEquals("security",AdminNativeModels.detail(JSONObject().put("message",row))?.categoryOverride)
+        row.getJSONObject("mail_intent").put("confidence",1.5)
+        assertNull(AdminNativeModels.detail(JSONObject().put("message",row))?.intent)
+    }
 }

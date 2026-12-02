@@ -4487,6 +4487,38 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Only selected, authenticated administrator fixed-mailbox messages may be recategorized. */
+    private fun changeAdminMailCategory(mailbox:AdminNativeMailbox,detail:AdminNativeDetail,category:String,onDone:(String)->Unit) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||activeSection!=MailSection.ADMIN||
+            !mailbox.privateMailbox||adminSelectedMailbox?.id!=mailbox.id||adminSelectedMailbox?.privateMailbox!=true||
+            adminSelectedMessage?.id!=detail.id||adminSelectedMessageId!=detail.id||adminBusy||
+            !AdminNativeModels.validId(detail.id)||(category.isNotEmpty()&&category !in AdminNativeModels.categories))return
+        val epoch=nativeAdminClient.requestEpoch()
+        val generation=adminDetailReadGeneration.get()
+        adminBusy=true
+        adminReadIo.execute {
+            val body=JSONObject().put("category_override",if(category.isEmpty()) JSONObject.NULL else category)
+            val reply=nativeAdminClient.patch("/api/admin/pieterj-mail/messages/"+detail.id,body,epoch)
+            val value=reply.value
+            val actual=if(value?.isNull("category_override")==true)"" else value?.optString("category_override")
+            val ok=reply.status==200&&value?.optBoolean("updated")==true&&value.optString("id")==detail.id&&
+                value.has("category_override")&&actual==category
+            runOnUiThread {
+                if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||epoch!=nativeAdminClient.requestEpoch())return@runOnUiThread
+                adminBusy=false
+                if(reply.status==401){adminAuthenticated=false;adminDetailCache.clear();adminSelectedMessage=null;adminSelectedMessageId=null;adminError="管理员会话已过期";return@runOnUiThread}
+                if(adminDetailReadGeneration.get()!=generation||adminSelectedMailbox?.id!=mailbox.id||adminSelectedMessageId!=detail.id)return@runOnUiThread
+                if(ok) {
+                    val updated=detail.copy(categoryOverride=category)
+                    adminSelectedMessage=updated
+                    adminDetailCache[adminDetailKey(mailbox,detail.id)]=SystemClock.elapsedRealtime() to updated
+                    adminMessages=adminMessages.map{if(it.id==detail.id)it.copy(categoryOverride=category) else it}
+                }
+                onDone(if(ok)"服务器已确认分类" else "分类未保存（HTTP "+reply.status+"）")
+            }
+        }
+    }
+
     private fun openNativeAdminMessage(id: String) {
         val mailbox = adminSelectedMailbox ?: return
         if (!unlocked || !adminAuthenticated || !adminMessagesLoaded || adminInboxLoading ||
@@ -6114,7 +6146,20 @@ class MainActivity : FragmentActivity() {
                         Text("发件人：${detail.sender}",
                             style=MaterialTheme.typography.bodyMedium)
                         detail.intent?.let { Text("自动来源："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
-                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+detail.categoryOverride,style=MaterialTheme.typography.labelSmall)
+                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
+                        if(selected.privateMailbox) {
+                            var categoryMenu by remember(detail.id){mutableStateOf(false)}
+                            var categoryNotice by remember(detail.id){mutableStateOf("")}
+                            Box {
+                                TextButton(enabled=!adminBusy,onClick={categoryMenu=true}){Text("调整邮件分类 ▾")}
+                                DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
+                                    (listOf("" to "恢复自动分类")+AdminNativeModels.categories.toList()).forEach{(key,label)->
+                                        DropdownMenuItem(text={Text(label)},onClick={categoryMenu=false;changeAdminMailCategory(selected,detail,key){categoryNotice=it}})
+                                    }
+                                }
+                            }
+                            if(categoryNotice.isNotBlank())Text(categoryNotice,style=MaterialTheme.typography.labelSmall)
+                        }
                         val senderContact=PrivateContactPolicy.fromSender(detail.sender)
                         val contactOwner=privateDraftScope()
                         var saveSender by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf(false)}
@@ -6249,7 +6294,7 @@ class MainActivity : FragmentActivity() {
                                 onOpen={openNativeAdminMessage(item.id)},
                                 avatar={MailAvatar(item.sender,42)})
                             item.intent?.let { Text(it.label(),modifier=Modifier.padding(horizontal=12.dp,vertical=2.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary) }
-                            if(item.categoryOverride.isNotBlank()) Text("人工分类："+item.categoryOverride,modifier=Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                            if(item.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[item.categoryOverride].orEmpty(),modifier=Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
                             }
                         }
                     }

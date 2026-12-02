@@ -47,6 +47,8 @@ data class AdminNativeDetail(
 
 /** Decode only bounded, server-authorized DTOs, never render HTML as WebView. */
 object AdminNativeModels {
+    val categories=linkedMapOf("verification" to "验证码","security" to "安全通知","billing" to "账单","account" to "账户","social" to "社交","marketing" to "营销","system" to "系统","other" to "其他")
+    fun categoryOverride(o:JSONObject):String=if(o.isNull("category_override"))"" else o.optString("category_override").takeIf { it in categories }.orEmpty()
     private val safeId = Regex("^[A-Za-z0-9-]{8,64}$")
 
     // Html.fromHtml with no ImageGetter only extracts inert text; it does not
@@ -101,7 +103,7 @@ object AdminNativeModels {
             if (!validId(id)) return@mapNotNull null
             AdminNativeMessage(id, o.optString("sender").take(180),
                 o.optString("subject").take(300),
-                o.optLong("received_at"), o.optBoolean("is_read"),intent(o.optJSONObject("mail_intent")),o.optString("category_override").take(32))
+                o.optLong("received_at"), o.optBoolean("is_read"),intent(o.optJSONObject("mail_intent")),categoryOverride(o))
         }
     }
 
@@ -123,7 +125,7 @@ object AdminNativeModels {
             o.optString("possible_code").take(32),
             o.optLong("received_at"),
             safeHtml,
-            links,intent(o.optJSONObject("mail_intent")),o.optString("category_override").take(32)
+            links,intent(o.optJSONObject("mail_intent")),categoryOverride(o)
         )
     }
 }

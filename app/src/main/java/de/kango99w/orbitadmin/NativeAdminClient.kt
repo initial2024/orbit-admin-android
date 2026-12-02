@@ -104,7 +104,7 @@ class NativeAdminClient(context: Context) {
                 "POST" -> path in POST_PATHS || ORDINARY_RENEW.matches(path) ||
                     REGISTERED_REVIVE.matches(path) ||
                     TRUSTED_REVOKE.matches(path)
-                "PATCH" -> PRIVATE_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path)
+                "PATCH" -> PRIVATE_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path) || PRIVATE_MESSAGE.matches(path)
                 "DELETE" -> PRIVATE_MAILBOX.matches(path) || ORDINARY_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path)
                 else -> false
             }

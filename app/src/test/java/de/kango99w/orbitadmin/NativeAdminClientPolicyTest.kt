@@ -128,4 +128,11 @@ class NativeAdminClientPolicyTest {
         }
         assertFalse(NativeAdminClient.allows("DELETE","/api/admin/external-emails/"+id))
     }
+
+    @Test fun categoryMutationOnlyUsesExistingPrivateMessageEndpoint() {
+        val id="11111111-1111-4111-8111-111111111111"
+        assertTrue(NativeAdminClient.allows("PATCH","/api/admin/pieterj-mail/messages/"+id))
+        assertFalse(NativeAdminClient.allows("PATCH","/api/admin/ordinary-inbox/mailboxes/"+id+"/messages/"+id))
+        assertFalse(NativeAdminClient.allows("PATCH","/api/admin/pieterj-mail/messages/"+id+"/all"))
+    }
 }
