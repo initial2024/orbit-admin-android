@@ -73,7 +73,7 @@ class NativeRegistrationControlContractTest {
   assertTrue(pane.contains("adminPasskeyCapability?.registration==true&&!adminPasskeyBusy"))
   assertTrue(pane.contains("登记暂不可用"))
   assertTrue(pane.contains("#admin-screen=orbit-passkey-panel"))
-  assertTrue(ui.contains("if(pane==\"security\") probeNativeAdminPasskeys(force=force)"))
+  assertTrue(ui.contains("if(pane==\"security\"||pane==\"registration\") probeNativeAdminPasskeys(force=true)"))
  }
 
  @Test fun nativeRegistrationStepUpNeverUsesLoginOrPasswordShortcut() {
@@ -87,5 +87,15 @@ class NativeRegistrationControlContractTest {
   assertTrue(action.contains("result.optInt(\"revision\")==revision+1"))
   assertFalse(action.contains("current_password"))
   assertTrue(ui.contains("if(passwordFallback){"))
+ }
+
+ @Test fun registrationPolicyRequiresActualEnrollmentNotPublicCapability() {
+  val ui=source("MainActivity.kt")
+  val client=source("NativeAdminClient.kt")
+  assertTrue(client.contains("/api/admin/passkeys/enrollment-status"))
+  assertTrue(ui.contains("adminPasskeyEnrollment?.policyReady==true"))
+  assertTrue(ui.contains("服务器尚无已登记通行密钥"))
+  assertTrue(ui.contains("系统凭证已创建，正在等待服务器登记验证"))
+  assertTrue(ui.contains("adminPasskeyEnrollment=null"))
  }
 }
