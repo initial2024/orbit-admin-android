@@ -255,11 +255,24 @@ class NativeDeviceClient(context: Context) {
         return signedJsonMutation("/api/account/native-device/transfers/delete",JSONObject().put("id",id))
     }
 
-    private fun signedJsonMutation(path:String,payload:JSONObject):Response {
+    fun deleteMail(kind:String,mailbox:String,message:String?,password:String,totp:String,device:String):Response {
+        val safe=Regex("^[A-Za-z0-9_-]{1,128}$")
+        if(kind !in setOf("mailbox","message")||!safe.matches(mailbox)||
+            (kind=="message"&&(message==null||!safe.matches(message)))||
+            (kind=="mailbox"&&message!=null))return Response(400,null,"NATIVE_MAIL_DELETE_INPUT")
+        val payload=JSONObject().put("kind",kind).put("mailbox_id",mailbox)
+            .put("current_password",password).put("totp_code",totp)
+        if(message!=null)payload.put("message_id",message)
+        return try{signedJsonMutation("/api/account/native-device/mail/delete",payload,device)}
+        finally{payload.remove("current_password");payload.remove("totp_code")}
+    }
+
+    private fun signedJsonMutation(path:String,payload:JSONObject,expectedDevice:String?=null):Response {
         check(Looper.myLooper()!=Looper.getMainLooper())
         if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
-            "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete"))return Response(400,null,"NATIVE_PATH_INVALID")
+            "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete","/api/account/native-device/mail/delete"))return Response(400,null,"NATIVE_PATH_INVALID")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
+        if(expectedDevice!=null&&id!=expectedDevice)return Response(401,null,"NATIVE_DEVICE_CHANGED")
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty() || bytes.size > 4800) return Response(400, null, "PUSH_BODY_TOO_LARGE")
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -304,7 +317,7 @@ class NativeDeviceClient(context: Context) {
             }
             Response(code, result, if (code in 200..299) null else result?.optString("error", "HTTP_$code"))
         } catch (_: Exception) {
-            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
+            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else if(path.endsWith("/mail/delete")) "NATIVE_MAIL_DELETE_UNCONFIRMED" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
             bytes.fill(0)
             connection?.disconnect()
