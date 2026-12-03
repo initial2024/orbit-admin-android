@@ -98,4 +98,34 @@ class NativeRegistrationControlContractTest {
   assertTrue(ui.contains("系统凭证已创建，正在等待服务器登记验证"))
   assertTrue(ui.contains("adminPasskeyEnrollment=null"))
  }
+
+ @Test fun browserFallbackDoesNotSubmitNativeDraftOrTransferSession(){
+  val ui=source("MainActivity.kt")
+  val pane=ui.substringAfter("private fun NativeRegistrationControlContent()").substringBefore("private fun NativeAdminManagementContent()")
+  assertTrue(pane.contains("https://inbox.kango99w.de/admin/#admin-screen=admin-registration-panel"))
+  assertTrue(pane.contains("不会自动提交本页草稿"))
+  val settings=ui.substringAfter("private fun openAdminCredentialProviderSettings()").substringBefore("private fun openAdvancedAdminWebsite(")
+  assertTrue(settings.contains("android.settings.CREDENTIAL_PROVIDER"))
+  assertTrue(settings.contains("Settings.ACTION_SETTINGS"))
+  assertFalse(settings.contains("putExtra"))
+  val browser=ui.substringAfter("private fun openAdvancedAdminWebsite(").substringBefore("private fun navigateTo(")
+  assertTrue(browser.contains("AdminUrlPolicy.isTrustedMainFrame"))
+  assertTrue(browser.contains("Intent.ACTION_VIEW"))
+  assertFalse(browser.contains("CookieManager"))
+ }
+
+ @Test fun credentialActionsAreMutuallyExclusiveAndPolicyRequiresForeground(){
+  val ui=source("MainActivity.kt")
+  val choose=ui.substringAfter("private fun chooseAdminSystemCredential()").substringBefore("private fun saveVerifiedAdminPasswordToSystem()")
+  val login=ui.substringAfter("private fun submitAdminNativeLogin()").substringBefore("val username = adminSignInUsername")
+  val revoke=ui.substringAfter("private fun revokeNativeAdminPasskeys(").substringBefore("val generation=adminPasskeyGeneration.incrementAndGet()")
+  val policy=ui.substringAfter("private fun beginRegistrationPolicyPasskey(").substringBefore("private fun NativeRegistrationControlContent()")
+  assertTrue(choose.substringBefore("adminSystemCredentialBusy=true").contains("adminPasskeyBusy"))
+  assertTrue(login.contains("adminPasskeyBusy") && login.contains("adminSystemCredentialBusy"))
+  assertTrue(revoke.contains("adminPasskeyProbeBusy") && revoke.contains("adminSystemCredentialBusy"))
+  assertTrue(revoke.contains("payload.remove(\"current_password\")"))
+  assertTrue(policy.substringBefore("val epoch=").contains("adminSystemCredentialBusy"))
+  assertTrue(policy.indexOf("Lifecycle.State.RESUMED") in 0 until policy.indexOf("nativeAdminPasskeys.signIn(challenge)"))
+  assertTrue(ui.contains("服务器能力及 APK 签名已核验；本机凭证需实际验证"))
+ }
 }

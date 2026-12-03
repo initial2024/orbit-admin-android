@@ -78,4 +78,9 @@ class NativeAdminPasskeyCapabilityTest {
         assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_INTERRUPTED",true).contains("[PROVIDER_INTERRUPTED]"))
         assertFalse(NativeAdminPasskeyGateway.providerFeedback("private-untrusted-message",true).contains("private-untrusted-message"))
     }
+
+    @Test fun providerUnsupportedAndConfigurationAreIndependent(){
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_PROVIDER_CONFIGURATION_EXCEPTION",true).contains("[PROVIDER_CONFIG]"))
+        assertTrue(NativeAdminPasskeyGateway.providerFeedback("TYPE_UNSUPPORTED",true).contains("[PROVIDER_UNSUPPORTED]"))
+    }
 }
