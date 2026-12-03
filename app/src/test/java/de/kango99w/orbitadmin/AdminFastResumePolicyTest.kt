@@ -23,6 +23,30 @@ class AdminFastResumePolicyTest {
         assertFalse(AdminFastResumePolicy.allowed(now - 2_000L, now + 1_000L, now, false))
     }
 
+    @Test fun briefBackgroundReturnRevalidatesWithoutBiometricAndFailsClosed() {
+        val base = sequenceOf(
+            File("src/main/java/de/kango99w/orbitadmin/MainActivity.kt"),
+            File("app/src/main/java/de/kango99w/orbitadmin/MainActivity.kt")
+        ).first(File::isFile).readText()
+        val resume = base.substringAfter("override fun onResume()")
+            .substringBefore("override fun onWindowFocusChanged")
+        val stop = base.substringAfter("override fun onStop()")
+            .substringBefore("private fun showMailNotification()")
+        assertTrue(resume.contains("AdminFastResumePolicy.allowed("))
+        assertTrue(resume.contains("if (!safe) lock()"))
+        assertTrue(resume.contains("clearAdminBriefAway()"))
+        assertTrue(resume.contains("adminAuthenticated = false"))
+        assertTrue(resume.contains("adminSessionUnknown = true"))
+        assertTrue(resume.contains("refreshNativeAdmin()"))
+        assertFalse(resume.contains("adminAuthenticated = true"))
+        assertTrue(stop.contains("if (adminBriefAwayAtMs == 0L)"))
+        assertTrue(stop.contains("adminBriefAwayHandler.postDelayed"))
+        assertTrue(base.contains("Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()"))
+        assertTrue(base.contains("private fun lock() {\n        clearAdminBriefAway()"))
+        assertTrue(base.contains("override fun onDestroy() {\n        clearAdminBriefAway()"))
+        assertFalse(base.contains("putLong(\"adminBriefAway"))
+    }
+
     @Test fun fastResumeIsMemoryOnlyAndDoesNotSkipBackendAuthorization() {
         val base = sequenceOf(
             File("src/main/java/de/kango99w/orbitadmin/MainActivity.kt"),
