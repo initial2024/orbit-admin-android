@@ -7596,8 +7596,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
-        nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         clearAdminBriefAway()
+        nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
