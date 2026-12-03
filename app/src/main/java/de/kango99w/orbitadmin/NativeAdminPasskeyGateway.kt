@@ -46,18 +46,26 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
         fun providerFeedback(type:String,registration:Boolean):String {
             val category=type.substringAfterLast('/').substringAfterLast('.').uppercase(java.util.Locale.ROOT)
             return when {
-                category.contains("USER_CANCELED")||category.contains("CANCELLATION") -> "系统凭证操作已取消，可手动重新发起。"
+                category.contains("USER_CANCELED")||category.contains("CANCELLATION") -> "系统凭证操作已取消 [PROVIDER_CANCEL]。如未主动取消，请检查默认密码管理器；也可在系统浏览器登记。"
+                category.contains("INVALID_STATE") -> "系统报告凭证状态冲突 [PROVIDER_STATE]；请核对已保存的此域名通行密钥。"
+                category.contains("NO_CREATE_OPTION") -> "系统没有可用的凭证创建选项 [PROVIDER_NO_OPTION]；请检查默认密码管理器。"
                 category.contains("NO_CREDENTIAL") -> "系统没有找到匹配此邮箱域名的通行密钥；请使用密码＋2FA 登录后登记。"
                 category.contains("SECURITY_ERROR") -> "系统拒绝凭证安全关联；请核对原签名、邮箱域名关联及系统凭证服务。"
-                category.contains("NOT_ALLOWED") -> "系统未允许本次通行密钥操作，可能已取消或超时。"
+                category.contains("NOT_ALLOWED") -> "系统未允许本次通行密钥操作 [PROVIDER_NOT_ALLOWED]，可能已取消或超时。"
                 category.contains("PROVIDER_CONFIGURATION")||category.contains("UNSUPPORTED") -> "系统凭证提供方未配置或不支持当前操作；密码＋2FA 仍可使用。"
-                category.contains("INTERRUPTED") -> "系统凭证操作已中断，可手动重新发起。"
+                category.contains("INTERRUPTED") -> "系统凭证操作已中断 [PROVIDER_INTERRUPTED]，可手动重新发起。"
                 else -> if(registration)"通行密钥尚未注册；原有管理员登录不受影响。" else "未完成通行密钥验证；可继续使用原管理员登录。"
             }
         }
         fun serverFeedback(status:Int,code:String):String = when(code){
             "PASSKEY_CHALLENGE_EXPIRED_OR_CHANGED" -> "本次登记挑战已失效或会话变化；请返回安全中心重新发起。"
             "PASSKEY_CLIENT_DATA_REJECTED" -> "服务器拒绝凭证来源或挑战；请核对本机凭证服务。"
+            "PASSKEY_CREDENTIAL_ID_REJECTED" -> "凭证编号格式不匹配 [ID]；请检查系统凭证提供方。"
+            "PASSKEY_CLIENT_DATA_ENCODING" -> "系统凭证返回的数据编码不符合协议 [ENCODING]。"
+            "PASSKEY_CLIENT_DATA_TYPE" -> "系统凭证操作类型不匹配 [TYPE]。"
+            "PASSKEY_CLIENT_DATA_CHALLENGE" -> "系统凭证返回的挑战与本次请求不一致 [CHALLENGE]。"
+            "PASSKEY_CLIENT_DATA_ORIGIN" -> "系统凭证来源与已批准 APK 签名不一致 [ORIGIN]；请使用系统浏览器登记，勿卸载应用。"
+            "PASSKEY_CLIENT_DATA_CROSS_ORIGIN" -> "系统凭证包含不允许的跨来源上下文 [CROSS_ORIGIN]。"
             "PASSKEY_STORAGE_UNCONFIRMED" -> "系统可能已创建凭证，但服务器未确认登记；请检查登记状态。"
             "PASSKEY_NONE" -> "此管理员尚无可用通行密钥；请先使用密码＋2FA 登录并登记。"
             "PASSKEY_VERIFIER_NOT_READY" -> "服务端通行密钥验证尚未启用。"
@@ -86,7 +94,7 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
             if(pending===signal){
                 pending=null;timeout=null
                 signal.cancel()
-                done(null,"系统通行密钥操作超时，请手动重新发起。")
+                done(null,"应用等待系统凭证超时 [APP_TIMEOUT]，请手动重新发起。")
             }
         }
         timeout=task
@@ -159,7 +167,32 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
         }
     }
 
+    private fun installedOrigin():String?=try {
+        activity.packageManager.getPackageInfo(activity.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()?.let {
+            "android:apk-key-hash:"+java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(MessageDigest.getInstance("SHA-256").digest(it))
+        }
+    }catch(_:Exception){null}
+
+    private fun verifiedProviderResponse(response:JSONObject?,challenge:Challenge,registration:Boolean,
+        finish:(JSONObject?,String?)->Unit) {
+        val origin=installedOrigin()
+        if(response==null||origin==null){finish(null,"系统凭证响应或应用签名无法核验。");return}
+        val normalized=NativePasskeyResponseCodec.normalize(response,challenge.requestJson,registration,origin)
+        val value=normalized.value
+        if(value==null)finish(null,serverFeedback(400,normalized.error.orEmpty()))
+        else finish(JSONObject().put("request_id",challenge.id).put("credential",value),null)
+    }
+
     fun signIn(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
+        if(!activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+            activity.isFinishing || activity.isDestroyed){
+            done(null,"应用已不在前台 [APP_NOT_RESUMED]；请返回邮箱后手动重新发起。")
+            return
+        }
+        if(pending!=null){done(null,"已有系统凭证操作 [APP_BUSY]；请完成或取消后再试。");return}
+        val started=android.os.SystemClock.elapsedRealtime()
         val signal=startSignal(done)
         val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
         try { manager.getCredentialAsync(
@@ -179,18 +212,23 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         JSONObject(credential.authenticationResponseJson)
                     } catch (_:Exception) { null }
-                    if(response==null) finish(null,"通行密钥响应格式不正确。")
-                    else finish(JSONObject().put("request_id",challenge.id)
-                        .put("credential",response),null)
+                    verifiedProviderResponse(response,challenge,false,finish)
                 }
                 override fun onError(e:GetCredentialException) {
-                    finish(null,providerFeedback(e.type,false))
+                    finish(null,providerFeedback(e.type,false)+"（"+(android.os.SystemClock.elapsedRealtime()-started).coerceIn(0,120_000)+" ms）")
                 }
             }
         ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }
     }
 
     fun register(challenge:Challenge,done:(JSONObject?,String?)->Unit) {
+        if(!activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+            activity.isFinishing || activity.isDestroyed){
+            done(null,"应用已不在前台 [APP_NOT_RESUMED]；请返回邮箱后手动重新发起。")
+            return
+        }
+        if(pending!=null){done(null,"已有系统凭证操作 [APP_BUSY]；请完成或取消后再试。");return}
+        val started=android.os.SystemClock.elapsedRealtime()
         val signal=startSignal(done)
         val finish:(JSONObject?,String?)->Unit={value,error->complete(signal,done,value,error)}
         try { manager.createCredentialAsync(
@@ -204,12 +242,10 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                     val response=try {
                         credential?.registrationResponseJson?.let { JSONObject(it) }
                     } catch (_:Exception) { null }
-                    if(response==null) finish(null,"通行密钥注册响应格式不正确。")
-                    else finish(JSONObject().put("request_id",challenge.id)
-                        .put("credential",response),null)
+                    verifiedProviderResponse(response,challenge,true,finish)
                 }
                 override fun onError(e:CreateCredentialException) {
-                    finish(null,providerFeedback(e.type,true))
+                    finish(null,providerFeedback(e.type,true)+"（"+(android.os.SystemClock.elapsedRealtime()-started).coerceIn(0,120_000)+" ms）")
                 }
             }
         ) } catch (_: Exception) { finish(null,"系统通行密钥服务暂不可用；原登录方式仍可使用。") }

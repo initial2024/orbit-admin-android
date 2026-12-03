@@ -4183,7 +4183,8 @@ class MainActivity : FragmentActivity() {
         val enabled=if(registration)adminPasskeyCapability?.registration==true
             else adminPasskeyCapability?.signIn==true
         if(!enabled || !unlocked || workspace!=MailWorkspace.ADMIN ||
-            adminPasskeyProbeBusy || adminPasskeyBusy || adminBusy || (registration!=adminAuthenticated)){
+            adminPasskeyProbeBusy || adminPasskeyBusy || adminBusy || adminSystemCredentialBusy ||
+            activeSection!=MailSection.ADMIN || (registration!=adminAuthenticated)){
             reauth.remove("current_password");reauth.remove("current_totp")
             return
         }
@@ -4218,9 +4219,16 @@ class MainActivity : FragmentActivity() {
                     adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(response.status,response.value?.optString("error").orEmpty())
                     return@runOnUiThread
                 }
+                if(activeSection!=MailSection.ADMIN || (registration && adminPane!="security") ||
+                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+                    adminPasskeyBusy=false
+                    adminPasskeyNotice="页面或前台状态已变化 [APP_NOT_RESUMED]；请手动重新发起。"
+                    return@runOnUiThread
+                }
+                adminPasskeyNotice="正在打开系统凭证选择器…"
                 adminPasskeySheetAtMs=SystemClock.elapsedRealtime()
                 val callback:(JSONObject?,String?)->Unit={ credential,error ->
-                    adminPasskeySheetAtMs=0L
+                    if(adminPasskeyGeneration.get()==generation)adminPasskeySheetAtMs=0L
                     if(!unlocked || workspace!=MailWorkspace.ADMIN ||
                         adminPasskeyGeneration.get()!=generation) {
                         // A superseded callback cannot mutate the next ceremony.
@@ -4230,7 +4238,10 @@ class MainActivity : FragmentActivity() {
                     } else if(credential==null) {
                         adminPasskeyBusy=false
                         if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
-                        else adminPasskeyNotice=error ?: "通行密钥未完成。"
+                        else {
+                            adminPasskeyNotice=error ?: "通行密钥未完成。"
+                            if(registration)probeNativeAdminPasskeys(force=true)
+                        }
                     } else {
                         if(registration)adminPasskeyNotice="系统凭证已创建，正在等待服务器登记验证…"
                         adminReadIo.execute {
