@@ -26,8 +26,8 @@ android {
         applicationId = "de.kango99w.orbitadmin"
         minSdk = 30
         targetSdk = 35
-        versionCode = 58
-        versionName = "0.9.41"
+        versionCode = 59
+        versionName = "0.9.42"
         // AVENQIR browser-only is the default; this does not affect Orbit Mail credentials.
         buildConfigField("boolean", "AVENQIR_NATIVE_PASSKEY_ENABLED",
             (providers.gradleProperty("orbit.avenqirNativePasskey").orNull == "true").toString())

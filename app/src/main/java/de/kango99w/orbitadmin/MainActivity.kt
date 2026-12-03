@@ -9,6 +9,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.os.Build
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.ClipData
@@ -389,6 +394,7 @@ class MainActivity : FragmentActivity() {
     private var adminCreateLookupReady by mutableStateOf(false)
     private var adminCreateLookupBusy by mutableStateOf(false)
     private var adminCreateLookupNotice by mutableStateOf("")
+    private var adminCreateFailure by mutableStateOf("")
     private val adminCreateLookupGeneration = AtomicLong(0)
     // Private mail is a separate sender service with a separate mail_session.
     private val privateMailClient by lazy { NativePrivateMailClient() }
@@ -695,6 +701,25 @@ class MainActivity : FragmentActivity() {
     // proof of admin login. They merely allow a brief biometric-only return.
     private var adminLastServerVerifiedAtMs = 0L
     private var adminFastResumeBackgroundAtMs = 0L
+    // Same-process, bounded, non-persistent grace. FLAG_SECURE hides recent-task
+    // previews; a screen-off event always invalidates the grace immediately.
+    private var adminBriefAwayAtMs = 0L
+    private val adminBriefAwayHandler = Handler(Looper.getMainLooper())
+    private val adminBriefAwayExpiry = Runnable {
+        if (adminBriefAwayAtMs != 0L) lock()
+    }
+    private val adminScreenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()
+        }
+    }
+    private fun clearAdminBriefAway() {
+        adminBriefAwayAtMs = 0L
+        adminBriefAwayHandler.removeCallbacks(adminBriefAwayExpiry)
+    }
+    private fun adminDeviceAvailable(): Boolean =
+        !(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked &&
+            (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
     // Presentation-only; does not affect ordinary/admin authentication or browser sessions.
     private var workspaceSwitcherExpanded by mutableStateOf(false)
     private val glyphClient by lazy { NativeGlyphClient() }
@@ -1016,6 +1041,8 @@ class MainActivity : FragmentActivity() {
         initialUnlockPending = savedInstanceState == null
         resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ContextCompat.registerReceiver(this, adminScreenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createNotificationChannel()
         avenqirAutoCheck = avenqirStatusPrefs.getBoolean("enabled", false)
         appearanceMode=OrbitAppearanceMode.parse(
@@ -4703,8 +4730,9 @@ class MainActivity : FragmentActivity() {
     private fun adminCreateExactAddress():String? {
         val local=adminCreateLocal.trim()
         val domain=adminCreateDomain.trim().lowercase(java.util.Locale.ROOT)
-        if(local.isEmpty() ||
-            !local.matches(Regex("^[a-zA-Z0-9._-]{1,64}$")) || domain.isBlank())
+        val valid=if(adminCreatePrivate) AdminPrivatePrefixPolicy.valid(local)
+            else local.matches(Regex("^[a-zA-Z0-9._-]{1,64}$"))
+        if(local.isEmpty() || !valid || domain.isBlank())
             return null
         return (local+"@"+domain).lowercase(java.util.Locale.ROOT)
     }
@@ -4751,15 +4779,17 @@ class MainActivity : FragmentActivity() {
         val domain = adminCreateDomain.trim().lowercase(java.util.Locale.ROOT)
         val allowed = if (adminCreatePrivate) adminPrivateDomainOptions
             else adminOrdinaryDomainOptions
-        if (!local.matches(Regex("^[a-zA-Z0-9._-]{0,64}$")) ||
-            allowed.none { it.domain == domain }) {
-            adminError = "邮箱前缀或域名格式无效。"
+        val valid=if(adminCreatePrivate) AdminPrivatePrefixPolicy.valid(local)
+            else local.matches(Regex("^[a-zA-Z0-9._-]{0,64}$"))
+        if (!valid || allowed.none { it.domain == domain }) {
+            adminCreateFailure = "邮箱前缀或域名格式无效。"
             return
         }
         val generation = adminGeneration.incrementAndGet()
         val requestEpoch = nativeAdminClient.requestEpoch()
         adminBusy = true
         adminError = ""
+        adminCreateFailure = ""
         val privateMailbox = adminCreatePrivate
         val path = if (privateMailbox) "/api/admin/pieterj-mail/mailboxes"
             else "/api/admin/ordinary-inbox/mailboxes"
@@ -4779,7 +4809,18 @@ class MainActivity : FragmentActivity() {
                     adminSelectedMessage = null
                     adminMessages = emptyList()
                     refreshNativeAdmin()
-                } else adminError = "管理员创建邮箱失败（HTTP ${response.status}；${response.error ?: "UNKNOWN"}）。"
+                } else {
+                    adminCreateFailure = if(privateMailbox) AdminPrivatePrefixPolicy.failure(response.status,response.error)
+                        else "管理员创建邮箱失败（HTTP ${response.status}；${response.error ?: "UNKNOWN"}）。"
+                    adminError=adminCreateFailure
+                    if(response.status==401) {
+                        adminAuthenticated=false
+                        adminLastServerVerifiedAtMs=0L
+                        adminFastResumeBackgroundAtMs=0L
+                        showAdminCreateDialog=false
+                        refreshNativeAdmin()
+                    }
+                }
             }
         }
     }
@@ -6559,6 +6600,7 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.titleMedium)
                     Button(enabled=!adminBusy,onClick={
                         adminCreateLocal=""
+                        adminCreateFailure=""
                         adminCreatePrivate=true
                         adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty()
                         adminCreateDomainQuery=""
@@ -6700,12 +6742,14 @@ class MainActivity : FragmentActivity() {
                     Text("选择用途", style=MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled=!adminBusy,onClick={
+                            adminCreateFailure=""
                             adminCreatePrivate=true
                             adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty()
                             adminCreateDomainQuery=""
                             adminCreateDomainExpanded=false
                         }) { Text(if(adminCreatePrivate) "✓ 固定邮箱" else "固定邮箱") }
                         OutlinedButton(enabled=!adminBusy,onClick={
+                            adminCreateFailure=""
                             adminCreatePrivate=false
                             adminCreateDomain=adminOrdinaryDomainOptions.firstOrNull()?.domain.orEmpty()
                             adminCreateDomainQuery=""
@@ -6717,8 +6761,10 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value=adminCreateLocal,
-                        onValueChange={adminCreateLocal=it.take(64)},
+                        onValueChange={adminCreateLocal=it.take(if(adminCreatePrivate)32 else 64);adminCreateFailure=""},
+                        isError=adminCreatePrivate&&!AdminPrivatePrefixPolicy.valid(adminCreateLocal),
                         label={Text("邮箱前缀（留空随机生成）")},
+                        supportingText={if(adminCreatePrivate) Text("1–2 位字母或数字（需服务器启用）；3–32 位沿用原规则。保留字不可用。")},
                         singleLine=true,modifier=Modifier.fillMaxWidth())
                     Text("选择邮箱域名 · ${options.size} 个",
                         style=MaterialTheme.typography.labelMedium)
@@ -6758,6 +6804,7 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onClick={
                                         adminCreateDomain=option.domain
+                                        adminCreateFailure=""
                                         adminCreateDomainExpanded=false
                                         adminCreateDomainQuery=""
                                     }
@@ -6783,6 +6830,8 @@ class MainActivity : FragmentActivity() {
                                     "不能绕过原有保留及容量检查。")
                         }
                     }
+                    if(adminCreateFailure.isNotBlank()) Text(adminCreateFailure,
+                        color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     if(adminCreateLookupNotice.isNotBlank())
                         Text(adminCreateLookupNotice,
                             color=MaterialTheme.colorScheme.error,
@@ -6804,6 +6853,7 @@ class MainActivity : FragmentActivity() {
                     }
                     else -> Button(enabled=!adminBusy &&
                         options.any{it.domain==adminCreateDomain} &&
+                        (!adminCreatePrivate || AdminPrivatePrefixPolicy.valid(adminCreateLocal)) &&
                         (adminCreatePrivate || adminCreateLocal.isBlank() ||
                             adminCreateLookupReady),
                         onClick=::createNativeAdminMailbox) {
@@ -7398,6 +7448,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        clearAdminBriefAway()
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
@@ -7930,6 +7981,22 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val away = adminBriefAwayAtMs
+        if (away != 0L) {
+            clearAdminBriefAway()
+            val safe = unlocked && !showProductChooser && workspace == MailWorkspace.ADMIN &&
+                adminAuthenticated && !adminBusy && !adminPasskeyBusy && !adminPasskeyProbeBusy &&
+                AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs, away,
+                    SystemClock.elapsedRealtime(), !adminDeviceAvailable())
+            if (!safe) lock()
+            else {
+                // Require a fresh server status, not a second login or biometric.
+                // No authenticated UI or mutation is available before it succeeds.
+                adminAuthenticated = false
+                adminSessionUnknown = true
+                refreshNativeAdmin()
+            }
+        }
         if (pickerPending && !pickerReturnAllowed()) lock()
         if(adminSystemCredentialBusy && !hasActiveCredentialSheet()) lock()
         if(adminPasskeySheetAtMs>0L && !hasPasskeySheet()) lock()
@@ -7972,11 +8039,22 @@ class MainActivity : FragmentActivity() {
                 workspace == MailWorkspace.ADMIN && adminAuthenticated &&
                 AdminFastResumePolicy.allowed(
                     adminLastServerVerifiedAtMs, now, now, deviceLocked)
-            lock()
-            if (canOfferFastAdminReturn) {
-                // Revalidate only after the next successful biometric unlock.
-                // No admin data or login secret survives local lock.
-                adminFastResumeBackgroundAtMs = now
+            if (canOfferFastAdminReturn && adminDeviceAvailable() &&
+                !adminBusy && !adminPasskeyBusy && !adminPasskeyProbeBusy) {
+                // Never extend an existing background window on repeated onStop.
+                if (adminBriefAwayAtMs == 0L) {
+                    adminBriefAwayAtMs = now
+                    adminBriefAwayHandler.postDelayed(adminBriefAwayExpiry,
+                        AdminFastResumePolicy.MAX_AWAY_MS)
+                }
+                browser?.onPause()
+                browser?.pauseTimers()
+            } else {
+                lock()
+                if (canOfferFastAdminReturn) {
+                    // Fallback requires device biometric and fresh server status.
+                    adminFastResumeBackgroundAtMs = now
+                }
             }
         }
         // Persist the website's first-party HttpOnly session cookies even if
@@ -8050,6 +8128,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        clearAdminBriefAway()
+        unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
         cancelAdminPasswordCredentialAction()
