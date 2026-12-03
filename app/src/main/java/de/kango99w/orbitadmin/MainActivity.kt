@@ -300,6 +300,13 @@ class MainActivity : FragmentActivity() {
     // In memory until the complete server password+2FA exchange succeeds.
     private var adminPasswordSavePending: Pair<String,String>? = null
     private var adminCredentialSheetStartedAtMs = 0L
+    private fun cancelAdminPasswordCredentialAction(){
+        adminPasswordCredentials.cancel()
+        adminSystemCredentialBusy=false
+        adminCredentialSheetStartedAtMs=0L
+        adminPasswordSavePending=null
+        adminSignInPassword=""
+    }
     private fun hasActiveCredentialSheet():Boolean {
         val age=SystemClock.elapsedRealtime()-adminCredentialSheetStartedAtMs
         return adminSystemCredentialBusy && adminCredentialSheetStartedAtMs>0L &&
@@ -1683,6 +1690,8 @@ class MainActivity : FragmentActivity() {
             clearPrivateCompose()
             adminPasskeyGeneration.incrementAndGet()
             nativeAdminPasskeys.cancel()
+            cancelAdminPasswordCredentialAction()
+            adminRegPassword="";adminRegTotp="";adminRegPolicy=null
             adminPasskeyCapability=null
             adminPasskeyEnrollment=null
             adminPasskeyEnrollmentNotice="尚未核实服务器登记状态"
@@ -1759,6 +1768,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openSection(section: MailSection) {
+        if(workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN && section!=MailSection.ADMIN &&
+            (adminPasskeyBusy||adminSystemCredentialBusy))return
         invalidateTransferReceive()
         invalidateAttachmentSave()
         showAdminVerificationCenter=false
@@ -4018,7 +4029,9 @@ class MainActivity : FragmentActivity() {
                     resetPrivateDraftIdentity()
                     clearPrivateCompose()
                 }
+                val authChanged=adminAuthenticated!=authorized
                 adminAuthenticated=authorized
+                if(authChanged)probeNativeAdminPasskeys(force=true)
                 adminLastServerVerifiedAtMs = if (authorized)
                     SystemClock.elapsedRealtime() else 0L
                 if (!authorized) adminFastResumeBackgroundAtMs = 0L
@@ -4169,6 +4182,11 @@ class MainActivity : FragmentActivity() {
                         adminPasskeyAvailability="管理员会话已变化，请重新核验通行密钥。"
                         return@runOnUiThread
                     }
+                    if(checkEnrollment!=adminAuthenticated){
+                        adminPasskeyProbeAtMs=0L
+                        probeNativeAdminPasskeys(force=true)
+                        return@runOnUiThread
+                    }
                     adminPasskeyCapability=capability
                     if(checkEnrollment&&adminAuthenticated){
                         adminPasskeyEnrollment=enrollment
@@ -4252,8 +4270,10 @@ class MainActivity : FragmentActivity() {
                         adminPasskeyNotice="管理员会话已变化，请重新发起通行密钥操作。"
                     } else if(credential==null) {
                         adminPasskeyBusy=false
-                        if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
-                        else {
+                        if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                            lock()
+                            adminPasskeyNotice=error ?: "通行密钥未完成。"
+                        } else {
                             adminPasskeyNotice=error ?: "通行密钥未完成。"
                             if(registration)probeNativeAdminPasskeys(force=true)
                         }
@@ -4267,6 +4287,11 @@ class MainActivity : FragmentActivity() {
                                     adminPasskeyGeneration.get()!=generation)
                                     return@runOnUiThread
                                 adminPasskeyBusy=false
+                                if(epoch!=nativeAdminClient.requestEpoch()){
+                                    adminPasskeyNotice="管理员会话已变化，请重新核验。"
+                                    probeNativeAdminPasskeys(force=true)
+                                    return@runOnUiThread
+                                }
                                 if(registration) {
                                     adminPasskeyNotice=if(verified.status==201 &&
                                         verified.value?.optBoolean("registered")==true)
@@ -4276,6 +4301,7 @@ class MainActivity : FragmentActivity() {
                                 } else if(verified.status==200 &&
                                     verified.value?.optBoolean("authenticated")==true) {
                                     // Only a fresh /api/admin/status grants dashboard access.
+                                    adminPasskeyNotice="通行密钥已通过服务器验证，正在确认管理员会话。"
                                     refreshNativeAdmin()
                                 } else {
                                     adminPasskeyNotice=NativeAdminPasskeyGateway.serverFeedback(verified.status,verified.value?.optString("error").orEmpty())
@@ -4353,8 +4379,13 @@ class MainActivity : FragmentActivity() {
             adminPasswordCredentials.choose { username,password,error ->
                 adminSystemCredentialBusy=false
                 adminCredentialSheetStartedAtMs=0L
-                if(!unlocked || workspace!=MailWorkspace.ADMIN || adminAuthenticated)
+                if(!unlocked || workspace!=MailWorkspace.ADMIN || adminAuthenticated ||
+                    activeSection!=MailSection.ADMIN || adminTotpRequired)return@choose
+                if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                    lock()
+                    adminCredentialNotice="系统凭据返回时应用已离开前台，请解锁后重新选择。"
                     return@choose
+                }
                 if(error!=null || username==null || password==null) {
                     adminCredentialNotice=error ?: "系统未提供有效登录凭据。"
                     return@choose
@@ -4755,7 +4786,7 @@ class MainActivity : FragmentActivity() {
 
     private fun logoutNativeAdmin() {
         showAdminVerificationCenter=false
-        if (!unlocked || adminBusy || !adminAuthenticated) return
+        if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
         val requestEpoch = nativeAdminClient.requestEpoch()
         adminBusy = true
@@ -5648,8 +5679,10 @@ class MainActivity : FragmentActivity() {
                     if(current()){
                         if(credential==null){
                             finish(error?:"验证未完成。")
-                            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
-                            else probeNativeAdminPasskeys(force=true)
+                            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){
+                                lock()
+                                adminPasskeyNotice=error?:"通行密钥验证未完成。"
+                            } else probeNativeAdminPasskeys(force=true)
                         }
                         else adminReadIo.execute {
                             val verified=nativeAdminClient.post(prefix+"/verify",credential.put("policy",policy),epoch)
@@ -7384,6 +7417,7 @@ class MainActivity : FragmentActivity() {
         showProductChooser = true
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
+        cancelAdminPasswordCredentialAction()
         adminPasskeyCapability=null
             adminPasskeyEnrollment=null
             adminPasskeyEnrollmentNotice="尚未核实服务器登记状态"
@@ -8016,6 +8050,9 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        adminPasskeyGeneration.incrementAndGet()
+        nativeAdminPasskeys.cancel()
+        cancelAdminPasswordCredentialAction()
         adminGeneration.incrementAndGet()
         nativeAdminClient.invalidatePendingResponses()
         accountOverviewGeneration.incrementAndGet()
