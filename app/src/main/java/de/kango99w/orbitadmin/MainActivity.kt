@@ -382,6 +382,7 @@ class MainActivity : FragmentActivity() {
     private var showAdminRegConfirm by mutableStateOf(false)
     private var adminDeleteTarget by mutableStateOf<AdminNativeMailbox?>(null)
     private var adminDeleteError by mutableStateOf("")
+    private var adminMutationNotice by mutableStateOf("")
     private var adminRevokeTrustedTarget by mutableStateOf<AdminTrustedDevice?>(null)
     private var showAdminCreateDialog by mutableStateOf(false)
     private var adminCreatePrivate by mutableStateOf(true)
@@ -1748,6 +1749,7 @@ class MainActivity : FragmentActivity() {
             adminActivationTarget=null
             adminActivationError=""
             adminActivationNotice=""
+        adminMutationNotice=""
             adminRegisteredAccounts=emptyList()
             adminExternalEmails=emptyList()
             adminSelectedExternalEmail=null
@@ -4076,6 +4078,7 @@ class MainActivity : FragmentActivity() {
                     adminActivationTarget=null
                     adminActivationError=""
                     adminActivationNotice=""
+        adminMutationNotice=""
                     adminMailboxes=emptyList()
                     adminSelectedMailbox=null
                     adminSelectedMessage=null
@@ -4861,6 +4864,7 @@ class MainActivity : FragmentActivity() {
                     adminActivationTarget=null
                     adminActivationError=""
                     adminActivationNotice=""
+        adminMutationNotice=""
                     adminSecurityState = null
         adminInventoryDomains = emptyList()
         adminInventoryStatus = ""
@@ -5005,6 +5009,7 @@ class MainActivity : FragmentActivity() {
             !AdminNativeModels.validId(intent.id))return
         adminActivationError=""
         adminActivationNotice=""
+        adminMutationNotice=""
         adminActivationTarget=intent
     }
 
@@ -5151,6 +5156,7 @@ class MainActivity : FragmentActivity() {
         if(pane=="records" || pane=="activation") {
             adminActivationEvidenceReady=false
             adminActivationNotice=""
+        adminMutationNotice=""
         }
         if (pane == "mailboxes") {
             refreshNativeAdmin()
@@ -5286,6 +5292,7 @@ class MainActivity : FragmentActivity() {
                     adminActivationTarget=null
                     adminActivationError=""
                     adminActivationNotice=""
+        adminMutationNotice=""
                     adminSecurityState = null
         adminInventoryDomains = emptyList()
         adminInventoryStatus = ""
@@ -5411,7 +5418,7 @@ class MainActivity : FragmentActivity() {
 
     private fun deleteNativeAdminMailbox() {
         val target = adminDeleteTarget ?: return
-        if (!unlocked || !adminAuthenticated || adminBusy ||
+        if (!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN || adminBusy ||
             !AdminNativeModels.validId(target.id) ||
             adminMailboxes.none { it.id == target.id && it.privateMailbox == target.privateMailbox }) return
         val generation = adminGeneration.incrementAndGet()
@@ -5421,23 +5428,84 @@ class MainActivity : FragmentActivity() {
             "/api/admin/ordinary-inbox/mailboxes/${target.id}"
         adminBusy = true
         adminDeleteError = ""
+        adminMutationNotice = "正在等待服务器确认邮箱删除…"
         adminIo.execute {
             val reply = nativeAdminClient.delete(route, epoch)
             runOnUiThread {
-                if (!unlocked || generation != adminGeneration.get()) return@runOnUiThread
+                if (!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
+                    generation != adminGeneration.get() || epoch!=nativeAdminClient.requestEpoch()) return@runOnUiThread
                 adminBusy = false
-                if (reply.status == 200 && reply.value?.optBoolean("deleted") == true) {
+                val value=reply.value
+                if(reply.status==401){
+                    adminMutationNotice=""
+                    adminDeleteTarget=null
+                    adminAuthenticated=false
+                    adminLastServerVerifiedAtMs=0L
+                    adminFastResumeBackgroundAtMs=0L
+                    refreshNativeAdmin()
+                    return@runOnUiThread
+                }
+                if (reply.status == 200 && value?.opt("deleted") == true &&
+                    value.opt("id")==target.id && value.opt("cleanup_pending")!=true) {
+                    adminMutationNotice="服务器已确认删除邮箱 "+target.address+"；正在同步邮箱列表。保留的历史登记不代表邮箱仍有效。"
                     adminDeleteTarget = null
+                    adminInboxReadGeneration.incrementAndGet()
+                    adminDetailReadGeneration.incrementAndGet()
+                    adminDetailCache.clear()
                     adminSelectedMailbox = null
                     adminSelectedMessageId = null
                     adminSelectedMessage = null
                     adminMessages = emptyList()
+                    adminMessagesLoaded=false
                     refreshNativeAdmin()
                 } else {
-                    adminDeleteError = if (reply.value?.optBoolean("cleanup_pending") == true)
-                        "服务器尚未完成邮箱路由清理。请稍后核实，不能声称删除成功。"
-                    else "删除未获服务器确认：HTTP ${reply.status} / ${reply.error ?: "UNKNOWN"}"
+                    adminDeleteError = if (value?.opt("cleanup_pending") == true)
+                        "邮箱已停止收件，服务器路由清理尚未确认。可刷新核对，不会显示永久删除成功。"
+                    else "删除未获服务器确认（HTTP ${reply.status} / ${reply.error ?: "UNKNOWN"}）。请刷新核对，勿盲目重复删除。"
+                    adminMutationNotice=adminDeleteError
                 }
+            }
+        }
+    }
+
+    private fun deleteNativeAdminMessage(mailbox:AdminNativeMailbox, detail:AdminNativeDetail) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||activeSection!=MailSection.ADMIN||
+            adminBusy||adminSelectedMailbox?.id!=mailbox.id||
+            adminSelectedMailbox?.privateMailbox!=mailbox.privateMailbox||
+            adminSelectedMessageId!=detail.id||adminSelectedMessage?.id!=detail.id||
+            !AdminNativeModels.validId(mailbox.id)||!AdminNativeModels.validId(detail.id))return
+        val epoch=nativeAdminClient.requestEpoch()
+        val generation=adminGeneration.incrementAndGet()
+        adminBusy=true
+        adminMutationNotice="正在等待服务器确认邮件删除…"
+        val prefix=if(mailbox.privateMailbox)"pieterj-mail" else "ordinary-inbox"
+        adminIo.execute {
+            val reply=nativeAdminClient.delete("/api/admin/$prefix/mailboxes/${mailbox.id}/messages/${detail.id}",epoch)
+            runOnUiThread {
+                if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||
+                    epoch!=nativeAdminClient.requestEpoch()||adminGeneration.get()!=generation)return@runOnUiThread
+                adminBusy=false
+                if(reply.status==401){
+                    adminMutationNotice=""
+                    adminAuthenticated=false
+                    adminLastServerVerifiedAtMs=0L
+                    adminFastResumeBackgroundAtMs=0L
+                    refreshNativeAdmin()
+                    return@runOnUiThread
+                }
+                val value=reply.value
+                if(reply.status==200&&value?.opt("deleted")==true&&value.opt("id")==detail.id&&value.opt("mailbox_id")==mailbox.id){
+                    adminMutationNotice="服务器已确认删除邮件；正在同步收件箱。"
+                    adminInboxReadGeneration.incrementAndGet()
+                    adminDetailReadGeneration.incrementAndGet()
+                    adminDetailCache.clear()
+                    if(adminSelectedMailbox?.id==mailbox.id&&adminSelectedMailbox?.privateMailbox==mailbox.privateMailbox){
+                        adminSelectedMessage=null
+                        adminSelectedMessageId=null
+                        adminMessages=adminMessages.filterNot{it.id==detail.id}
+                        openNativeAdminMailbox(mailbox)
+                    }
+                }else adminMutationNotice="邮件删除未获服务器确认（HTTP ${reply.status} / ${reply.error ?: "UNKNOWN"}）。请刷新核对，不会自动重试。"
             }
         }
     }
@@ -6182,6 +6250,12 @@ class MainActivity : FragmentActivity() {
             }
             if(adminAuthenticated && adminMailboxListLoading)
                 LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+            if(adminAuthenticated && adminMutationNotice.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(adminMutationNotice,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={adminMutationNotice=""}){Text("关闭")}
+                }
+            }
             if (adminError.isNotBlank()) {
                 Text(adminError.take(240),
                     modifier=Modifier.fillMaxWidth().padding(14.dp),
@@ -6407,6 +6481,12 @@ class MainActivity : FragmentActivity() {
                         .padding(18.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text(detail.subject.ifBlank{"（无主题）"},
                             style=MaterialTheme.typography.titleLarge)
+                        var confirmDeleteMessage by remember(selected.id,detail.id){mutableStateOf(false)}
+                        TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=true}){Text("删除此邮件",color=MaterialTheme.colorScheme.error)}
+                        if(confirmDeleteMessage)AlertDialog(onDismissRequest={confirmDeleteMessage=false},title={Text("永久删除此邮件？")},
+                            text={Text("仅删除当前邮箱内这封邮件及关联附件（如有），不会删除邮箱或账号。此操作不可撤销。")},
+                            confirmButton={TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=false;deleteNativeAdminMessage(selected,detail)}){Text("确认删除")}},
+                            dismissButton={TextButton(onClick={confirmDeleteMessage=false}){Text("取消")}})
                         Text("发件人：${detail.sender}",
                             style=MaterialTheme.typography.bodyMedium)
                         detail.intent?.let { Text("自动来源："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
@@ -7420,6 +7500,7 @@ class MainActivity : FragmentActivity() {
         adminActivationTarget=null
         adminActivationError=""
         adminActivationNotice=""
+        adminMutationNotice=""
         adminSecurityState = null
         adminInventoryDomains = emptyList()
         adminInventoryStatus = ""
@@ -7498,6 +7579,7 @@ class MainActivity : FragmentActivity() {
         adminActivationTarget=null
         adminActivationError=""
         adminActivationNotice=""
+        adminMutationNotice=""
         adminExternalDetailGeneration.incrementAndGet()
         adminExternalEmails=emptyList()
         adminRegistrationFetchLimit=100
