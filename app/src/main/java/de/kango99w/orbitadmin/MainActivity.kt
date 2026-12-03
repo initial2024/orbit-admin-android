@@ -228,6 +228,10 @@ class MainActivity : FragmentActivity() {
     private var nativeApiActive by mutableStateOf(false)
     private var nativeApiLoading by mutableStateOf(false)
     private var nativeApiNotice by mutableStateOf("")
+    private var nativeMutationNotice by mutableStateOf("")
+    private var nativeMutationDevice by mutableStateOf<String?>(null)
+    private var nativeMutationBusy by mutableStateOf(false)
+    private val nativeMutationGeneration=AtomicLong(0)
     private var showNativePairDialog by mutableStateOf(false)
     private var nativePairLabel by mutableStateOf("我的 Android 手机")
     private var nativePairPassword by mutableStateOf("")
@@ -2136,6 +2140,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
@@ -2689,6 +2694,57 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun deleteNativeOwnedMail(mailbox:String,mailId:String?,password:String,totp:String) {
+        val device=nativeDeviceClient.currentId()?:return
+        val snapshot=nativeInbox?:return
+        if(!unlocked||workspace!=MailWorkspace.ORDINARY||!nativeApiActive||nativeApiLoading||nativeMutationBusy||
+            snapshot.mailboxes.none{it.id==mailbox&&!it.isProtected}||
+            (mailId!=null&&(snapshot.currentId!=mailbox||!snapshot.nativeReadSupported||nativeMailDetail?.id!=mailId)))return
+        val generation=nativeMutationGeneration.incrementAndGet()
+        nativeMutationDevice=device
+        nativeMutationBusy=true
+        nativeMutationNotice="正在等待服务器确认删除…"
+        nativeIo.execute{
+            val result=if(nativeMutationGeneration.get()!=generation||nativeDeviceClient.currentId()!=device)
+                NativeDeviceClient.Response(503,null,"NATIVE_MAIL_DELETE_CANCELLED")
+            else nativeDeviceClient.deleteMail(if(mailId==null)"mailbox" else "message",mailbox,mailId,password,totp,device)
+            runOnUiThread{
+                if(nativeMutationGeneration.get()!=generation)return@runOnUiThread
+                nativeMutationBusy=false
+                if(!unlocked||workspace!=MailWorkspace.ORDINARY||nativeDeviceClient.currentId()!=device)return@runOnUiThread
+                if(result.status==401){rejectNativeReadAuthorization();return@runOnUiThread}
+                val value=result.value
+                val confirmed=result.status==200&&value!=null&&value.opt("deleted")==true&&
+                    value.opt("id")== (mailId?:mailbox)&&value.opt("cleanup_pending")!=true&&
+                    (mailId==null||value.opt("mailbox_id")==mailbox)
+                val pending=result.status==202&&value!=null&&value.opt("id")==mailbox&&value.opt("cleanup_pending")==true
+                nativeMutationNotice=when{
+                    confirmed->if(mailId==null)"服务器已确认邮箱删除，正在同步邮箱列表。" else "服务器已确认邮件删除，正在同步收件箱。"
+                    pending->"邮箱已停止收件，但服务器路由尚未完成清理；不能视为永久删除成功。"
+                    result.status==403->"身份复核或权限验证失败，删除未确认。"
+                    else->"删除未获服务器确认（HTTP ${result.status}）。请核对列表，不自动重试。"
+                }
+                if(confirmed||pending){
+                    invalidateAttachmentSave()
+                    nativeListValidator=null
+                    nativeRequestGeneration.incrementAndGet()
+                    ordinaryReadGeneration.incrementAndGet()
+                    nativeOfflineCache.cancelPendingWrites()
+                    nativeOfflineCache.clear()
+                    ordinaryDetailCache.clear()
+                    nativeApiLoading=false
+                    nativeLastSuccessfulSyncMs=0L
+                    if(nativeInbox?.currentId==mailbox){
+                        nativeMailDetail=null
+                        pendingNativeMessageId=null
+                        nativeInbox=nativeInbox?.copy(messages=if(mailId==null)emptyList() else nativeInbox?.messages.orEmpty().filterNot{it.id==mailId},nativeReadSupported=false)
+                    }
+                }
+                refreshNativeApi()
+            }
+        }
+    }
+
     @Composable
     private fun NativeMailDetailContent(detail: NativeMailDetail) {
         Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -2705,6 +2761,10 @@ class MainActivity : FragmentActivity() {
                 }) { Text("‹ 返回收件箱") }
                 TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页") }
             }
+            if(nativeApiActive&&nativeInbox?.nativeReadSupported==true)NativeMailDeleteConfirm(
+                enabled=!nativeApiLoading&&!nativeMutationBusy,label=detail.subject.ifBlank{"（无主题）"},mailbox=false,
+                onConfirm={p,t->deleteNativeOwnedMail(detail.mailboxId,detail.id,p,t)})
+            if(nativeMutationDevice==nativeDeviceClient.currentId()&&nativeMutationNotice.isNotBlank())Text(nativeMutationNotice,style=MaterialTheme.typography.bodySmall)
             Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
                 color=MaterialTheme.colorScheme.surface) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -3105,8 +3165,12 @@ class MainActivity : FragmentActivity() {
                 }) { Text("＋ 新建") }
             }
             }
-            if (nativeApiLoading) LinearProgressIndicator(
+            if (nativeApiLoading||nativeMutationBusy) LinearProgressIndicator(
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
+            if(nativeMutationDevice==nativeDeviceClient.currentId()&&nativeMutationNotice.isNotBlank())Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(nativeMutationNotice,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                TextButton(onClick={nativeMutationNotice=""}){Text("关闭")}
+            }
             OutlinedTextField(
                 value=nativeSearchQuery,
                 onValueChange={nativeSearchQuery=it.take(80)},
@@ -3170,6 +3234,7 @@ class MainActivity : FragmentActivity() {
                                 TextButton(onClick={copyMailboxAddress(mailbox.address)}) {
                                     Text("复制")
                                 }
+                                if(nativeApiActive&&!mailbox.isProtected)NativeMailDeleteConfirm(enabled=!nativeApiLoading&&!nativeMutationBusy,label=mailbox.address,mailbox=true,onConfirm={p,t->deleteNativeOwnedMail(mailbox.id,null,p,t)})
                             }
                         }
                     }
@@ -7531,6 +7596,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         clearAdminBriefAway()
         invalidateTransferReceive()
         invalidateAttachmentSave()
