@@ -250,10 +250,15 @@ class NativeDeviceClient(context: Context) {
     fun createTransfer(payload:JSONObject):Response =
         signedJsonMutation("/api/account/native-device/transfers/create",payload)
 
+    fun deleteTransfer(id:String):Response {
+        if(!id.matches(Regex("^[A-Za-z0-9_-]{20,64}$")))return Response(400,null,"NATIVE_TRANSFER_INPUT")
+        return signedJsonMutation("/api/account/native-device/transfers/delete",JSONObject().put("id",id))
+    }
+
     private fun signedJsonMutation(path:String,payload:JSONObject):Response {
         check(Looper.myLooper()!=Looper.getMainLooper())
         if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
-            "/api/account/native-device/transfers/create"))return Response(400,null,"NATIVE_PATH_INVALID")
+            "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete"))return Response(400,null,"NATIVE_PATH_INVALID")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty() || bytes.size > 4800) return Response(400, null, "PUSH_BODY_TOO_LARGE")
@@ -299,7 +304,7 @@ class NativeDeviceClient(context: Context) {
             }
             Response(code, result, if (code in 200..299) null else result?.optString("error", "HTTP_$code"))
         } catch (_: Exception) {
-            Response(503, null, "NATIVE_PUSH_NETWORK_UNAVAILABLE")
+            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
             bytes.fill(0)
             connection?.disconnect()
