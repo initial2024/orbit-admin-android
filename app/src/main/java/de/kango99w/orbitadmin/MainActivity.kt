@@ -394,6 +394,7 @@ class MainActivity : FragmentActivity() {
     private var adminCreateLookupReady by mutableStateOf(false)
     private var adminCreateLookupBusy by mutableStateOf(false)
     private var adminCreateLookupNotice by mutableStateOf("")
+    private var adminCreateFailure by mutableStateOf("")
     private val adminCreateLookupGeneration = AtomicLong(0)
     // Private mail is a separate sender service with a separate mail_session.
     private val privateMailClient by lazy { NativePrivateMailClient() }
@@ -4729,8 +4730,9 @@ class MainActivity : FragmentActivity() {
     private fun adminCreateExactAddress():String? {
         val local=adminCreateLocal.trim()
         val domain=adminCreateDomain.trim().lowercase(java.util.Locale.ROOT)
-        if(local.isEmpty() ||
-            !local.matches(Regex("^[a-zA-Z0-9._-]{1,64}$")) || domain.isBlank())
+        val valid=if(adminCreatePrivate) AdminPrivatePrefixPolicy.valid(local)
+            else local.matches(Regex("^[a-zA-Z0-9._-]{1,64}$"))
+        if(local.isEmpty() || !valid || domain.isBlank())
             return null
         return (local+"@"+domain).lowercase(java.util.Locale.ROOT)
     }
@@ -4777,15 +4779,17 @@ class MainActivity : FragmentActivity() {
         val domain = adminCreateDomain.trim().lowercase(java.util.Locale.ROOT)
         val allowed = if (adminCreatePrivate) adminPrivateDomainOptions
             else adminOrdinaryDomainOptions
-        if (!local.matches(Regex("^[a-zA-Z0-9._-]{0,64}$")) ||
-            allowed.none { it.domain == domain }) {
-            adminError = "邮箱前缀或域名格式无效。"
+        val valid=if(adminCreatePrivate) AdminPrivatePrefixPolicy.valid(local)
+            else local.matches(Regex("^[a-zA-Z0-9._-]{0,64}$"))
+        if (!valid || allowed.none { it.domain == domain }) {
+            adminCreateFailure = "邮箱前缀或域名格式无效。"
             return
         }
         val generation = adminGeneration.incrementAndGet()
         val requestEpoch = nativeAdminClient.requestEpoch()
         adminBusy = true
         adminError = ""
+        adminCreateFailure = ""
         val privateMailbox = adminCreatePrivate
         val path = if (privateMailbox) "/api/admin/pieterj-mail/mailboxes"
             else "/api/admin/ordinary-inbox/mailboxes"
@@ -4805,7 +4809,18 @@ class MainActivity : FragmentActivity() {
                     adminSelectedMessage = null
                     adminMessages = emptyList()
                     refreshNativeAdmin()
-                } else adminError = "管理员创建邮箱失败（HTTP ${response.status}；${response.error ?: "UNKNOWN"}）。"
+                } else {
+                    adminCreateFailure = if(privateMailbox) AdminPrivatePrefixPolicy.failure(response.status,response.error)
+                        else "管理员创建邮箱失败（HTTP ${response.status}；${response.error ?: "UNKNOWN"}）。"
+                    adminError=adminCreateFailure
+                    if(response.status==401) {
+                        adminAuthenticated=false
+                        adminLastServerVerifiedAtMs=0L
+                        adminFastResumeBackgroundAtMs=0L
+                        showAdminCreateDialog=false
+                        refreshNativeAdmin()
+                    }
+                }
             }
         }
     }
@@ -6585,6 +6600,7 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.titleMedium)
                     Button(enabled=!adminBusy,onClick={
                         adminCreateLocal=""
+                        adminCreateFailure=""
                         adminCreatePrivate=true
                         adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty()
                         adminCreateDomainQuery=""
@@ -6726,12 +6742,14 @@ class MainActivity : FragmentActivity() {
                     Text("选择用途", style=MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled=!adminBusy,onClick={
+                            adminCreateFailure=""
                             adminCreatePrivate=true
                             adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty()
                             adminCreateDomainQuery=""
                             adminCreateDomainExpanded=false
                         }) { Text(if(adminCreatePrivate) "✓ 固定邮箱" else "固定邮箱") }
                         OutlinedButton(enabled=!adminBusy,onClick={
+                            adminCreateFailure=""
                             adminCreatePrivate=false
                             adminCreateDomain=adminOrdinaryDomainOptions.firstOrNull()?.domain.orEmpty()
                             adminCreateDomainQuery=""
@@ -6743,8 +6761,10 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value=adminCreateLocal,
-                        onValueChange={adminCreateLocal=it.take(64)},
+                        onValueChange={adminCreateLocal=it.take(if(adminCreatePrivate)32 else 64);adminCreateFailure=""},
+                        isError=adminCreatePrivate&&!AdminPrivatePrefixPolicy.valid(adminCreateLocal),
                         label={Text("邮箱前缀（留空随机生成）")},
+                        supportingText={if(adminCreatePrivate) Text("1–2 位字母或数字（需服务器启用）；3–32 位沿用原规则。保留字不可用。")},
                         singleLine=true,modifier=Modifier.fillMaxWidth())
                     Text("选择邮箱域名 · ${options.size} 个",
                         style=MaterialTheme.typography.labelMedium)
@@ -6784,6 +6804,7 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onClick={
                                         adminCreateDomain=option.domain
+                                        adminCreateFailure=""
                                         adminCreateDomainExpanded=false
                                         adminCreateDomainQuery=""
                                     }
@@ -6809,6 +6830,8 @@ class MainActivity : FragmentActivity() {
                                     "不能绕过原有保留及容量检查。")
                         }
                     }
+                    if(adminCreateFailure.isNotBlank()) Text(adminCreateFailure,
+                        color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     if(adminCreateLookupNotice.isNotBlank())
                         Text(adminCreateLookupNotice,
                             color=MaterialTheme.colorScheme.error,
@@ -6830,6 +6853,7 @@ class MainActivity : FragmentActivity() {
                     }
                     else -> Button(enabled=!adminBusy &&
                         options.any{it.domain==adminCreateDomain} &&
+                        (!adminCreatePrivate || AdminPrivatePrefixPolicy.valid(adminCreateLocal)) &&
                         (adminCreatePrivate || adminCreateLocal.isBlank() ||
                             adminCreateLookupReady),
                         onClick=::createNativeAdminMailbox) {
