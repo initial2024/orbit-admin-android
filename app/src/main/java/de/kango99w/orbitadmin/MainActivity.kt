@@ -553,7 +553,7 @@ class MainActivity : FragmentActivity() {
                 NativeLargeDropUploader.upload(files,ttl,downloads,password,totp,
                     {payload->nativeDeviceClient.createTransfer(payload)},
                     {transferEpoch.get()==epoch&&nativeDeviceClient.currentId()==device},
-                    {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已加密上传分片 $done / $total"}},
+                    {done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice=if(done==total)"分片已上传；正在提交并等待服务器确认就绪…" else "服务器已确认分片 $done / $total"}},
                     transferCheckpoint,device)
             }
             runOnUiThread{
@@ -580,7 +580,7 @@ class MainActivity : FragmentActivity() {
                     if(allowed()&&response.status==200)NativeTransferReadPolicy.owned(response.value)?.singleOrNull{
                         it.id==record.id
                     }else null
-                },allowed,{done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice="已确认分片 $done / $total"}})
+                },allowed,{done,total->runOnUiThread{if(transferCurrent(epoch))transferNotice=if(done==total)"分片已核对；正在等待服务器最终确认…" else "服务器已确认分片 $done / $total"}})
             }
             runOnUiThread{
                 if(transferCurrent(epoch)&&nativeDeviceClient.currentId()==device){
@@ -3485,8 +3485,14 @@ class MainActivity : FragmentActivity() {
                             confirmButton={TextButton(onClick={confirmDiscard=false;discardNativeUploadCheckpoint()}){Text("确认清理")}},
                             dismissButton={TextButton(onClick={confirmDiscard=false}){Text("取消")}})
                     }
+                    if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(transferNotice.isNotBlank())Text("操作反馈："+transferNotice,style=MaterialTheme.typography.bodyMedium)
+                    if(transferShare.isNotBlank()){
+                        Text("服务器已确认加密分享就绪。请保存完整链接；链接内含解密密钥。",style=MaterialTheme.typography.bodySmall)
+                        Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
+                    }
                     if (nativePickedFiles.isNotEmpty()) {
-                        Text("本机已选择 ${nativePickedFiles.size} 个文件（均未上传）",
+                        Text("本机已选择 ${nativePickedFiles.size} 个文件（仅选取不等于已上传）",
                             style = MaterialTheme.typography.titleSmall)
                         nativePickedFiles.forEach { file ->
                             Text(file.displayName +
@@ -3526,10 +3532,6 @@ class MainActivity : FragmentActivity() {
                     if(transferBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(transferNotice.isNotBlank())Text(transferNotice,style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick={invalidateTransferReceive()},enabled=transferBusy||transferFilename.isNotBlank()){Text("取消传输")}
-                    if(transferShare.isNotBlank()) {
-                        Text("加密分享已就绪。链接含解密密钥，请只发给预期接收人。离开本页隐藏链接；清理暂存前可重新核验并恢复。",style=MaterialTheme.typography.bodySmall)
-                        Button(onClick={if(SensitiveMailClipboard.copy(this@MainActivity,ClipData.newPlainText("Orbit 加密分享",transferShare)))transferNotice="已复制加密分享链接（敏感剪贴板）。"},modifier=Modifier.fillMaxWidth()){Text("复制完整分享链接")}
-                    }
                     Text("单文件直接保存，多文件保存为 ZIP；上传需已验证普通账号及独立身份复核。",style=MaterialTheme.typography.bodySmall)
                     OutlinedButton(enabled=!transferBusy,onClick={
                         try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://inbox.kango99w.de/transfer/"))) }
