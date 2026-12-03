@@ -137,7 +137,25 @@ jobs:
           for key in ORBIT_RELEASE_KEYSTORE_FILE ORBIT_RELEASE_KEYSTORE_PASSWORD ORBIT_RELEASE_KEY_ALIAS ORBIT_RELEASE_KEY_PASSWORD; do
             test -z "${!key:-}"
           done
-          gradle --no-daemon -Porbit.avenqirNativePasskey=${{ inputs.avenqir_passkey_mode == 'native' }} :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleRelease
+          # Only retry confirmed Maven Central throttling. No bypass of lint,
+          # tests, R8, official repositories or isolated signing controls.
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/orbit-release-gradle-${attempt}.log"
+            set +e
+            gradle --no-daemon --no-configuration-cache -Porbit.avenqirNativePasskey=${{ inputs.avenqir_passkey_mode == 'native' }} \
+              :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleRelease 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -lt 3 ] && grep -Eqi "repo[.]maven[.]apache[.]org/.*(status code 429|HTTP 429|Too Many Requests)" "$log"; then
+              if [ "$attempt" -eq 1 ]; then delay=45; else delay=120; fi
+              echo "Maven Central HTTP 429; retry ${attempt}/3 after ${delay}s"
+              sleep "$delay"
+              continue
+            fi
+            exit "$status"
+          done
+          exit 1
       - name: Prepare exact unsigned artifact and public configuration digest
         id: prepare
         shell: bash
