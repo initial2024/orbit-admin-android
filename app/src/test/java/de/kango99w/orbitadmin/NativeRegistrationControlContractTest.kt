@@ -98,4 +98,19 @@ class NativeRegistrationControlContractTest {
   assertTrue(ui.contains("系统凭证已创建，正在等待服务器登记验证"))
   assertTrue(ui.contains("adminPasskeyEnrollment=null"))
  }
+
+ @Test fun browserFallbackDoesNotSubmitNativeDraftOrTransferSession(){
+  val ui=source("MainActivity.kt")
+  val pane=ui.substringAfter("private fun NativeRegistrationControlContent()").substringBefore("private fun NativeAdminManagementContent()")
+  assertTrue(pane.contains("https://inbox.kango99w.de/admin/#admin-screen=admin-registration-panel"))
+  assertTrue(pane.contains("不会自动提交本页草稿"))
+  val settings=ui.substringAfter("private fun openAdminCredentialProviderSettings()").substringBefore("private fun openAdvancedAdminWebsite(")
+  assertTrue(settings.contains("android.settings.CREDENTIAL_PROVIDER"))
+  assertTrue(settings.contains("Settings.ACTION_SETTINGS"))
+  assertFalse(settings.contains("putExtra"))
+  val browser=ui.substringAfter("private fun openAdvancedAdminWebsite(").substringBefore("private fun navigateTo(")
+  assertTrue(browser.contains("AdminUrlPolicy.isTrustedMainFrame"))
+  assertTrue(browser.contains("Intent.ACTION_VIEW"))
+  assertFalse(browser.contains("CookieManager"))
+ }
 }

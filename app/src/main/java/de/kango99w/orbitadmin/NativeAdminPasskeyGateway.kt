@@ -52,7 +52,8 @@ class NativeAdminPasskeyGateway(private val activity: FragmentActivity) {
                 category.contains("NO_CREDENTIAL") -> "系统没有找到匹配此邮箱域名的通行密钥；请使用密码＋2FA 登录后登记。"
                 category.contains("SECURITY_ERROR") -> "系统拒绝凭证安全关联；请核对原签名、邮箱域名关联及系统凭证服务。"
                 category.contains("NOT_ALLOWED") -> "系统未允许本次通行密钥操作 [PROVIDER_NOT_ALLOWED]，可能已取消或超时。"
-                category.contains("PROVIDER_CONFIGURATION")||category.contains("UNSUPPORTED") -> "系统凭证提供方未配置或不支持当前操作；密码＋2FA 仍可使用。"
+                category.contains("PROVIDER_CONFIGURATION") -> "系统凭证提供方配置异常 [PROVIDER_CONFIG]；可打开系统凭证设置。"
+                category.contains("UNSUPPORTED") -> "当前系统凭证调用不受支持 [PROVIDER_UNSUPPORTED]；网页通行密钥仍可独立使用。"
                 category.contains("INTERRUPTED") -> "系统凭证操作已中断 [PROVIDER_INTERRUPTED]，可手动重新发起。"
                 else -> if(registration)"通行密钥尚未注册；原有管理员登录不受影响。" else "未完成通行密钥验证；可继续使用原管理员登录。"
             }

@@ -1809,6 +1809,19 @@ class MainActivity : FragmentActivity() {
     /** Advanced administrator functions always open OUTSIDE the native APK.
      * The in-app ADMIN tab is exclusively a Compose screen, never a WebView.
      */
+    /** User-initiated settings only: never change the selected provider ourselves. */
+    private fun openAdminCredentialProviderSettings() {
+        if(!unlocked||workspace!=MailWorkspace.ADMIN||adminPasskeyBusy||adminSystemCredentialBusy)return
+        if(Build.VERSION.SDK_INT>=34){
+            try {
+                startActivity(Intent("android.settings.CREDENTIAL_PROVIDER").setData(Uri.parse("package:"+packageName)))
+                return
+            }catch(_:ActivityNotFoundException){}catch(_:SecurityException){}
+        }
+        try{startActivity(Intent(Settings.ACTION_SETTINGS))}
+        catch(_:ActivityNotFoundException){message="无法打开系统设置，请手动搜索通行密钥或自动填充。"}
+    }
+
     private fun openAdvancedAdminWebsite(url: String) {
         if (!unlocked || !AdminUrlPolicy.isTrustedMainFrame(url) ||
             NativeSectionRouting.explicitWebsiteTarget(url) != MailSection.ADMIN) return
@@ -5620,9 +5633,13 @@ class MainActivity : FragmentActivity() {
                 if(challenge==null){finish(NativeAdminPasskeyGateway.serverFeedback(response.status,response.value?.optString("error").orEmpty().ifBlank{response.error.orEmpty()}));probeNativeAdminPasskeys(force=true);return@runOnUiThread}
                 adminPasskeySheetAtMs=SystemClock.elapsedRealtime()
                 nativeAdminPasskeys.signIn(challenge){credential,error->
-                    adminPasskeySheetAtMs=0L
+                    if(adminPasskeyGeneration.get()==generation)adminPasskeySheetAtMs=0L
                     if(current()){
-                        if(credential==null)finish(error?:"验证未完成。")
+                        if(credential==null){
+                            finish(error?:"验证未完成。")
+                            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))lock()
+                            else probeNativeAdminPasskeys(force=true)
+                        }
                         else adminReadIo.execute {
                             val verified=nativeAdminClient.post(prefix+"/verify",credential.put("policy",policy),epoch)
                             runOnUiThread {
@@ -5726,6 +5743,11 @@ class MainActivity : FragmentActivity() {
                 text={Text("仅影响新用户。接下来使用系统通行密钥验证本次修改。")},
                 confirmButton={TextButton(onClick={confirmPasskey=false;submitAdminRegistrationControl(true)}){Text("继续验证")}},
                 dismissButton={TextButton(onClick={confirmPasskey=false}){Text("取消")}})
+            TextButton(enabled=!adminBusy&&!adminPasskeyBusy,onClick={
+                openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=admin-registration-panel")
+            }){Text("在系统浏览器使用通行密钥授权")}
+            Text("网页需独立登录并重新确认规则；不会自动提交本页草稿。返回后刷新服务器规则。",
+                style=MaterialTheme.typography.labelSmall)
             if(adminPasskeyEnrollment?.policyReady!=true){
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     TextButton(enabled=!adminBusy&&!adminPasskeyProbeBusy,onClick={probeNativeAdminPasskeys(force=true)}){Text("重新核验")}
@@ -5792,6 +5814,10 @@ class MainActivity : FragmentActivity() {
                             onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=orbit-passkey-panel")}) {
                             Text("在系统浏览器管理 Orbit Hub 通行密钥")
                         }
+                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&!adminSystemCredentialBusy,
+                            onClick=::openAdminCredentialProviderSettings){Text("打开系统凭证提供方设置")}
+                        Text("服务器登记数量不是本机凭证可用性。网页与原生可使用不同通行密钥。",
+                            style=MaterialTheme.typography.labelSmall)
                         Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
                             style=MaterialTheme.typography.labelSmall)
                     }
@@ -6176,6 +6202,8 @@ class MainActivity : FragmentActivity() {
                             modifier=Modifier.fillMaxWidth()) {
                             Text("使用系统浏览器登录")
                         }
+                        TextButton(enabled=!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,
+                            onClick=::openAdminCredentialProviderSettings){Text("系统凭证提供方设置")}
                         Text("系统通行密钥不可用时可在官方网页继续；网页会话不会自动迁入 App。",
                             style=MaterialTheme.typography.bodySmall)
                     }
