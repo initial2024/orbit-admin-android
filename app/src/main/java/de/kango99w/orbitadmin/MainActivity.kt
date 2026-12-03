@@ -9,6 +9,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.os.Build
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.ClipData
@@ -695,6 +700,25 @@ class MainActivity : FragmentActivity() {
     // proof of admin login. They merely allow a brief biometric-only return.
     private var adminLastServerVerifiedAtMs = 0L
     private var adminFastResumeBackgroundAtMs = 0L
+    // Same-process, bounded, non-persistent grace. FLAG_SECURE hides recent-task
+    // previews; a screen-off event always invalidates the grace immediately.
+    private var adminBriefAwayAtMs = 0L
+    private val adminBriefAwayHandler = Handler(Looper.getMainLooper())
+    private val adminBriefAwayExpiry = Runnable {
+        if (adminBriefAwayAtMs != 0L) lock()
+    }
+    private val adminScreenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()
+        }
+    }
+    private fun clearAdminBriefAway() {
+        adminBriefAwayAtMs = 0L
+        adminBriefAwayHandler.removeCallbacks(adminBriefAwayExpiry)
+    }
+    private fun adminDeviceAvailable(): Boolean =
+        !(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked &&
+            (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
     // Presentation-only; does not affect ordinary/admin authentication or browser sessions.
     private var workspaceSwitcherExpanded by mutableStateOf(false)
     private val glyphClient by lazy { NativeGlyphClient() }
@@ -1016,6 +1040,8 @@ class MainActivity : FragmentActivity() {
         initialUnlockPending = savedInstanceState == null
         resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        ContextCompat.registerReceiver(this, adminScreenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createNotificationChannel()
         avenqirAutoCheck = avenqirStatusPrefs.getBoolean("enabled", false)
         appearanceMode=OrbitAppearanceMode.parse(
@@ -7398,6 +7424,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        clearAdminBriefAway()
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
@@ -7930,6 +7957,22 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val away = adminBriefAwayAtMs
+        if (away != 0L) {
+            clearAdminBriefAway()
+            val safe = unlocked && !showProductChooser && workspace == MailWorkspace.ADMIN &&
+                adminAuthenticated && !adminBusy && !adminPasskeyBusy && !adminPasskeyProbeBusy &&
+                AdminFastResumePolicy.allowed(adminLastServerVerifiedAtMs, away,
+                    SystemClock.elapsedRealtime(), !adminDeviceAvailable())
+            if (!safe) lock()
+            else {
+                // Require a fresh server status, not a second login or biometric.
+                // No authenticated UI or mutation is available before it succeeds.
+                adminAuthenticated = false
+                adminSessionUnknown = true
+                refreshNativeAdmin()
+            }
+        }
         if (pickerPending && !pickerReturnAllowed()) lock()
         if(adminSystemCredentialBusy && !hasActiveCredentialSheet()) lock()
         if(adminPasskeySheetAtMs>0L && !hasPasskeySheet()) lock()
@@ -7972,11 +8015,22 @@ class MainActivity : FragmentActivity() {
                 workspace == MailWorkspace.ADMIN && adminAuthenticated &&
                 AdminFastResumePolicy.allowed(
                     adminLastServerVerifiedAtMs, now, now, deviceLocked)
-            lock()
-            if (canOfferFastAdminReturn) {
-                // Revalidate only after the next successful biometric unlock.
-                // No admin data or login secret survives local lock.
-                adminFastResumeBackgroundAtMs = now
+            if (canOfferFastAdminReturn && adminDeviceAvailable() &&
+                !adminBusy && !adminPasskeyBusy && !adminPasskeyProbeBusy) {
+                // Never extend an existing background window on repeated onStop.
+                if (adminBriefAwayAtMs == 0L) {
+                    adminBriefAwayAtMs = now
+                    adminBriefAwayHandler.postDelayed(adminBriefAwayExpiry,
+                        AdminFastResumePolicy.MAX_AWAY_MS)
+                }
+                browser?.onPause()
+                browser?.pauseTimers()
+            } else {
+                lock()
+                if (canOfferFastAdminReturn) {
+                    // Fallback requires device biometric and fresh server status.
+                    adminFastResumeBackgroundAtMs = now
+                }
             }
         }
         // Persist the website's first-party HttpOnly session cookies even if
@@ -8050,6 +8104,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        clearAdminBriefAway()
+        unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
         cancelAdminPasswordCredentialAction()
