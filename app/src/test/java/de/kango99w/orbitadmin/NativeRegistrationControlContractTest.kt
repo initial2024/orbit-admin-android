@@ -113,4 +113,19 @@ class NativeRegistrationControlContractTest {
   assertTrue(browser.contains("Intent.ACTION_VIEW"))
   assertFalse(browser.contains("CookieManager"))
  }
+
+ @Test fun credentialActionsAreMutuallyExclusiveAndPolicyRequiresForeground(){
+  val ui=source("MainActivity.kt")
+  val choose=ui.substringAfter("private fun chooseAdminSystemCredential()").substringBefore("private fun saveVerifiedAdminPasswordToSystem()")
+  val login=ui.substringAfter("private fun submitAdminNativeLogin()").substringBefore("val username = adminSignInUsername")
+  val revoke=ui.substringAfter("private fun revokeNativeAdminPasskeys(").substringBefore("val generation=adminPasskeyGeneration.incrementAndGet()")
+  val policy=ui.substringAfter("private fun beginRegistrationPolicyPasskey(").substringBefore("private fun NativeRegistrationControlContent()")
+  assertTrue(choose.substringBefore("adminSystemCredentialBusy=true").contains("adminPasskeyBusy"))
+  assertTrue(login.contains("adminPasskeyBusy") && login.contains("adminSystemCredentialBusy"))
+  assertTrue(revoke.contains("adminPasskeyProbeBusy") && revoke.contains("adminSystemCredentialBusy"))
+  assertTrue(revoke.contains("payload.remove(\"current_password\")"))
+  assertTrue(policy.substringBefore("val epoch=").contains("adminSystemCredentialBusy"))
+  assertTrue(policy.indexOf("Lifecycle.State.RESUMED") in 0 until policy.indexOf("nativeAdminPasskeys.signIn(challenge)"))
+  assertTrue(ui.contains("服务器能力及 APK 签名已核验；本机凭证需实际验证"))
+ }
 }
