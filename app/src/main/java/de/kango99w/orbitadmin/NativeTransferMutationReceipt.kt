@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 internal object NativeTransferMutationReceipt {
     fun confirmedDeletion(id:String,value:JSONObject?):Boolean =
-        value?.opt("id")==id && value.opt("deleted")==true && value.opt("refund_applied") is Boolean
+        value!=null && value.opt("id")==id && value.opt("deleted")==true && value.opt("refund_applied") is Boolean
 
     fun delete(id:String,response:NativeDeviceClient.Response):String = when {
         response.status==200 && confirmedDeletion(id,response.value) ->
@@ -19,7 +19,7 @@ internal object NativeTransferMutationReceipt {
     }
 
     fun cleanup(status:Int,value:JSONObject?):String = when {
-        status==200 && value?.opt("cancelled")==true && value.optJSONObject("refund")?.opt("applied") is Boolean ->
+        status==200 && value!=null && value.opt("cancelled")==true && value.optJSONObject("refund")?.opt("applied") is Boolean ->
             if(value.optJSONObject("refund")?.opt("applied")==true)
                 "服务器已确认未完成上传清理，并返还符合条件的额度。"
             else "服务器已确认未完成上传清理；未返还已消耗额度。"
