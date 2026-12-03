@@ -108,7 +108,7 @@ class NativeAdminClient(context: Context) {
                     REGISTERED_REVIVE.matches(path) ||
                     TRUSTED_REVOKE.matches(path)
                 "PATCH" -> PRIVATE_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path) || PRIVATE_MESSAGE.matches(path)
-                "DELETE" -> PRIVATE_MAILBOX.matches(path) || ORDINARY_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path)
+                "DELETE" -> PRIVATE_MAILBOX.matches(path) || ORDINARY_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path) || ORDINARY_MESSAGE.matches(path) || (MAILBOX_MESSAGES.matches(path) && path.substringAfter("/messages","").startsWith("/"))
                 else -> false
             }
         }

@@ -83,6 +83,20 @@ class NativeAdminClientPolicyTest {
         assertFalse(NativeAdminClient.allows("POST", "/api/admin/ordinary-inbox/mailboxes/11111111-1111-4111-8111-111111111111/renew?minutes=999"))
     }
 
+    @Test fun deleteMessageRequiresExactMailboxAndMessagePath() {
+        val box="11111111-1111-4111-8111-111111111111"
+        val msg="22222222-2222-4222-8222-222222222222"
+        for(kind in listOf("pieterj-mail","ordinary-inbox")){
+            val base="/api/admin/$kind/mailboxes/$box/messages"
+            assertTrue(NativeAdminClient.allows("DELETE","$base/$msg"))
+            assertFalse(NativeAdminClient.allows("DELETE",base))
+            assertFalse(NativeAdminClient.allows("DELETE","$base/$msg?all=true"))
+            assertFalse(NativeAdminClient.allows("DELETE","$base/$msg/qr-images"))
+        }
+        assertFalse(NativeAdminClient.allows("DELETE","/api/admin/pieterj-mail/messages/$msg"))
+        assertFalse(NativeAdminClient.allows("DELETE","/api/account/native-device/mailboxes/$box/messages/$msg"))
+    }
+
     @Test fun ordinaryAccountCookiesCannotEnterAdminRequests() {
         val raw = "kango_site_access=ordinary; foo=bar; " +
             "kango_admin_session=admin-token; " +

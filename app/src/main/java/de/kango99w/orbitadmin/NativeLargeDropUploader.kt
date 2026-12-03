@@ -63,7 +63,7 @@ internal object NativeLargeDropUploader {
     }
     data class Source(val name:String,val size:Long,val open:()->InputStream?)
     data class Result(val link:String?,val notice:String,val unauthorized:Boolean=false)
-    private fun http(id:String,path:String,method:String,token:String,packet:ByteArray?=null):Int {
+    private fun http(id:String,path:String,method:String,token:String,packet:ByteArray?=null,cleanupReceipt:((String)->Unit)?=null):Int {
         require(ids.matches(id)&&token.matches(Regex("^[A-Za-z0-9_-]{43}$")))
         require(path==""||path=="complete"||Regex("^chunks/[0-9]{1,2}$").matches(path))
         val connection=URL("$ORIGIN/api/large-drops/$id"+if(path.isBlank())"" else "/$path").openConnection() as HttpsURLConnection
@@ -89,6 +89,17 @@ internal object NativeLargeDropUploader {
                 if(data.size>8192)throw IOException("TRANSFER_COMPLETE_RESPONSE")
                 val v=JSONObject(String(data,Charsets.UTF_8))
                 if(v.opt("id")!=id||v.opt("status")!="ready")throw IOException("TRANSFER_COMPLETE_RESPONSE")
+            }
+            if(method=="DELETE"&&cleanupReceipt!=null){
+                val data=try{
+                    val stream=if(status in 200..299)connection.inputStream else connection.errorStream
+                    stream?.use{input->
+                        val buffer=ByteArray(8193);var n=0
+                        while(n<buffer.size){val k=input.read(buffer,n,buffer.size-n);if(k<0)break;if(k==0)throw IOException("TRANSFER_DELETE_RESPONSE");n+=k}
+                        if(n>8192)null else JSONObject(String(buffer,0,n,Charsets.UTF_8))
+                    }
+                }catch(_:Exception){null}
+                cleanupReceipt(NativeTransferMutationReceipt.cleanup(status,data))
             }
             status
         }finally{connection.disconnect()}
@@ -276,8 +287,12 @@ internal object NativeLargeDropUploader {
             store.seal(owner,record);sealed=true
             return finishCheckpoint(store,owner,record,allowed,progress)
         }catch(_:Exception){
-            if(!sealed)id?.let{try{http(it,"","DELETE",token)}catch(_:Exception){}}
-            return Result(null,if(sealed)"加密暂存已保存，可主动继续。" else "暂存未完成；已尝试清理服务器未完成传输，额度以服务器为准。")
+            var cleanup="服务器创建结果未确认或尚未取得传输编号，请刷新账号文件空间。"
+            if(!sealed)id?.let{
+                cleanup="服务器清理结果未确认；请刷新账号文件空间，勿重复创建。"
+                try{http(it,"","DELETE",token,cleanupReceipt={receipt->cleanup=receipt})}catch(_:Exception){}
+            }
+            return Result(null,if(sealed)"加密暂存已保存，可主动继续。" else "暂存未完成。"+cleanup)
         }finally{try{input?.close()}catch(_:Exception){};key.fill(0);if(!sealed)store.clear(owner)}
     }
 }
