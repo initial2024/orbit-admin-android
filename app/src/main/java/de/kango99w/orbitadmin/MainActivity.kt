@@ -524,6 +524,12 @@ class MainActivity : FragmentActivity() {
     private var attachmentSaving by mutableStateOf(false)
     private var nativeReadCommandUnavailable by mutableStateOf(false)
     private var showCreateMailbox by mutableStateOf(false)
+    private var mobileMoeAlias by mutableStateOf<String?>(null)
+    private val mobileMoeLaunch = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            mobileMoeAlias = MobileMoeAssistant.validAlias(result.data?.getStringExtra(MobileMoeAssistant.ALIAS))
+        }
+    }
     private var nativeCreateLocal by mutableStateOf("")
     private var nativeCreateDomain by mutableStateOf("")
     private var nativePickedFiles by mutableStateOf<List<NativeSelectedFile>>(emptyList())
@@ -2517,6 +2523,8 @@ class MainActivity : FragmentActivity() {
         val validPrefix = Regex("^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$")
             .matches(nativeCreateLocal.trim().lowercase())
         var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        var requestAlias by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        var purpose by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateMailbox = false },
             title = { Text("创建邮箱") },
@@ -2530,6 +2538,20 @@ class MainActivity : FragmentActivity() {
                     }
                     Text("邮箱归属、最终容量和安全验证仍由网站服务器检查。",
                         style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { requestAlias = true }) { Text("用本机 M 建议邮箱前缀") }
+                    mobileMoeAlias?.let { suggestion ->
+                        Text("建议前缀：$suggestion", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = {
+                            if (useWebsiteCreation) {
+                                if (SensitiveMailClipboard.copy(this@MainActivity, ClipData.newPlainText("邮箱前缀", suggestion))) {
+                                    message = "已复制建议前缀。"
+                                }
+                            } else {
+                                nativeCreateLocal = suggestion
+                            }
+                            mobileMoeAlias = null
+                        }) { Text(if (useWebsiteCreation) "复制前缀" else "填入草稿") }
+                    }
                     TextButton(onClick={requestHumanVerification()},modifier=Modifier.fillMaxWidth()) {
                         Text("安全验证 / Turnstile")
                     }
@@ -2602,6 +2624,27 @@ class MainActivity : FragmentActivity() {
                 TextButton(onClick = { clearNativeCreateDraft() }) { Text("取消") }
             }
         )
+        if (requestAlias) AlertDialog(
+            onDismissRequest = { requestAlias = false },
+            title = { Text("想给什么用途建邮箱？") },
+            text = { OutlinedTextField(
+                value = purpose, onValueChange = { purpose = it.take(120) }, singleLine = true,
+                label = { Text("例如：课程注册") }
+            ) },
+            confirmButton = { TextButton(enabled = purpose.isNotBlank(), onClick = {
+                requestAlias = false
+                launchMobileMoe(MobileMoeAssistant.ALIAS_MODE, purpose.trim())
+            }) { Text("请 M 建议名称") } },
+            dismissButton = { TextButton(onClick = { requestAlias = false }) { Text("取消") } }
+        )
+    }
+
+    private fun launchMobileMoe(mode: String, value: String) {
+        if (!unlocked || workspace != MailWorkspace.ORDINARY) return
+        val action = runCatching { MobileMoeAssistant.request(this, mode, value) }.getOrNull()
+        if (action == null || runCatching { mobileMoeLaunch.launch(action) }.isFailure) {
+            android.widget.Toast.makeText(this, "请安装支持联动的永久签名版 MobileMoE Chat。", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Creating account-owned mailboxes still requires the existing server's CSRF/Turnstile checks. */
@@ -2747,6 +2790,8 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeMailDetailContent(detail: NativeMailDetail) {
+        val excerpt = androidx.compose.runtime.remember(detail) { MobileMoeAssistant.summaryInput(detail) }
+        var confirmSummary by androidx.compose.runtime.remember(detail.id) { androidx.compose.runtime.mutableStateOf(false) }
         Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal=18.dp,vertical=10.dp),
             verticalArrangement=Arrangement.spacedBy(11.dp)) {
@@ -2785,6 +2830,21 @@ class MainActivity : FragmentActivity() {
             HorizontalDivider()
             val codeCandidate = androidx.compose.runtime.remember(detail.possibleCode, detail.subject, detail.textBody) {
                 MailCodeCandidate.find(detail.possibleCode, detail.subject, detail.textBody)
+            }
+            if (excerpt != null) {
+                TextButton(onClick = { confirmSummary = true }) { Text("用本机 M 摘要") }
+                if (confirmSummary) AlertDialog(
+                    onDismissRequest = { confirmSummary = false },
+                    title = { Text("用本机 M 摘要这封邮件？") },
+                    text = { Text("交给手机上的 MobileMoE 处理当前主题和正文片段。离开摘要页后清除。") },
+                    confirmButton = { TextButton(onClick = {
+                        confirmSummary = false
+                        if (nativeMailDetail?.id == detail.id && nativeMailDetail?.mailboxId == detail.mailboxId) {
+                            launchMobileMoe(MobileMoeAssistant.SUMMARY_MODE, excerpt)
+                        }
+                    }) { Text("确认摘要") } },
+                    dismissButton = { TextButton(onClick = { confirmSummary = false }) { Text("取消") } }
+                )
             }
             if (codeCandidate != null) {
                 Card(modifier = Modifier.fillMaxWidth()) {
