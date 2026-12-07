@@ -1,5 +1,11 @@
 # Orbit Mail for Android
 
+### MobileMoE 本机邮件助手
+
+普通邮箱的纯文本邮件详情可确认交给已安装的 MobileMoE Chat 使用 M 模型生成摘要。筛出有验证码或常见凭据提示的邮件，仅交付最多 2400 字符的主题和正文片段，并省略链接。两个正式签名 App 相互验证身份，邮件通过单次 Android 回调交付，摘要离开后清除。
+
+创建邮箱时可按用途请 M 建议前缀。将前缀带回应用后由用户选择填入或复制，再走现有的域名、额度和身份确认流程。新邮件和验证码继续在 Orbit 查看，删除只能由 Orbit 的现有确认入口执行。
+
 Public Android mail client for the existing [Orbit Mail service](https://inbox.kango99w.de/).
 
 **Status: v0.9.1-dev is a Compose-native test client; not a production release.** Production has an earlier signed-device reader, but native password/TOTP enrollment and new sanitized HTML-only mail support remain pending [backend PR #620](https://github.com/initial2024/kango99w-temp-mail/pull/620).
