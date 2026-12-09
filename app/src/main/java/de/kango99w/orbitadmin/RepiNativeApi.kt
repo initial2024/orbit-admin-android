@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import okhttp3.OkHttpClient
+import okhttp3.Call
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,9 +25,18 @@ internal class RepiNativeApi(configuredOrigin:String) {
     val origin=validateOrigin(configuredOrigin)
     private var cookie:String?=null
     private var generation=0L
-    @Synchronized fun clear(){generation++;cookie=null;client.dispatcher.cancelAll()}
+    private val activeCalls=mutableSetOf<Call>()
+    @Synchronized fun epoch()=generation
+    @Synchronized fun clear(){generation++;cookie=null;activeCalls.forEach{it.cancel()}}
     @Synchronized fun signedIn()=cookie!=null
-    @Synchronized private fun ticket()=generation to cookie
+    @Synchronized private fun ticket(expected:Long):Pair<Long,String?>{
+        if(generation!=expected)throw RepiApiFailure("SESSION_CANCELLED")
+        return generation to cookie
+    }
+    @Synchronized private fun register(expected:Long,call:Call){
+        ticket(expected)
+        activeCalls.add(call)
+    }
     @Synchronized private fun install(expected:Long,value:String){
         if(generation!=expected)throw RepiApiFailure("SESSION_CANCELLED")
         cookie=value
@@ -35,13 +45,16 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
         require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research"))
+        ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
             .header("Cache-Control","no-store")
         if(token!=null)req.header("Cookie","__Host-repi_session=$token")
         if(body!=null)req.header("Origin",endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
         else req.get()
-        client.newCall(req.build()).execute().use{r->
+        val networkCall=client.newCall(req.build())
+        register(expected,networkCall)
+        try{networkCall.execute().use{r->
             val status=r.code
             if(status==401){reject(expected);throw RepiApiFailure("AUTH_REQUIRED")}
             if(status !in 200..299)throw RepiApiFailure("HTTP_$status")
@@ -64,23 +77,24 @@ internal class RepiNativeApi(configuredOrigin:String) {
                     parts.any{it.equals("Path=/",true)}&&parts.any{it.equals("SameSite=Strict",true)}&&
                     parts.none{it.startsWith("Domain=",true)})value else null
             }.singleOrNull()
+            ticket(expected)
             return Response(JSONObject(text),session)
-        }
+        }}finally{synchronized(this){activeCalls.remove(networkCall)}}
     }
     private val client=OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .connectTimeout(12,TimeUnit.SECONDS).readTimeout(100,TimeUnit.SECONDS)
         .callTimeout(115,TimeUnit.SECONDS).build()
 
-    fun login(password:String,totp:String){
+    fun login(password:String,totp:String,expected:Long=epoch()){
         require(password.length in 1..1024&&totp.matches(Regex("[0-9]{6}")))
-        val (g,_)=ticket()
+        val (g,_)=ticket(expected)
         val r=call("/auth/password",JSONObject().put("password",password).put("totp",totp),null,g)
         if(!r.json.optBoolean("ok")||r.session==null)throw RepiApiFailure("AUTH_RESPONSE_INVALID")
         install(g,r.session)
     }
-    fun quota():RepiQuota {
-        val (g,t)=ticket();if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+    fun quota(expected:Long=epoch()):RepiQuota {
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         val j=call("/api/quota",null,t,g).json
         if(j.optString("scope")!="LOCAL_ESTIMATE_NOT_PROVIDER_USAGE")throw RepiApiFailure("QUOTA_UNAVAILABLE")
         val m=j.optInt("minute_reserved",-1);val ml=j.optInt("minute_budget",-1)
@@ -89,36 +103,39 @@ internal class RepiNativeApi(configuredOrigin:String) {
             throw RepiApiFailure("QUOTA_UNAVAILABLE")
         return RepiQuota(m,ml,d,dl,j.optBoolean("cooldown_active",true))
     }
-    fun research(symbols:List<String>,interval:Int):Pair<RepiReport,RepiQuota?>{
+    fun research(symbols:List<String>,interval:Int,expected:Long=epoch()):Pair<RepiReport,RepiQuota?>{
         require(symbols.isNotEmpty()&&symbols.size<=8&&symbols.distinct().size==symbols.size&&symbols.all{it in SYMBOLS})
         require(interval in listOf(1,5,15,30,60))
-        val (g,t)=ticket();if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
-        val before=quota()
-        if(ticket()!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val before=quota(g)
+        if(ticket(g)!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         if(!before.allows(symbols.size))throw RepiApiFailure("QUOTA_LIMIT_OR_COOLDOWN")
         // The service performs the authoritative quota reservation and policy checks.
         val r=call("/api/research",JSONObject().put("source","equity").put("symbols",JSONArray(symbols)).put("interval",interval),t,g)
-        if(ticket()!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
+        if(ticket(g)!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         val report=RepiNativeParser.parse(r.json.toString())
         // The last read is a local estimate, not another provider request. Do not retry research if it fails.
-        val after=runCatching{quota()}.getOrNull()
+        val after=runCatching{quota(g)}.getOrNull()
         return report to after
     }
     /** Separate public spot source; never substitutes equity prices or spends Twelve Data credits. */
-    fun tokenResearch(interval:Int):Pair<RepiReport,RepiQuota?> {
+    fun tokenResearch(interval:Int,expected:Long=epoch()):Pair<RepiReport,RepiQuota?> {
         require(interval in listOf(5,15,30,60,240))
-        val (g,t)=ticket();if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         val r=call("/api/research",JSONObject().put("source","token").put("interval",interval),t,g)
-        if(ticket()!=(g to t))throw RepiApiFailure("SESSION_CANCELLED")
+        if(ticket(g)!=(g to t))throw RepiApiFailure("SESSION_CANCELLED")
         val report=RepiNativeParser.parse(r.json.toString())
         if(report.mode!="PUBLIC_SNAPSHOT"||!report.source.startsWith("Bybit V5 public spot API"))
             throw RepiApiFailure("TOKEN_SOURCE_MISMATCH")
-        return report to runCatching{quota()}.getOrNull()
+        return report to runCatching{quota(g)}.getOrNull()
     }
-    fun logout(){
-        val (g,t)=ticket()
-        clear()
-        if(t!=null)call("/auth/logout",JSONObject(),t,g)
+    fun logout(expected:Long=epoch()){
+        val (next,t)=synchronized(this){
+            val (_,old)=ticket(expected)
+            clear()
+            generation to old
+        }
+        if(t!=null)call("/auth/logout",JSONObject(),t,next)
     }
     companion object {
         val SYMBOLS=listOf("NVDA","AMD","AVGO","GOOGL","AMZN","MSFT","AAPL","QQQ")
