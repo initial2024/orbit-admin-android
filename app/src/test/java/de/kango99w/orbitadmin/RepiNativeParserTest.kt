@@ -35,4 +35,21 @@ class RepiNativeParserTest {
     @Test fun rejectsUnknownObservationPoolReferences(){
         assertTrue(runCatching { RepiNativeParser.parse(report().replace("\"observation_pool\":[\"DEMO-A\"]","\"observation_pool\":[\"OTHER\"]")) }.isFailure)
     }
+    @Test fun tokenQuotesStaySeparateAndRejectFutureOrCrossedQuotes(){
+        val report=org.json.JSONObject(report(symbol="NVDAXUSDT"))
+        val m=report.getJSONObject("market")
+        m.put("source","Bybit V5 public spot API; event clearance not verified")
+        m.put("mode","PUBLIC_SNAPSHOT")
+        val row=m.getJSONArray("ranked").getJSONObject(0)
+        val obs=org.json.JSONObject("""{"symbol":"NVDAXUSDT","quote_timestamp_quality":"RESPONSE_TIME_ONLY","available_at":"2026-12-09T10:00:00Z","observed_at":"2026-12-09T09:59:59Z","bid":"136.16","ask":"136.22","last":"136.21","xstock_multiplier":"1.00282"}""")
+        row.put("risk_observation",obs)
+        assertEquals("136.21",RepiNativeParser.parse(report.toString()).rows.single().quote.toMap()["最近成交 USDT"])
+        obs.put("ask","135")
+        assertTrue(RepiNativeParser.parse(report.toString()).rows.single().quote.isEmpty())
+        obs.put("ask","136.22").put("available_at","2026-12-09T11:00:00Z")
+        assertTrue(RepiNativeParser.parse(report.toString()).rows.single().quote.isEmpty())
+        obs.put("available_at","2026-12-09T10:00:00Z")
+        m.put("source","equity fixture")
+        assertTrue(RepiNativeParser.parse(report.toString()).rows.single().quote.isEmpty())
+    }
 }
