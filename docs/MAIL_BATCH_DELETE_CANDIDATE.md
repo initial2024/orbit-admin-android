@@ -1,0 +1,2 @@
+# Candidate: administrator multi-select
+Long press enters selection; tap toggles, all/invert apply to visible filtered list, selection scoped to current mailbox/owner/filter. Up to 50 explicit IDs, destructive confirmation, serial existing authenticated DELETE routes, exact id/mailbox receipts, stop on first unconfirmed response, no automatic retry. Ordinary account native deletion still requires per-operation password/TOTP; no credential replay or relaxation. Full Android build and device verification pending.

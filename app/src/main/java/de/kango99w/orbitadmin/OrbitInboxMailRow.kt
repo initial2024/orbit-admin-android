@@ -1,6 +1,7 @@
 package de.kango99w.orbitadmin
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,26 +16,27 @@ import androidx.compose.ui.unit.dp
 
 /** Shared native mail presentation only. Caller owns read permission and navigation.
  * null unread means the ordinary read-only API did not supply a read state. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OrbitInboxMailRow(
     sender:String, subject:String, receivedAt:String,
     unread:Boolean?, possibleCode:Boolean, historical:Boolean=false,
-    enabled:Boolean=true, onOpen:()->Unit, sourceLabel:String="", manualLabel:String="", avatar:@Composable ()->Unit
+    enabled:Boolean=true, onOpen:()->Unit, sourceLabel:String="", manualLabel:String="", selected:Boolean=false, selectionMode:Boolean=false, onLongPress:(()->Unit)?=null, avatar:@Composable ()->Unit
 ) {
     val palette=MaterialTheme.colorScheme
     val traditional=MailCodeCandidate.isTraditionalChinese()
     val shape=RoundedCornerShape(12.dp)
     Surface(
         modifier=Modifier.fillMaxWidth().clip(shape)
-            .clickable(enabled=enabled,role=Role.Button,onClick=onOpen),
+            .combinedClickable(enabled=enabled,role=Role.Button,onClick=onOpen,onLongClick=onLongPress),
         shape=shape,
-        color=if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
+        color=if(selected)palette.primaryContainer else if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
             else palette.surface
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(horizontal=10.dp,vertical=8.dp),
             horizontalArrangement=Arrangement.spacedBy(11.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            avatar()
+            if(selectionMode) Checkbox(checked=selected,onCheckedChange=null) else avatar()
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {

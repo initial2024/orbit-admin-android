@@ -5575,6 +5575,46 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Explicit selection, current mailbox only; existing exact server receipts remain authoritative. */
+    private fun deleteNativeAdminBatch(mailbox:AdminNativeMailbox, ids:Set<String>) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||activeSection!=MailSection.ADMIN||
+            adminBusy||!adminMessagesLoaded||adminInboxLoading||adminSelectedMailbox?.id!=mailbox.id||
+            adminSelectedMailbox?.privateMailbox!=mailbox.privateMailbox||ids.isEmpty()||ids.size>50||
+            !AdminNativeModels.validId(mailbox.id)||ids.any{!AdminNativeModels.validId(it)}||
+            !adminMessages.map{it.id}.containsAll(ids))return
+        val epoch=nativeAdminClient.requestEpoch()
+        val generation=adminGeneration.incrementAndGet()
+        val prefix=if(mailbox.privateMailbox)"pieterj-mail" else "ordinary-inbox"
+        adminBusy=true
+        adminMutationNotice="正在等待批量删除回执…"
+        adminIo.execute {
+            val confirmed=mutableSetOf<String>()
+            var stopped=false
+            var unauthorized=false
+            for(id in ids) {
+                if(epoch!=nativeAdminClient.requestEpoch()||generation!=adminGeneration.get()){stopped=true;break}
+                val reply=nativeAdminClient.delete("/api/admin/$prefix/mailboxes/${mailbox.id}/messages/$id",epoch)
+                val v=reply.value
+                if(reply.status==200&&v?.opt("deleted")==true&&v.opt("id")==id&&v.opt("mailbox_id")==mailbox.id)confirmed.add(id)
+                else {unauthorized=reply.status==401;stopped=true;break}
+            }
+            runOnUiThread {
+                if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||
+                    epoch!=nativeAdminClient.requestEpoch()||generation!=adminGeneration.get())return@runOnUiThread
+                adminBusy=false
+                adminMutationNotice="服务器确认删除 ${confirmed.size}/${ids.size} 封。"+if(stopped)"其余未确认，已停止；请刷新核对，不自动重试。" else "正在同步。"
+                adminInboxReadGeneration.incrementAndGet()
+                adminDetailReadGeneration.incrementAndGet()
+                adminDetailCache.clear()
+                if(unauthorized){adminAuthenticated=false;adminLastServerVerifiedAtMs=0L;refreshNativeAdmin();return@runOnUiThread}
+                if(adminSelectedMailbox?.id==mailbox.id&&adminSelectedMailbox?.privateMailbox==mailbox.privateMailbox){
+                    adminMessages=adminMessages.filterNot{it.id in confirmed}
+                    openNativeAdminMailbox(mailbox)
+                }
+            }
+        }
+    }
+
     private fun revokeNativeAdminTrustedDevice() {
         val target = adminRevokeTrustedTarget ?: return
         if (!unlocked || !adminAuthenticated || adminBusy || adminPane != "security" ||
@@ -6668,6 +6708,25 @@ class MainActivity : FragmentActivity() {
                             (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
                                 it.sender.contains(query,ignoreCase=true) || it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true) }
                     }
+                    var picked by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(emptySet<String>())}
+                    var confirmBatch by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(false)}
+                    val visibleIds=messages.map{it.id}.toSet()
+                    val currentPicked=picked.intersect(visibleIds)
+                    val canSelect=adminAuthenticated&&adminMessagesLoaded&&!adminInboxLoading&&!adminBusy
+                    if(currentPicked.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("已选 ${currentPicked.size} 封")
+                            TextButton(enabled=canSelect,onClick={picked=visibleIds}){Text("全选")}
+                            TextButton(enabled=canSelect,onClick={picked=visibleIds-currentPicked}){Text("反选")}
+                            TextButton(onClick={picked=emptySet()}){Text("取消")}
+                            TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={confirmBatch=true}){Text("删除",color=MaterialTheme.colorScheme.error)}
+                        }
+                        if(currentPicked.size>50)Text("单次最多删除50封，请缩小选择。",Modifier.padding(horizontal=12.dp))
+                    } else Text("长按邮件进入多选；全选仅限当前筛选列表。",Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                    if(confirmBatch&&currentPicked.isNotEmpty())AlertDialog(onDismissRequest={confirmBatch=false},title={Text("永久删除所选邮件？")},
+                        text={Text("仅删除当前邮箱内选中的 ${currentPicked.size} 封邮件，不删除邮箱。不可撤销；失败即停止。")},
+                        confirmButton={TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={val target=currentPicked;confirmBatch=false;picked=emptySet();deleteNativeAdminBatch(selected,target)}){Text("确认删除")}},
+                        dismissButton={TextButton(onClick={confirmBatch=false}){Text("取消")}})
                     if(triage!=null&&stillTriageOwner()){
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),
                             horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -6730,8 +6789,10 @@ class MainActivity : FragmentActivity() {
                                 receivedAt=formatNativeMessageTime(item.time),unread=!item.read,
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
                                 historical=!adminMessagesLoaded,
-                                enabled=adminAuthenticated && adminMessagesLoaded && !adminInboxLoading,
-                                onOpen={openNativeAdminMessage(item.id)},
+                                enabled=canSelect,
+                                selected=item.id in currentPicked,selectionMode=currentPicked.isNotEmpty(),
+                                onLongPress={picked=currentPicked+item.id},
+                                onOpen={if(currentPicked.isEmpty())openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
                                 sourceLabel=item.intent?.label().orEmpty(),
                                 manualLabel=if(item.categoryOverride.isNotBlank())"人工分类："+AdminNativeModels.categories[item.categoryOverride].orEmpty() else "",
                                 avatar={MailAvatar(item.sender,38)})
