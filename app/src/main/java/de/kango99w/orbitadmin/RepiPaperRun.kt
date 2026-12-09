@@ -9,7 +9,7 @@ import java.time.Instant
 internal data class RepiPaperRun(
     val mode:String,val source:String,val symbol:String,val currency:String,
     val bars:List<RepiCandle>,val config:RepiPaperEngine.Config,
-    val result:RepiPaperEngine.Result,val created:Instant=Instant.now()
+    val result:RepiPaperEngine.Result,val created:Instant=Instant.now(),val revision:Int=1
 ){
     val dataId:String by lazy{
         val canonical=buildString{
@@ -27,7 +27,8 @@ internal data class RepiPaperRun(
     fun toJson():JSONObject=JSONObject().apply{
         put("mode",mode);put("source",source);put("symbol",symbol);put("quote_currency",currency)
         put("created_at",created.toString());put("dataset_sha256",dataId)
-        put("strategy","EMA_STATE_DELAY_1_BAR_V1");put("execution","DISABLED")
+        put("strategy","EMA_STATE_DELAY_1_BAR_V1");put("revision",revision);put("execution","DISABLED")
+        put("auto_summary",JSONArray(RepiPaperSummary.summarize(this@RepiPaperRun)))
         put("config",JSONObject().apply{
             put("initial",config.initial);put("fast",config.fast);put("slow",config.slow)
             put("fee_pct",config.feePct);put("slippage_pct",config.slippagePct)
@@ -51,11 +52,11 @@ internal data class RepiPaperRun(
         })}})
     }
     companion object{
-        fun bundle(runs:List<RepiPaperRun>):String{
+        fun bundle(runs:List<RepiPaperRun>,control:RepiPaperControl=RepiPaperControl()):String{
             require(runs.size in 1..6)
             return JSONObject().put("schema","repi.paper.audit.v1").put("execution","DISABLED")
                 .put("note","Hypothetical bar-based paper simulation; not live account data or verified historical availability. Residual positions marked, not forced sold.")
-                .put("runs",JSONArray().apply{runs.forEach{put(it.toJson())}}).toString().also{
+                .put("governance",control.json()).put("runs",JSONArray().apply{runs.forEach{put(it.toJson())}}).toString().also{
                     require(it.toByteArray(Charsets.UTF_8).size<=768*1024)
                 }
         }

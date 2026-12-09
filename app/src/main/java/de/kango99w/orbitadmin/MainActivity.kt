@@ -144,6 +144,19 @@ class MainActivity : FragmentActivity() {
     private var repiNotice by mutableStateOf("")
     private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
     private var repiPaperRuns by mutableStateOf<List<RepiPaperRun>>(emptyList())
+    private var repiPaperControl by mutableStateOf(RepiPaperControl())
+    private fun reviewRepiPaper(run:RepiPaperRun){
+        if(!unlocked||!showRepi||repiPrivatePanel||run !in repiPaperRuns)return
+        runCatching{repiPaperControl.review(run)}.onSuccess{repiPaperControl=it;repiNotice="模拟候选评估完成"}.onFailure{repiNotice="候选评估被拒绝：样本不足、重复数据或版本不一致"}
+    }
+    private fun promoteRepiPaper(){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.promote()}.onSuccess{repiPaperControl=it;repiNotice="已切换模拟策略；保留原版本"}.onFailure{repiNotice="候选尚未通过门禁或已失效"}
+    }
+    private fun rollbackRepiPaper(id:Int){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.rollback(id)}.onSuccess{repiPaperControl=it;repiNotice="已创建回退版本；历史结果未改写"}.onFailure{repiNotice="回退不可用或版本上限已达"}
+    }
     private var repiPendingExport:String?=null
     private val repiExportEpoch=AtomicLong()
     private fun recordRepiPaper(run:RepiPaperRun){
@@ -366,6 +379,7 @@ class MainActivity : FragmentActivity() {
         repiGeneration.incrementAndGet()
         repiReports=emptyList()
         clearRepiPaper()
+        repiPaperControl=RepiPaperControl()
         showRepi=false;repiNotice=""
     }
     private fun importRepiReports(){
@@ -1361,7 +1375,7 @@ class MainActivity : FragmentActivity() {
                     if (unlocked && showRepi) {
                         if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
-                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper)
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper)
                             androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
                         }
                     }

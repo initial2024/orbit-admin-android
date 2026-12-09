@@ -16,7 +16,7 @@ import java.util.Locale
 import kotlin.math.sin
 
 @Composable
-internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit){
+internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit,control:RepiPaperControl,onReview:(RepiPaperRun)->Unit,onPromote:()->Unit,onRollback:(Int)->Unit){
     val rows=report?.rows?.filter{it.candles.size>=19}.orEmpty()
     var demo by remember(report){mutableStateOf(true)}
     var symbol by remember(report){mutableStateOf(rows.firstOrNull()?.symbol)}
@@ -27,6 +27,9 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
     var result by remember{mutableStateOf<RepiPaperEngine.Result?>(null)}
     var error by remember{mutableStateOf("")}
     fun reset(){result=null;error=""}
+    var confirm by remember{mutableStateOf<Int?>(null)}
+    LaunchedEffect(control.active.id){reset()}
+    confirm?.let{id->AlertDialog(onDismissRequest={confirm=null},title={Text(if(id==0)"确认切换模拟候选？" else "确认回退策略？")},text={Text("只变更下一次模拟的参数。历史成交和结果不会被重写；不会启用实盘。")},confirmButton={TextButton(onClick={confirm=null;if(id==0)onPromote() else onRollback(id)}){Text("确认")}},dismissButton={TextButton(onClick={confirm=null}){Text("取消")}})}
     fun fmt(v:Double)=String.format(Locale.ROOT,"%.4f",v)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -43,7 +46,7 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
             PaperInput("单边手续费 %（假设）",fee){fee=it;reset()}
             PaperInput("单边不利滑点 %（假设）",slip){slip=it;reset()}
             PaperInput("最小成交金额（假设）",minimum){minimum=it;reset()}
-            Text("基准策略 EMA7/14；信号延迟一完整K线；最大回撤达到20%后锁定停止新买入，尝试下一根开盘退出。跳空或低于最小成交金额可能使亏损更大或残留持仓。")
+            Text("当前模拟策略 R${control.active.id} · EMA${control.active.fast}/14；信号延迟一完整K线；最大回撤达到20%后锁定停止新买入，尝试下一根开盘退出。跳空或低于最小成交金额可能使亏损更大或残留持仓。")
             Button(onClick={
                 reset()
                 try{
@@ -52,14 +55,14 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                         val o=c+kotlin.math.cos(i.toDouble())*0.3
                         RepiCandle(Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i*900L),o,maxOf(o,c)+0.2,minOf(o,c)-0.2,c,100.0)
                     }else rows.firstOrNull{it.symbol==symbol}?.candles?:throw IllegalArgumentException()
-                    val cfg=RepiPaperEngine.Config(initial=capital.toDouble(),feePct=fee.toDouble(),slippagePct=slip.toDouble(),minimumNotional=minimum.toDouble())
+                    val cfg=RepiPaperEngine.Config(initial=capital.toDouble(),fast=control.active.fast,feePct=fee.toDouble(),slippagePct=slip.toDouble(),minimumNotional=minimum.toDouble())
                     val r=RepiPaperEngine.run(bars,cfg)
                     val mode=if(demo)"SYNTHETIC" else report?.mode?:"UNKNOWN"
                     val source=if(demo)"REPI synthetic fixture v1" else report?.source?:"UNKNOWN"
                     val code=if(demo)"DEMO" else symbol?:"UNKNOWN"
                     val currency=if(demo)"VIRTUAL" else if(source.startsWith("Bybit V5 public spot API"))"USDT"
                         else rows.firstOrNull{it.symbol==symbol}?.instrument?.split(" · ")?.getOrNull(1)?:"UNKNOWN"
-                    onRecord(RepiPaperRun(mode,source,code,currency,bars.toList(),cfg,r))
+                    onRecord(RepiPaperRun(mode,source,code,currency,bars.toList(),cfg,r,revision=control.active.id))
                     result=r
                 }catch(_:Exception){error="参数无效或K线不足/不连续，请核对。"}
             },modifier=Modifier.fillMaxWidth()){Text("运行一次模拟自动买卖")}
@@ -69,19 +72,39 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                 Text("结果仅保存在内存；主动导出可留存JSON并交给其他工具复算。不会自动上传。")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     OutlinedButton(onClick={
-                        runCatching{RepiPaperRun.bundle(runs)}.onSuccess(onExport).onFailure{error="导出数据超出限制或无效"}
+                        runCatching{RepiPaperRun.bundle(runs,control)}.onSuccess(onExport).onFailure{error="导出数据超出限制或无效"}
                     }){Text("导出结果")}
                     TextButton(onClick=onClear){Text("清空记录")}
                 }
                 val newest=runs.first()
+                Text("自动归纳",style=MaterialTheme.typography.titleMedium)
+                RepiPaperSummary.summarize(newest).forEach{Text("• "+it)}
+                OutlinedButton(enabled=newest.bars.size>=60&&newest.revision==control.active.id&&control.reviews.size<12&&control.reviews.none{it.dataId==newest.dataId},onClick={onReview(newest)},modifier=Modifier.fillMaxWidth()){Text("生成并评估升级候选")}
+                Text("固定候选EMA5/14、7/14、9/14；前60%选择，后40%仅验证一次；收益必须改善且回撤不扩大。合成或单段数据不能证明真实策略有效。")
                 runs.forEachIndexed{i,run->
-                    Text("#${i+1} ${run.symbol} · ${run.mode} · ${run.currency}")
+                    Text("#${i+1} ${run.symbol} · ${run.mode} · ${run.currency} · R${run.revision}")
                     Text("期末权益 "+fmt(run.result.mark)+" · 净变化 "+fmt(run.result.mark-run.result.initial)+" · 回撤 "+fmt(run.result.maxDrawdownPct)+"%")
                     Text("费率 ${run.config.feePct}% · 滑点 ${run.config.slippagePct}% · 数据 ${run.dataId.take(12)}")
                     if(i>0&&newest.comparable(run))Text("同一数据及初始资金：最新结果差 "+fmt(newest.result.mark-run.result.mark))
                     else if(i>0)Text("数据或初始资金不同，不作直接策略优劣比较。",style=MaterialTheme.typography.labelSmall)
                 }
             }
+            HorizontalDivider()
+            Text("版本与回退点",style=MaterialTheme.typography.titleMedium)
+            Text("R${control.active.id} · EMA${control.active.fast}/14 · 当前模拟参数")
+            control.reviews.lastOrNull()?.let{r->
+                Text("最近候选："+r.reason+" · "+r.mode)
+                if(r.candidate!=null)Text("EMA${r.candidate}/14 · 训练差 "+fmt(r.trainDelta?:0.0)+" · 留出段差 "+fmt(r.validationDelta?:0.0)+" · 回撤差 "+fmt(r.validationDrawdownDelta?:0.0))
+                Button(enabled=r.eligible&&r.base==control.active.id&&control.revisions.size<12,onClick={confirm=0}){Text("确认升级模拟策略")}
+            }
+            control.revisions.asReversed().forEach{rev->
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text("R${rev.id} · EMA${rev.fast}/14",modifier=Modifier.weight(1f))
+                    TextButton(enabled=rev.id!=control.active.id&&control.revisions.size<12,onClick={confirm=rev.id}){Text(if(rev.id==control.active.id)"当前" else "回退")}
+                }
+                Text(rev.reason.take(100),style=MaterialTheme.typography.labelSmall)
+            }
+            Text("最多12个版本/12次评估，达到上限停止追加；版本回退创建新记录。仅本次解锁会话，导出包含版本历史。")
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             result?.let{r->
                 Text(if(demo)"合成数据结果" else "报告片段结果 · 非样本外验证")
