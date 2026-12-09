@@ -28,6 +28,10 @@ android {
         targetSdk = 35
         versionCode = 59
         versionName = "0.9.42"
+        // Owner-approved dedicated HTTPS origin only. Empty keeps private research offline.
+        val repiOrigin = providers.gradleProperty("orbit.repiPrivateOrigin").orNull.orEmpty()
+        require(repiOrigin.isEmpty() || Regex("https://[a-z0-9.-]{4,253}").matches(repiOrigin))
+        buildConfigField("String", "REPI_PRIVATE_ORIGIN", "\"$repiOrigin\"")
         // AVENQIR browser-only is the default; this does not affect Orbit Mail credentials.
         buildConfigField("boolean", "AVENQIR_NATIVE_PASSKEY_ENABLED",
             (providers.gradleProperty("orbit.avenqirNativePasskey").orNull == "true").toString())
