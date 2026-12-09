@@ -44,7 +44,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     @Synchronized private fun reject(expected:Long){if(generation==expected){generation++;cookie=null}}
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research"))
+        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -128,6 +128,13 @@ internal class RepiNativeApi(configuredOrigin:String) {
         if(report.mode!="PUBLIC_SNAPSHOT"||!report.source.startsWith("Bybit V5 public spot API"))
             throw RepiApiFailure("TOKEN_SOURCE_MISMATCH")
         return report to runCatching{quota(g)}.getOrNull()
+    }
+    fun secResearch(expected:Long=epoch()):Pair<RepiReport,RepiQuota?>{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val r=call("/api/sec",null,t,g)
+        val report=RepiNativeParser.parse(r.json.toString())
+        if(report.mode!="SEC_ONLY")throw RepiApiFailure("SEC_SOURCE_MISMATCH")
+        return report to null
     }
     fun logout(expected:Long=epoch()){
         val (next,t)=synchronized(this){
