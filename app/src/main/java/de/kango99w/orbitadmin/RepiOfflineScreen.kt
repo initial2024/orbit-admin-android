@@ -167,6 +167,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
     var filter by remember(report){mutableStateOf("全部")}
     var tab by remember{mutableStateOf("概览")}
+    var lab by remember{mutableStateOf(false)}
     BackHandler{onExit()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
@@ -180,7 +181,12 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
         }
         OutlinedButton(onClick=onPrivate,modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp)){Text("私人行情 · 一键研究")}
         Text(notice.ifBlank{"本地研究 · 交易执行关闭"},Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
-        if(report==null){
+        TextButton(onClick={lab=!lab},modifier=Modifier.fillMaxWidth()){Text(if(lab)"返回报告" else "风险情景实验室")}
+        if(lab){
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp)){
+                item{RepiRiskLab()}
+            }
+        }else if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text("暂无研究报告",style=MaterialTheme.typography.headlineSmall)
                 Text("导入 REPI JSON 后自动解析行情、观察池、风险和图表。也可通过私人行情入口进行按需研究。不显示伪造报价。")
