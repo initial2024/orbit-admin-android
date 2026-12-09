@@ -6502,36 +6502,86 @@ class MainActivity : FragmentActivity() {
                 val triageScope=rememberCoroutineScope()
                 fun stillTriageOwner()=triageOwner!=null&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&
                     activeSection==MailSection.ADMIN&&adminUsername==triageOwner&&adminTriageStore.epoch()==triageEpoch
-                LaunchedEffect(triageOwner,triageEpoch){
-                    triage=if(triageOwner!=null)withContext(Dispatchers.IO){adminTriageStore.load(triageOwner,triageEpoch)} else null
-                    if(!stillTriageOwner())triage=null
-                    else if(triage==null){spamFolder=false;triageNotice="本机邮件规则暂不可读取；所有服务器邮件仍可查看。"}
+                var triageRevision by remember(triageOwner,triageEpoch){mutableStateOf<Long?>(null)}
+                var triageMode by remember(triageOwner,triageEpoch){mutableStateOf("readonly")}
+                var triageReload by remember(triageOwner,triageEpoch){mutableStateOf(0)}
+                var importRules by remember(triageOwner,triageEpoch){mutableStateOf<AdminMailTriage?>(null)}
+                var confirmImportRules by remember(triageOwner,triageEpoch){mutableStateOf(false)}
+                LaunchedEffect(triageOwner,triageEpoch,selected.id,triageReload){
+                    triageBusy=true;triageMode="readonly";triageRevision=null;importRules=null
+                    val owner=triageOwner
+                    if(owner==null){triage=null;triageBusy=false;return@LaunchedEffect}
+                    val epoch=nativeAdminClient.requestEpoch()
+                    val pair=withContext(Dispatchers.IO){
+                        adminTriageStore.load(owner,triageEpoch) to nativeAdminClient.get(AdminMailTriageRemote.PATH,epoch)
+                    }
+                    if(!stillTriageOwner()||epoch!=nativeAdminClient.requestEpoch()){triage=null;triageBusy=false;return@LaunchedEffect}
+                    val remote=AdminMailTriageRemote.parse(pair.second,owner)
+                    if(remote!=null){
+                        triage=remote.rules;triageRevision=remote.revision;triageMode="remote"
+                        importRules=pair.first?.takeIf{remote.revision==0L&&it!=AdminMailTriage()}
+                        triageNotice=if(importRules!=null)"服务器暂无规则。旧本机规则仍保留，可在黑名单中确认导入。" else "已读取服务器邮件规则。"
+                    }else{
+                        triage=pair.first
+                        triageMode=if(pair.second.status==404&&pair.first!=null)"local" else "readonly"
+                        triageNotice=if(triageMode=="local")"后端尚不支持同步；当前规则仅保存于本机。" else "服务器规则未核验；暂显示本机历史规则（只读），请重试。"
+                        if(triage==null)spamFolder=false
+                    }
+                    triageBusy=false
                 }
                 fun changeTriage(next:AdminMailTriage?) {
                     val owner=triageOwner?:return
                     val before=triage?:return
-                    if(next==null){triageNotice="规则无效或已达到本机上限。";return}
+                    if(next==null){triageNotice="规则无效或已达到上限。";return}
                     if(triageBusy||!stillTriageOwner())return
+                    val mode=triageMode
+                    val revision=triageRevision
+                    if(mode=="readonly"){triageNotice="未核验服务器规则，暂不允许修改。";return}
+                    val epoch=nativeAdminClient.requestEpoch()
                     triageBusy=true
                     triageScope.launch{
-                        val saved=withContext(Dispatchers.IO){adminTriageStore.save(owner,triageEpoch,next,before)}
-                        if(stillTriageOwner()){
-                            if(saved){triage=next;triageNotice="已保存本机邮件规则。"}
-                            else triageNotice="未能保存本机规则；请重新进入邮箱核验。"
-                            triageBusy=false
-                        }
+                        if(mode=="remote"&&revision!=null){
+                            val reply=withContext(Dispatchers.IO){
+                                nativeAdminClient.post(AdminMailTriageRemote.PATH,AdminMailTriageRemote.payload(owner,revision,next),epoch)
+                            }
+                            if(stillTriageOwner()&&epoch==nativeAdminClient.requestEpoch()){
+                                val result=AdminMailTriageRemote.parse(reply,owner)
+                                if(result!=null&&result.revision==revision+1&&result.rules==next){
+                                    triage=result.rules;triageRevision=result.revision;importRules=null
+                                    triageNotice="服务器已确认保存规则，可在其他已同步设备读取。"
+                                }else{
+                                    triageMode="readonly";triageRevision=null
+                                    triageNotice=if(reply.status==409)"服务器规则版本或账号已变化；请刷新后重新修改。" else "服务器未确认保存；请刷新核对，不自动覆盖。"
+                                }
+                                triageBusy=false
+                            }
+                        }else if(mode=="local"){
+                            val saved=withContext(Dispatchers.IO){adminTriageStore.save(owner,triageEpoch,next,before)}
+                            if(stillTriageOwner()){
+                                if(saved){triage=next;triageNotice="已保存本机规则，尚未同步服务器。"}
+                                else triageNotice="本机保存失败；请重新进入邮箱核验。"
+                                triageBusy=false
+                            }
+                        }else triageBusy=false
                     }
                 }
+                if(confirmImportRules&&importRules!=null&&triageRevision==0L&&stillTriageOwner())AlertDialog(
+                    onDismissRequest={confirmImportRules=false},title={Text("导入旧本机邮件规则？")},
+                    text={Text("仅在服务器尚未建立规则时导入。会保存发件人黑名单及垃圾邮件标记；不删除邮件。旧本机记录保留。")},
+                    confirmButton={TextButton(enabled=!triageBusy,onClick={confirmImportRules=false;changeTriage(importRules)}){Text("确认导入")}},
+                    dismissButton={TextButton(onClick={confirmImportRules=false}){Text("取消")}})
                 if(showBlocked&&stillTriageOwner()) AlertDialog(onDismissRequest={showBlocked=false},
                     title={Text("已拉黑发件人")},
                     text={Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text("仅本设备分类；服务器仍然正常收信。",style=MaterialTheme.typography.bodySmall)
+                        Text(if(triageMode=="remote")"服务器保存的分类规则；不拒收、不删除邮件。" else "本机规则或历史快照；尚未确认服务端同步。",style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!triageBusy,onClick={triageReload++}){Text("刷新服务器规则")}
+                        if(importRules!=null&&triageRevision==0L)TextButton(enabled=!triageBusy,onClick={confirmImportRules=true;showBlocked=false}){Text("导入旧本机规则")}
                         val blocked=triage?.blocked.orEmpty()
                         if(blocked.isEmpty())Text("暂无已拉黑发件人")
                         blocked.sorted().forEach{address->
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text(address,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                                TextButton(enabled=!triageBusy,onClick={changeTriage(triage?.block(address,false))}){Text("解除")}
+                                TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={changeTriage(triage?.block(address,false))}){Text("解除")}
                             }
                         }
                     }},
@@ -6616,16 +6666,16 @@ class MainActivity : FragmentActivity() {
                             val blockedSender=senderContact?.email?.let{it in rules.blocked}==true
                             var confirmBlock by remember(detail.id){mutableStateOf(false)}
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-                                TextButton(enabled=!triageBusy,onClick={changeTriage(rules.mark(selected.id,detail.id,!manualSpam))}){
+                                TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={changeTriage(rules.mark(selected.id,detail.id,!manualSpam))}){
                                     Text(if(manualSpam)"移除垃圾标记" else "标记垃圾邮件")
                                 }
-                                if(senderContact!=null)TextButton(enabled=!triageBusy,onClick={if(blockedSender)changeTriage(rules.block(detail.sender,false))else confirmBlock=true}){
+                                if(senderContact!=null)TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={if(blockedSender)changeTriage(rules.block(detail.sender,false))else confirmBlock=true}){
                                     Text(if(blockedSender)"解除拉黑" else "拉黑发件人")
                                 }
                             }
-                            if(blockedSender)Text("该发件人已拉黑，邮件归入本机垃圾邮件。",style=MaterialTheme.typography.labelSmall)
+                            if(blockedSender)Text("该发件人已拉黑，邮件归入垃圾邮件分类。",style=MaterialTheme.typography.labelSmall)
                             if(confirmBlock)AlertDialog(onDismissRequest={confirmBlock=false},title={Text("拉黑此发件人？")},
-                                text={Text("仅将该地址的邮件移至本机垃圾分类，不删除邮件或阻断收信。可以随时解除。")},
+                                text={Text("仅将该地址的邮件移至垃圾分类，不删除邮件或阻断收信。可以随时解除。")},
                                 confirmButton={TextButton(onClick={confirmBlock=false;changeTriage(rules.block(detail.sender,true))}){Text("拉黑")}},
                                 dismissButton={TextButton(onClick={confirmBlock=false}){Text("取消")}})
                         }
@@ -6768,8 +6818,8 @@ class MainActivity : FragmentActivity() {
                     if(messages.isEmpty() && !adminBusy) {
                         Text(when {
                             !adminMessagesLoaded -> "邮件列表尚未验证，不能判定为空邮箱。"
-                            spamFolder && spamCount==0 -> "暂无垃圾邮件（本机分类）。"
-                            !spamFolder && spamCount==adminMessages.size && spamCount>0 -> "邮件均在本机垃圾邮件分类中。"
+                            spamFolder && spamCount==0 -> "暂无垃圾邮件（当前规则分类）。"
+                            !spamFolder && spamCount==adminMessages.size && spamCount>0 -> "邮件均在垃圾邮件分类中。"
                             unreadOnly && adminMessages.isNotEmpty() -> "没有匹配的未读邮件，可关闭未读筛选。"
                             adminMessages.isNotEmpty() -> "搜索过滤了当前邮件，请清除搜索词。"
                             selected.messageCount>0 ->
