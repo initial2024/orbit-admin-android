@@ -77,7 +77,7 @@ internal object RepiNativeParser {
         require(mode in setOf("SYNTHETIC","HISTORICAL","PUBLIC_SNAPSHOT","SEC_ONLY"))
         val k=if(secOnly)JSONObject() else requireNotNull(m.optJSONObject("market"))
         val asOf=m.str("as_of").ifBlank { nested?.str("as_of").orEmpty() }
-        val tape=root.optJSONObject("dataset")?.takeUnless{secOnly}?.let{RepiHistoricalTape.parse(it,mode,m.str("source"),time(asOf))}
+        val tape=root.optJSONObject("dataset")?.takeIf{!secOnly&&mode in listOf("PUBLIC_SNAPSHOT","HISTORICAL")}?.let{RepiHistoricalTape.parse(it,mode,m.str("source"),time(asOf))}
         val a=m.optJSONArray("ranked")
         val pool=m.optJSONArray("observation_pool")
         require(secOnly||(a!=null&&pool!=null))

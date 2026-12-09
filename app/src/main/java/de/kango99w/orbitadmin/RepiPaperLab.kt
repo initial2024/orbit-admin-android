@@ -86,6 +86,10 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                     }){Text("导出结果")}
                     TextButton(onClick=onClear){Text("清空记录")}
                 }
+                OutlinedButton(onClick={
+                    runCatching{RepiPaperRun.bundle(listOf(runs.first()),control)}.onSuccess(onExport).onFailure{error="单次结果超出限制或无效"}
+                }){Text("仅导出最新一次")}
+                Text("较长历史序列可能使批量导出超过768 KiB，使用单次导出。",style=MaterialTheme.typography.labelSmall)
                 val newest=runs.first()
                 Text("自动归纳",style=MaterialTheme.typography.titleMedium)
                 RepiPaperSummary.summarize(newest).forEach{Text("• "+it)}

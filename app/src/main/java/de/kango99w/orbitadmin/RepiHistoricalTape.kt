@@ -17,7 +17,7 @@ internal object RepiHistoricalTape {
         if(mode=="HISTORICAL"){
             require(ds.optString("execution")=="DISABLED")
             require(ds.optString("provenance")=="USER_SUPPLIED_UNVERIFIED"&&ds.optString("availability_basis")=="USER_SUPPLIED_EXPLICIT")
-            require(ds.optString("product") to ds.optString("currency") in setOf("US_EQUITY" to "USD","STOCK_TOKEN_SPOT" to "USDT"))
+            require((ds.optString("product") to ds.optString("currency")) in setOf("US_EQUITY" to "USD","STOCK_TOKEN_SPOT" to "USDT"))
         }else require(source.startsWith("Bybit V5 public spot API")||source.startsWith("Twelve Data US equity OHLC"))
         val rows=ds.getJSONArray("bars")
         require(rows.length() in 0..1000)
