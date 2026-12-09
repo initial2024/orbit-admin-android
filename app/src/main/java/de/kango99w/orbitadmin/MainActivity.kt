@@ -240,6 +240,7 @@ class MainActivity : FragmentActivity() {
     private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({
         repiApi.research(symbols,interval)
     },"研究报告已返回",true)
+    private fun repiTokenResearch(interval:Int)=repiNetwork({repiApi.tokenResearch(interval)},"代币现货研究报告已返回",true)
     private fun repiLogout()=repiNetwork({repiApi.logout();null to null},"已退出私人服务")
     private var repiRendered=false
     private var repiForeground=false
@@ -1301,7 +1302,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel)
                             androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
