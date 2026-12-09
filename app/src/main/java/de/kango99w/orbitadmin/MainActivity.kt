@@ -143,6 +143,60 @@ class MainActivity : FragmentActivity() {
     private var showRepi by mutableStateOf(false)
     private var repiNotice by mutableStateOf("")
     private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
+    private var repiPaperRuns by mutableStateOf<List<RepiPaperRun>>(emptyList())
+    private var repiPendingExport:String?=null
+    private val repiExportEpoch=AtomicLong()
+    private fun recordRepiPaper(run:RepiPaperRun){
+        if(unlocked&&showRepi&&!repiPrivatePanel)repiPaperRuns=(listOf(run)+repiPaperRuns).take(6)
+    }
+    private fun clearRepiPaper(){
+        repiExportEpoch.incrementAndGet()
+        repiPendingExport=null
+        repiPaperRuns=emptyList()
+    }
+    private val repiExportPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        val payload=repiPendingExport
+        repiPendingExport=null
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||payload==null)return@registerForActivityResult
+        val generation=repiExportEpoch.incrementAndGet()
+        repiIo.execute{
+            val bytes=payload.toByteArray(Charsets.UTF_8)
+            val ok=try{
+                require(bytes.size<=768*1024&&generation==repiExportEpoch.get())
+                contentResolver.openOutputStream(uri,"w")?.use{out->
+                    var offset=0
+                    while(offset<bytes.size){
+                        check(generation==repiExportEpoch.get())
+                        val n=minOf(8192,bytes.size-offset)
+                        out.write(bytes,offset,n);offset+=n
+                    }
+                    out.flush()
+                    check(generation==repiExportEpoch.get())
+                }?:throw java.io.IOException("NO_OUTPUT")
+                generation==repiExportEpoch.get()
+            }catch(_:Exception){false}finally{bytes.fill(0)}
+            runOnUiThread{
+                if(unlocked&&showRepi&&generation==repiExportEpoch.get())
+                    repiNotice=if(ok)"模拟结果JSON已保存至所选位置" else "导出未完成，所选位置可能存在不完整文件"
+            }
+        }
+    }
+    private fun exportRepiPaper(payload:String){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        if(payload.toByteArray(Charsets.UTF_8).size>768*1024){repiNotice="导出数据超限";return}
+        repiPendingExport=payload
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiExportPicker.launch("repi-paper-results.json")}
+        catch(_:Exception){
+            repiPendingExport=null;pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+            repiNotice="无法打开系统保存选择器";updateRepiCapture()
+        }
+    }
     private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
     private var repiPrivatePanel by mutableStateOf(false)
     private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
@@ -311,6 +365,7 @@ class MainActivity : FragmentActivity() {
         repiApiUi=RepiApiUi(repiApi.origin!=null)
         repiGeneration.incrementAndGet()
         repiReports=emptyList()
+        clearRepiPaper()
         showRepi=false;repiNotice=""
     }
     private fun importRepiReports(){
@@ -1306,7 +1361,7 @@ class MainActivity : FragmentActivity() {
                     if (unlocked && showRepi) {
                         if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
-                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel)
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper)
                             androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
                         }
                     }

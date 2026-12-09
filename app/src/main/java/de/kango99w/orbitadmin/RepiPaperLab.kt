@@ -16,7 +16,7 @@ import java.util.Locale
 import kotlin.math.sin
 
 @Composable
-internal fun RepiPaperLab(report:RepiReport?){
+internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit){
     val rows=report?.rows?.filter{it.candles.size>=19}.orEmpty()
     var demo by remember(report){mutableStateOf(true)}
     var symbol by remember(report){mutableStateOf(rows.firstOrNull()?.symbol)}
@@ -52,9 +52,36 @@ internal fun RepiPaperLab(report:RepiReport?){
                         val o=c+kotlin.math.cos(i.toDouble())*0.3
                         RepiCandle(Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i*900L),o,maxOf(o,c)+0.2,minOf(o,c)-0.2,c,100.0)
                     }else rows.firstOrNull{it.symbol==symbol}?.candles?:throw IllegalArgumentException()
-                    result=RepiPaperEngine.run(bars,RepiPaperEngine.Config(initial=capital.toDouble(),feePct=fee.toDouble(),slippagePct=slip.toDouble(),minimumNotional=minimum.toDouble()))
+                    val cfg=RepiPaperEngine.Config(initial=capital.toDouble(),feePct=fee.toDouble(),slippagePct=slip.toDouble(),minimumNotional=minimum.toDouble())
+                    val r=RepiPaperEngine.run(bars,cfg)
+                    val mode=if(demo)"SYNTHETIC" else report?.mode?:"UNKNOWN"
+                    val source=if(demo)"REPI synthetic fixture v1" else report?.source?:"UNKNOWN"
+                    val code=if(demo)"DEMO" else symbol?:"UNKNOWN"
+                    val currency=if(demo)"VIRTUAL" else if(source.startsWith("Bybit V5 public spot API"))"USDT"
+                        else rows.firstOrNull{it.symbol==symbol}?.instrument?.split(" · ")?.getOrNull(1)?:"UNKNOWN"
+                    onRecord(RepiPaperRun(mode,source,code,currency,bars.toList(),cfg,r))
+                    result=r
                 }catch(_:Exception){error="参数无效或K线不足/不连续，请核对。"}
             },modifier=Modifier.fillMaxWidth()){Text("运行一次模拟自动买卖")}
+            if(runs.isNotEmpty()){
+                HorizontalDivider()
+                Text("本次解锁会话的模拟结果 · ${runs.size}/6",style=MaterialTheme.typography.titleMedium)
+                Text("结果仅保存在内存；主动导出可留存JSON并交给其他工具复算。不会自动上传。")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    OutlinedButton(onClick={
+                        runCatching{RepiPaperRun.bundle(runs)}.onSuccess(onExport).onFailure{error="导出数据超出限制或无效"}
+                    }){Text("导出结果")}
+                    TextButton(onClick=onClear){Text("清空记录")}
+                }
+                val newest=runs.first()
+                runs.forEachIndexed{i,run->
+                    Text("#${i+1} ${run.symbol} · ${run.mode} · ${run.currency}")
+                    Text("期末权益 "+fmt(run.result.mark)+" · 净变化 "+fmt(run.result.mark-run.result.initial)+" · 回撤 "+fmt(run.result.maxDrawdownPct)+"%")
+                    Text("费率 ${run.config.feePct}% · 滑点 ${run.config.slippagePct}% · 数据 ${run.dataId.take(12)}")
+                    if(i>0&&newest.comparable(run))Text("同一数据及初始资金：最新结果差 "+fmt(newest.result.mark-run.result.mark))
+                    else if(i>0)Text("数据或初始资金不同，不作直接策略优劣比较。",style=MaterialTheme.typography.labelSmall)
+                }
+            }
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             result?.let{r->
                 Text(if(demo)"合成数据结果" else "报告片段结果 · 非样本外验证")

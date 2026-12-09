@@ -199,7 +199,7 @@ private fun RepiBlock(title:String, body:@Composable ColumnScope.()->Unit){
 /** Native Compose research screen. All report content lives in the unlocked activity's memory. */
 @Composable
 internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:List<RepiReport>,
-    onExit:()->Unit,onImport:()->Unit,onClear:()->Unit,onTheme:(OrbitAppearanceMode)->Unit,onPrivate:()->Unit){
+    onExit:()->Unit,onImport:()->Unit,onClear:()->Unit,onTheme:(OrbitAppearanceMode)->Unit,onPrivate:()->Unit,paperRuns:List<RepiPaperRun>,onPaperRecord:(RepiPaperRun)->Unit,onPaperExport:(String)->Unit,onPaperClear:()->Unit){
     var reportIndex by remember(reports){mutableStateOf(0)}
     val report=reports.getOrNull(reportIndex)
     var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
@@ -235,7 +235,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                 for(t in listOf("盈亏","分批退出","估值","模拟策略"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp)){
-                item{when(labTab){"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report);else->RepiRiskLab()}}
+                item{when(labTab){"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report,paperRuns,onPaperRecord,onPaperExport,onPaperClear);else->RepiRiskLab()}}
             }
         }else if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
