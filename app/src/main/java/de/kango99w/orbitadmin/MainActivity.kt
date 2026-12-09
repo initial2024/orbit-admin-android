@@ -145,6 +145,46 @@ class MainActivity : FragmentActivity() {
     private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
     private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
     private var repiPrivatePanel by mutableStateOf(false)
+    private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
+    private var repiPasswordInput by mutableStateOf("")
+    private var repiVaultBusy by mutableStateOf(false)
+    private var repiVaultAt=0L
+    private var repiVaultNotice by mutableStateOf("")
+    private fun repiCredentialId():String?=repiApi.origin?.let{"repi:$it"}
+    private fun hasRepiVaultSheet():Boolean {
+        val age=SystemClock.elapsedRealtime()-repiVaultAt
+        return unlocked&&showRepi&&repiPrivatePanel&&repiVaultBusy&&repiVaultAt>0L&&age in 0..90_000L
+    }
+    private fun cancelRepiVault(){
+        repiPasswordVault.cancel()
+        repiVaultBusy=false;repiVaultAt=0L;repiPasswordInput="";repiVaultNotice=""
+    }
+    private fun chooseRepiVault(){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.signedIn||repiApiUi.busy||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime();repiVaultNotice=""
+        repiPasswordVault.choose{username,password,error->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(!unlocked||!showRepi||!repiPrivatePanel)return@choose
+            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){lock();return@choose}
+            if(error!=null||username!=id||password.isNullOrBlank()||password.length>1024){
+                repiVaultNotice=if(error!=null)"系统未提供密码，请手动输入或重新选择。" else "所选凭据不属于此 REPI 私人服务，未使用。"
+                return@choose
+            }
+            repiPasswordInput=password
+            repiVaultNotice="已填入 REPI 密码，请输入动态验证码后登录。"
+        }
+    }
+    private fun saveRepiVault(password:String){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiApiUi.signedIn||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime()
+        repiPasswordVault.saveAfterVerifiedLogin(id,password){saved,_->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(unlocked&&showRepi&&repiPrivatePanel)
+                repiVaultNotice=if(saved)"REPI 密码已保存至系统密码箱。" else "未确认保存；仍可手动登录。"
+        }
+    }
     private var repiApiUi by mutableStateOf(RepiApiUi(false))
     private val repiNetworkIo=Executors.newSingleThreadExecutor()
     private var repiNetworkGeneration=0L
@@ -156,6 +196,7 @@ class MainActivity : FragmentActivity() {
         repiPrivatePanel=true
     }
     private fun hideRepiPrivatePanel(){
+        cancelRepiVault()
         if(repiApiUi.busy){
             repiNetworkGeneration++
             repiApi.clear()
@@ -164,8 +205,8 @@ class MainActivity : FragmentActivity() {
         repiRendered=false
         repiPrivatePanel=false
     }
-    private fun repiNetwork(action:()->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false){
-        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiApi.origin==null)return
+    private fun repiNetwork(action:()->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false,onVerified:(()->Unit)?=null){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||repiApi.origin==null)return
         val epoch=++repiNetworkGeneration
         repiApiUi=repiApiUi.copy(busy=true,message="正在请求私人服务…")
         repiNetworkIo.execute{
@@ -178,6 +219,7 @@ class MainActivity : FragmentActivity() {
                 repiApiUi=RepiApiUi(true,signed,false,
                     if(value==null)"请求未完成：$reason" else success,
                     if(signed)value?.second else null)
+                if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
                     repiReports=(listOf(requireNotNull(value.first))+repiReports).take(4)
@@ -187,10 +229,13 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
-    private fun repiLogin(password:String,totp:String)=repiNetwork({
-        repiApi.login(password,totp)
-        null to repiApi.quota()
-    },"私人会话已认证并核查额度")
+    private fun repiLogin(password:String,totp:String,save:Boolean){
+        repiPasswordInput=""
+        repiNetwork({
+            repiApi.login(password,totp)
+            null to repiApi.quota()
+        },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
+    }
     private fun repiQuota()=repiNetwork({null to repiApi.quota()},"额度已更新")
     private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({
         repiApi.research(symbols,interval)
@@ -257,6 +302,7 @@ class MainActivity : FragmentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         repiRendered=false
         repiPrivatePanel=false
+        cancelRepiVault()
         repiNetworkGeneration++
         repiApi.clear()
         repiApiUi=RepiApiUi(repiApi.origin!=null)
@@ -1255,7 +1301,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiLogout)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel)
                             androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
@@ -8420,6 +8466,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         if (pickerPending && !pickerReturnAllowed()) lock()
+        if(repiVaultBusy && !hasRepiVaultSheet()) lock()
         if(adminSystemCredentialBusy && !hasActiveCredentialSheet()) lock()
         if(adminPasskeySheetAtMs>0L && !hasPasskeySheet()) lock()
         refreshAvenqirPublicStatus()
@@ -8451,7 +8498,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() ||
+        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() || hasRepiVaultSheet() ||
             hasPasskeySheet()) {
             browser?.onPause()
             browser?.pauseTimers()
