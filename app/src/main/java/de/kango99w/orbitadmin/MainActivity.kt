@@ -142,23 +142,31 @@ class MainActivity : FragmentActivity() {
 
     private var showRepi by mutableStateOf(false)
     private var repiNotice by mutableStateOf("")
-    private var repiView:WebView?=null
+    private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
+    private var repiRendered=false
+    private var repiForeground=false
     private val repiGeneration=AtomicLong()
     private val repiIo=Executors.newSingleThreadExecutor()
+    // Only the native, unlocked REPI research surface may be captured.
+    private fun updateRepiCapture(){
+        val deviceLocked=(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
+        if(unlocked&&showRepi&&repiRendered&&repiForeground&&hasWindowFocus()&&!pickerPending&&!documentPickerOutstanding&&!deviceLocked)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
     private val repiPicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
         val safe=pickerPending&&pickerReturnAllowed()
         pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
         if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
         if(uris.isEmpty())return@registerForActivityResult
         if(uris.size>RepiOfflinePolicy.MAX_IMPORT_FILES){repiNotice="单次最多4份报告";return@registerForActivityResult}
         val generation=repiGeneration.incrementAndGet()
-        val view=repiView
-        repiNotice="正在读取本地报告…"
+        repiNotice="正在自动校验报告…"
         repiIo.execute{
             val payload=try{
-                val arr=JSONArray()
                 var total=0
-                for((index,uri) in uris.withIndex()){
+                uris.map{uri->
                     require(uri.scheme=="content")
                     val out=ByteArrayOutputStream()
                     contentResolver.openInputStream(uri)?.use{input->
@@ -169,38 +177,42 @@ class MainActivity : FragmentActivity() {
                             out.write(buf,0,n)
                         }
                     }?:throw IllegalArgumentException("unreadable")
-                    val value=out.toByteArray().toString(Charsets.UTF_8)
-                    arr.put(JSONObject().put("name","report-${index+1}.json").put("text",value))
+                    RepiNativeParser.parse(out.toByteArray().toString(Charsets.UTF_8))
                 }
-                arr.toString().replace("\u2028","\\u2028").replace("\u2029","\\u2029")
             }catch(_:Exception){null}
             runOnUiThread{
-                if(!unlocked||!showRepi||generation!=repiGeneration.get()||view==null||view!==repiView||
-                    view.url!=RepiOfflinePolicy.ENTRY)return@runOnUiThread
-                if(payload==null){repiNotice="读取失败或报告超过384 KiB；未上传任何数据。";return@runOnUiThread}
-                view.evaluateJavascript("if(typeof window.repiImportLocalReports==='function'){window.repiImportLocalReports($payload);true}else{false}"){result->
-                    if(unlocked&&showRepi&&generation==repiGeneration.get()&&view===repiView)
-                        repiNotice=if(result=="true")"报告已交给本地校验器，请在自选页查看。" else "页面尚未就绪，请重新导入。"
-                }
+                if(!unlocked||!showRepi||generation!=repiGeneration.get())return@runOnUiThread
+                if(payload==null){repiNotice="导入失败：报告无效或超过384 KiB；原报告保留。";return@runOnUiThread}
+                repiReports=payload
+                repiNotice="已自动校验 ${payload.size} 份报告 · 仅保存在当前会话内存"
             }
         }
+    }
+    private fun clearRepiReports(){
+        repiGeneration.incrementAndGet()
+        repiReports=emptyList()
+        repiNotice="已清空当前报告"
     }
     private fun selectRepi(){
         if(!unlocked||!showProductChooser||documentPickerOutstanding)return
         repiGeneration.incrementAndGet()
-        repiNotice="离线研究 · 不联网，不连接交易账户"
+        repiRendered=false
+        repiNotice="原生离线研究 · 不连接交易账户"
         showRepi=true
     }
     private fun closeRepi(){
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
         repiGeneration.incrementAndGet()
-        repiView?.stopLoading();repiView=null
+        repiReports=emptyList()
         showRepi=false;repiNotice=""
     }
     private fun importRepiReports(){
-        if(!unlocked||!showRepi||repiView?.url!=RepiOfflinePolicy.ENTRY||pickerPending||documentPickerOutstanding)return
+        if(!unlocked||!showRepi||pickerPending||documentPickerOutstanding)return
         pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
         try{repiPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
-        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器"}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器";updateRepiCapture()}
     }
 
     // Public directory metadata only; independent of mail and owner sessions.
@@ -780,6 +792,7 @@ class MainActivity : FragmentActivity() {
     private val adminScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && showRepi) lock()
         }
     }
     private fun clearAdminBriefAway() {
@@ -1110,6 +1123,7 @@ class MainActivity : FragmentActivity() {
         initialUnlockPending = savedInstanceState == null
         resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         ContextCompat.registerReceiver(this, adminScreenOffReceiver,
             IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createNotificationChannel()
@@ -1183,7 +1197,10 @@ class MainActivity : FragmentActivity() {
             OrbitMailTheme(appearanceMode) {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
-                    if (unlocked && showRepi) RepiOfflineScreen(appearanceMode,repiNotice,::closeRepi,::importRepiReports){repiView=it}
+                    if (unlocked && showRepi) {
+                        RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode)
+                        androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
+                    }
                     else if (unlocked && showProductChooser) DestinationChooser()
                     else if (unlocked && adminRestoreChecking) AdminRestoreScreen()
                     else if (unlocked) AdminScreen() else LockScreen()
@@ -7783,8 +7800,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
-        closeRepi()
         clearAdminBriefAway()
+        closeRepi()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
@@ -8317,8 +8334,15 @@ class MainActivity : FragmentActivity() {
         if (initialUnlockPending && !unlocked) requestUnlock()
     }
 
+    override fun onPause() {
+        repiForeground=false
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        repiForeground=true
         val away = adminBriefAwayAtMs
         if (away != 0L) {
             clearAdminBriefAway()
@@ -8362,6 +8386,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        updateRepiCapture()
         if (hasFocus) SensitiveMailClipboard.clearExpired(this)
     }
 
@@ -8466,9 +8491,9 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        clearAdminBriefAway()
         closeRepi()
         repiIo.shutdownNow()
-        clearAdminBriefAway()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
