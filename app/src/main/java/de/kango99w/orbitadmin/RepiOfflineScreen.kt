@@ -90,7 +90,12 @@ internal object RepiNativeParser {
             val technical=tech?.pairs().orEmpty()+tech?.optJSONObject("bollinger20")?.pairs().orEmpty()
             val obs=row.optJSONObject("risk_observation")
             val tokenSource=m.str("source").startsWith("Bybit V5 public spot API")
-            val quote=if(tokenSource&&obs!=null&&obs.str("symbol")==s&&obs.str("quote_timestamp_quality")=="RESPONSE_TIME_ONLY"&&time(obs.str("available_at"))?.let{t->time(asOf)?.let{t<=it}==true}==true){
+            val observedAt=obs?.str("observed_at")?.let(::time)
+            val availableAt=obs?.str("available_at")?.let(::time)
+            val reportAt=time(asOf)
+            val quote=if(tokenSource&&mode=="PUBLIC_SNAPSHOT"&&obs!=null&&obs.str("symbol")==s&&
+                obs.str("quote_timestamp_quality")=="RESPONSE_TIME_ONLY"&&observedAt!=null&&
+                availableAt!=null&&reportAt!=null&&observedAt<=availableAt&&availableAt<=reportAt){
                 val bid=obs.num("bid");val ask=obs.num("ask");val last=obs.num("last")
                 if(bid!=null&&ask!=null&&last!=null&&bid>0&&ask>=bid&&last>0)listOf("公共买一 USDT" to number(bid),"公共卖一 USDT" to number(ask),"最近成交 USDT" to number(last),"转换系数" to (obs.num("xstock_multiplier")?.takeIf{it>0}?.toString()?:"—"),"接口响应时间（非成交时间）" to obs.str("observed_at")) else emptyList()
             }else emptyList()
