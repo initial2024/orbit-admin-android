@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import java.time.Instant
+import java.time.Duration
 import java.util.Locale
 import kotlin.math.max
 
@@ -56,6 +57,8 @@ internal object RepiNativeParser {
                 result.lastOrNull()?.let { t<=it.end }==true)return emptyList()
             result.add(RepiCandle(t,o,h,l,c,vol))
         }
+        val intervals=result.zipWithNext{a,b->Duration.between(a.end,b.end).seconds}.distinct()
+        if(intervals.size!=1||intervals.single()<=0)return emptyList()
         return result
     }
     fun parse(text:String):RepiReport {
@@ -93,7 +96,8 @@ internal object RepiNativeParser {
             }else emptyList()
             RepiRow(s,row.str("sector").ifBlank{"未分类"},number(row.num("score")),veto,
                 listOf("5周期收益 %" to number(f?.num("return_5bar_pct")),
-                    "ATR %" to number(f?.num("atr14_pct")),"相对量" to number(f?.num("relative_volume"))),
+                    "ATR %" to number(f?.num("atr14_pct")),"相对量" to number(f?.num("relative_volume")),
+                    "EMA7" to number(f?.num("ema7")),"EMA14" to number(f?.num("ema14")),"EMA28" to number(f?.num("ema28"))),
                 candles(row,time(asOf)),
                 listOfNotNull(ins?.str("product"),ins?.str("currency"),ins?.str("last_completed_end")).filter { it.isNotBlank() }.joinToString(" · "),
                 technical,row.optJSONObject("factors")?.pairs().orEmpty(),quote)
@@ -152,6 +156,9 @@ private fun RepiChart(candles:List<RepiCandle>){
     val prior=candles.dropLast(1).takeLast(20)
     Text("前期低点 ${prior.minOf{it.low}} · 最新收盘 ${candles.last().close} · 前期高点 ${prior.maxOf{it.high}}",
         style=MaterialTheme.typography.bodySmall)
+    val seconds=Duration.between(candles[0].end,candles[1].end).seconds
+    Text("K线周期："+if(seconds%60L==0L)"${seconds/60} 分钟" else "$seconds 秒",style=MaterialTheme.typography.labelSmall)
+    Text("最后收盘 UTC：${candles.last().end}",style=MaterialTheme.typography.labelSmall)
     Text("已收盘 K 线及成交量 · 不是实时价格或预测",style=MaterialTheme.typography.labelSmall)
 }
 
@@ -229,7 +236,13 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                         items(visible,key={it.symbol}){r->
                             RepiBlock(r.symbol){
                                 Text("${r.sector} · 评分 ${r.score}")
-                                Text(r.veto.joinToString("；").ifBlank{"无已记录否决（非交易授权）"})
+                                Text(r.veto.joinToString("；"){when(it){
+                                    "STALE_BAR"->"K线已过时";"INSUFFICIENT_HISTORY"->"历史数据不足";
+                                    "EVENT_UNRESOLVED_OR_UNKNOWN"->"事件风险未解除或未知";
+                                    "TRADABILITY_UNKNOWN_OR_BLOCKED"->"账户可交易性未知";
+                                    "PUBLIC_RESEARCH_ONLY"->"仅公共研究";"MISSING_RISK_OBSERVATION"->"缺少风险观察";
+                                    "WIDE_OR_UNKNOWN_SPREAD"->"价差过大或未知";else->it
+                                }}.ifBlank{"无已记录否决（非交易授权）"})
                                 TextButton(onClick={selected=if(selected==r.symbol)null else r.symbol}){Text(if(selected==r.symbol)"收起" else "查看原生图表")}
                                 if(selected==r.symbol){
                                     if(r.instrument.isNotBlank())Text(r.instrument)
