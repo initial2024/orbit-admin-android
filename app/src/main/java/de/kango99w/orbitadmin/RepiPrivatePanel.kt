@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 /** Deliberately separate protected credential surface. Inputs are never saved. */
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
-    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onLogout:()->Unit,
+    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onLogout:()->Unit,
     password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     val busy=state.busy||vaultBusy
@@ -83,6 +83,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
             }
             Text("原股查询先核查额度；代币查询使用独立公共接口。每次仅提交一次请求，不持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled=!busy,onClick=onSecResearch,modifier=Modifier.fillMaxWidth()){Text("查询 NVDA 官方 SEC 公告")}
+            Text("独立查询公告元数据，不消耗原股行情额度；不等于公告内容审计。",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=!busy,onClick=onQuota){Text("刷新额度")}
             TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
         }
