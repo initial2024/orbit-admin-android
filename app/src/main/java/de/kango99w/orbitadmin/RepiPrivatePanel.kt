@@ -15,9 +15,11 @@ import androidx.compose.ui.unit.dp
 
 /** Deliberately separate protected credential surface. Inputs are never saved. */
 @Composable
-internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String)->Unit,
-    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onLogout:()->Unit){
-    var password by remember{mutableStateOf("")}
+internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
+    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onLogout:()->Unit,
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit){
+    var savePassword by remember{mutableStateOf(false)}
+    val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
     var symbols by remember{mutableStateOf(setOf("NVDA"))}
     var interval by remember{mutableStateOf(5)}
@@ -29,39 +31,45 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
         Text("只读研究 · 不连接交易账户 · 不自动下单")
         if(state.message.isNotBlank())Text(state.message)
-        if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(vaultNotice.isNotBlank())Text(vaultNotice)
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(!state.configured){
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
         }else if(!state.signedIn){
-            OutlinedTextField(value=password,onValueChange={password=it.take(1024)},label={Text("REPI 独立密码")},
-                singleLine=true,enabled=!state.busy,visualTransformation=PasswordVisualTransformation(),
+            OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
+            OutlinedTextField(value=password,onValueChange={onPassword(it.take(1024))},label={Text("REPI 独立密码")},
+                singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=totp,onValueChange={totp=it.filter{c->c in '0'..'9'}.take(6)},label={Text("六位动态验证码")},
-                singleLine=true,enabled=!state.busy,visualTransformation=PasswordVisualTransformation(),
+                singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),modifier=Modifier.fillMaxWidth())
-            Button(enabled=!state.busy&&password.isNotBlank()&&totp.length==6,onClick={
-                onLogin(password,totp);password="";totp=""
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                Checkbox(checked=savePassword,onCheckedChange={savePassword=it},enabled=!busy)
+                Text("验证成功后保存密码到系统密码箱（不保存动态验证码）")
+            }
+            Button(enabled=!busy&&password.isNotBlank()&&totp.length==6,onClick={
+                onLogin(password,totp,savePassword);onPassword("");totp="";savePassword=false
             }){Text("登录并检查额度")}
         }else{
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
             Text("选择原股（USD）",style=MaterialTheme.typography.titleMedium)
             for(group in RepiNativeApi.SYMBOLS.chunked(4)){
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                    group.forEach{s->FilterChip(selected=s in symbols,enabled=!state.busy,onClick={
+                    group.forEach{s->FilterChip(selected=s in symbols,enabled=!busy,onClick={
                         symbols=if(s in symbols)symbols-s else symbols+s
                     },label={Text(s)})}
                 }
             }
             Text("已收盘 K 线周期")
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                listOf(1,5,15,30,60).forEach{i->FilterChip(selected=i==interval,enabled=!state.busy,onClick={interval=i},label={Text("${i}m")})}
+                listOf(1,5,15,30,60).forEach{i->FilterChip(selected=i==interval,enabled=!busy,onClick={interval=i},label={Text("${i}m")})}
             }
-            Button(enabled=!state.busy&&symbols.isNotEmpty(),onClick={onResearch(RepiNativeApi.SYMBOLS.filter{it in symbols},interval)},modifier=Modifier.fillMaxWidth()){
+            Button(enabled=!busy&&symbols.isNotEmpty(),onClick={onResearch(RepiNativeApi.SYMBOLS.filter{it in symbols},interval)},modifier=Modifier.fillMaxWidth()){
                 Text("一键获取行情并分析")
             }
             Text("每次点击先核查额度，再提交一次请求；不会持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(enabled=!state.busy,onClick=onQuota){Text("刷新额度")}
-            TextButton(enabled=!state.busy,onClick=onLogout){Text("退出私人服务")}
+            OutlinedButton(enabled=!busy,onClick=onQuota){Text("刷新额度")}
+            TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
         }
     }
 }
