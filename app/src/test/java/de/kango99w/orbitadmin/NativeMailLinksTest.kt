@@ -70,4 +70,24 @@ class NativeMailLinksTest {
         val html = "<a href=\"javascript:alert(1)\">Verify</a><a href=\"https://user:secret@example.com/\">Login</a>"
         assertTrue(NativeMailLinks.read(null, "", html).isEmpty())
     }
+
+    @Test fun unrelatedLinksAreNotPresentedAsVerificationActions() {
+        val ordinary=NativeSafeMailLink("https://news.example.com/article","news.example.com","新闻")
+        assertNull(NativeMailLinks.priority(listOf(ordinary)))
+        val traditional=NativeSafeMailLink("https://account.example.com/a","spoofed.example.com","確認電子郵件")
+        val preferred=NativeMailLinks.priority(listOf(ordinary,traditional))
+        assertEquals("account.example.com",preferred?.host)
+        assertEquals(traditional.url,preferred?.url)
+    }
+    @Test fun signedQueryTrailingAsciiPunctuationIsNotRewritten() {
+        val raw="https://account.example.com/verify?signature=a%2B&z=3&z=1."
+        assertEquals(raw,NativeMailLinks.read(null,raw,"").single().url)
+    }
+    @Test fun commentsAndScriptDoNotSupplyVerificationAnchors() {
+        val html="""<!-- <a href="https://a.example.com/verify">Verify</a> -->
+            <script>const x="https://b.example.com/verify";</script>
+            <a href="https://c.example.com/verify?t=a%2B&amp;z=1">確認</a>"""
+        assertEquals(listOf("https://c.example.com/verify?t=a%2B&z=1"),
+            NativeMailLinks.read(null,"",html).map { it.url })
+    }
 }
