@@ -209,6 +209,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     var selectedFiling by remember{mutableStateOf<RepiSecFiling?>(null)}
     var secOpenError by remember{mutableStateOf(false)}
     var lab by remember{mutableStateOf(false)}
+    var labTab by remember{mutableStateOf("盈亏")}
     var replay by remember(report){mutableStateOf(false)}
     if(replay&&report!=null){
         RepiReplayScreen(report){replay=false}
@@ -230,8 +231,11 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
         Text(notice.ifBlank{"本地研究 · 交易执行关闭"},Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
         TextButton(onClick={lab=!lab},modifier=Modifier.fillMaxWidth()){Text(if(lab)"返回报告" else "风险情景实验室")}
         if(lab){
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for(t in listOf("盈亏","分批退出","估值"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
+            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp)){
-                item{RepiRiskLab()}
+                item{when(labTab){"估值"->RepiValuationLab();"分批退出"->RepiExitLab();else->RepiRiskLab()}}
             }
         }else if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
