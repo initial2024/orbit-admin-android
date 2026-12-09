@@ -4,8 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URI
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.CookieJar
+import java.util.concurrent.TimeUnit
 
 internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed:Int,val dayLimit:Int,val cooldown:Boolean) {
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
@@ -20,7 +24,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     val origin=validateOrigin(configuredOrigin)
     private var cookie:String?=null
     private var generation=0L
-    @Synchronized fun clear(){generation++;cookie=null}
+    @Synchronized fun clear(){generation++;cookie=null;client.dispatcher.cancelAll()}
     @Synchronized fun signedIn()=cookie!=null
     @Synchronized private fun ticket()=generation to cookie
     @Synchronized private fun install(expected:Long,value:String){
@@ -32,24 +36,18 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
         require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research"))
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
-        val c=URL(endpoint+path).openConnection() as HttpsURLConnection
-        try{
-            c.instanceFollowRedirects=false;c.connectTimeout=12_000;c.readTimeout=100_000;c.useCaches=false
-            c.requestMethod=if(body==null)"GET" else "POST"
-            c.setRequestProperty("Accept","application/json")
-            c.setRequestProperty("Cache-Control","no-store")
-            if(token!=null)c.setRequestProperty("Cookie","__Host-repi_session=$token")
-            if(body!=null){
-                c.setRequestProperty("Origin",endpoint);c.setRequestProperty("Content-Type","application/json")
-                c.doOutput=true
-                c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-            }
-            val status=c.responseCode
+        val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
+            .header("Cache-Control","no-store")
+        if(token!=null)req.header("Cookie","__Host-repi_session=$token")
+        if(body!=null)req.header("Origin",endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
+        else req.get()
+        client.newCall(req.build()).execute().use{r->
+            val status=r.code
             if(status==401){reject(expected);throw RepiApiFailure("AUTH_REQUIRED")}
             if(status !in 200..299)throw RepiApiFailure("HTTP_$status")
-            if(!c.contentType.orEmpty().substringBefore(';').trim().equals("application/json",true))
+            if(!r.header("Content-Type").orEmpty().substringBefore(';').trim().equals("application/json",true))
                 throw RepiApiFailure("UNEXPECTED_CONTENT_TYPE")
-            val text=c.inputStream.use{input->
+            val text=(r.body?:throw RepiApiFailure("EMPTY_RESPONSE")).byteStream().use{input->
                 val out=ByteArrayOutputStream();val buf=ByteArray(8192)
                 while(true){val n=input.read(buf);if(n<0)break;if(n==0)continue
                     if(out.size()+n>384*1024)throw RepiApiFailure("RESPONSE_TOO_LARGE")
@@ -57,18 +55,23 @@ internal class RepiNativeApi(configuredOrigin:String) {
                 }
                 out.toByteArray().toString(Charsets.UTF_8)
             }
-            val session=c.headerFields.entries.filter{it.key?.equals("Set-Cookie",true)==true}
-                .flatMap{it.value.orEmpty()}.mapNotNull{h->
-                    val parts=h.split(';').map{it.trim()}
-                    val first=parts.firstOrNull().orEmpty()
-                    val value=first.removePrefix("__Host-repi_session=")
-                    if(first.startsWith("__Host-repi_session=")&&value.matches(Regex("[A-Za-z0-9_-]{43}"))&&
-                        parts.any{it.equals("Secure",true)}&&parts.any{it.equals("HttpOnly",true)}&&
-                        parts.any{it.equals("Path=/",true)}&&parts.none{it.startsWith("Domain=",true)})value else null
-                }.singleOrNull()
+            val session=r.headers("Set-Cookie").mapNotNull{h->
+                val parts=h.split(';').map{it.trim()}
+                val first=parts.firstOrNull().orEmpty()
+                val value=first.removePrefix("__Host-repi_session=")
+                if(first.startsWith("__Host-repi_session=")&&value.matches(Regex("[A-Za-z0-9_-]{43}"))&&
+                    parts.any{it.equals("Secure",true)}&&parts.any{it.equals("HttpOnly",true)}&&
+                    parts.any{it.equals("Path=/",true)}&&parts.any{it.equals("SameSite=Strict",true)}&&
+                    parts.none{it.startsWith("Domain=",true)})value else null
+            }.singleOrNull()
             return Response(JSONObject(text),session)
-        }finally{c.disconnect()}
+        }
     }
+    private val client=OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .connectTimeout(12,TimeUnit.SECONDS).readTimeout(100,TimeUnit.SECONDS)
+        .callTimeout(115,TimeUnit.SECONDS).build()
+
     fun login(password:String,totp:String){
         require(password.length in 1..1024&&totp.matches(Regex("[0-9]{6}")))
         val (g,_)=ticket()
@@ -86,17 +89,19 @@ internal class RepiNativeApi(configuredOrigin:String) {
             throw RepiApiFailure("QUOTA_UNAVAILABLE")
         return RepiQuota(m,ml,d,dl,j.optBoolean("cooldown_active",true))
     }
-    fun research(symbols:List<String>,interval:Int):Pair<RepiReport,RepiQuota>{
+    fun research(symbols:List<String>,interval:Int):Pair<RepiReport,RepiQuota?>{
         require(symbols.isNotEmpty()&&symbols.size<=8&&symbols.distinct().size==symbols.size&&symbols.all{it in SYMBOLS})
         require(interval in listOf(1,5,15,30,60))
         val (g,t)=ticket();if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         val before=quota()
+        if(ticket()!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         if(!before.allows(symbols.size))throw RepiApiFailure("QUOTA_LIMIT_OR_COOLDOWN")
         // The service performs the authoritative quota reservation and policy checks.
         val r=call("/api/research",JSONObject().put("source","equity").put("symbols",JSONArray(symbols)).put("interval",interval),t,g)
+        if(ticket()!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         val report=RepiNativeParser.parse(r.json.toString())
         // The last read is a local estimate, not another provider request. Do not retry research if it fails.
-        val after=runCatching{quota()}.getOrDefault(before)
+        val after=runCatching{quota()}.getOrNull()
         return report to after
     }
     fun logout(){
