@@ -23,7 +23,8 @@ internal data class RepiCandle(val end: Instant, val open: Double, val high: Dou
     val low: Double, val close: Double, val volume: Double)
 internal data class RepiRow(val symbol:String,val sector:String,val score:String,
     val veto:List<String>,val features:List<Pair<String,String>>,val candles:List<RepiCandle>,
-    val instrument:String,val technical:List<Pair<String,String>>,val factors:List<Pair<String,String>>)
+    val instrument:String,val technical:List<Pair<String,String>>,val factors:List<Pair<String,String>>,
+    val quote:List<Pair<String,String>> = emptyList())
 internal data class RepiReport(val mode:String,val source:String,val asOf:String,
     val status:String,val regime:String,val score:String,val coverage:String,
     val rows:List<RepiRow>,val pool:List<String>,val sectors:List<Pair<String,String>>,
@@ -84,12 +85,18 @@ internal object RepiNativeParser {
             val ins=row.optJSONObject("instrument")
             val tech=row.optJSONObject("technical")
             val technical=tech?.pairs().orEmpty()+tech?.optJSONObject("bollinger20")?.pairs().orEmpty()
+            val obs=row.optJSONObject("risk_observation")
+            val tokenSource=m.str("source").startsWith("Bybit V5 public spot API")
+            val quote=if(tokenSource&&obs!=null&&obs.str("symbol")==s&&obs.str("quote_timestamp_quality")=="RESPONSE_TIME_ONLY"&&time(obs.str("available_at"))?.let{t->time(asOf)?.let{t<=it}==true}==true){
+                val bid=obs.num("bid");val ask=obs.num("ask");val last=obs.num("last")
+                if(bid!=null&&ask!=null&&last!=null&&bid>0&&ask>=bid&&last>0)listOf("公共买一 USDT" to number(bid),"公共卖一 USDT" to number(ask),"最近成交 USDT" to number(last),"转换系数" to (obs.num("xstock_multiplier")?.takeIf{it>0}?.toString()?:"—"),"接口响应时间（非成交时间）" to obs.str("observed_at")) else emptyList()
+            }else emptyList()
             RepiRow(s,row.str("sector").ifBlank{"未分类"},number(row.num("score")),veto,
                 listOf("5周期收益 %" to number(f?.num("return_5bar_pct")),
                     "ATR %" to number(f?.num("atr14_pct")),"相对量" to number(f?.num("relative_volume"))),
                 candles(row,time(asOf)),
                 listOfNotNull(ins?.str("product"),ins?.str("currency"),ins?.str("last_completed_end")).filter { it.isNotBlank() }.joinToString(" · "),
-                technical,row.optJSONObject("factors")?.pairs().orEmpty())
+                technical,row.optJSONObject("factors")?.pairs().orEmpty(),quote)
         }
         val observed=(0 until (pool?.length()?:0)).map { i->
             (pool?.get(i) as String).also { require(it in symbols) }
@@ -226,6 +233,12 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                                 TextButton(onClick={selected=if(selected==r.symbol)null else r.symbol}){Text(if(selected==r.symbol)"收起" else "查看原生图表")}
                                 if(selected==r.symbol){
                                     if(r.instrument.isNotBlank())Text(r.instrument)
+                                    if(report.source.startsWith("Bybit V5 public spot API")){
+                                        Text("xStocks / USDT · 非原股报价",style=MaterialTheme.typography.titleSmall)
+                                        if(r.quote.isEmpty())Text("公共盘口不可验证，不显示替代报价。")
+                                        else r.quote.forEach{Text("${it.first}：${it.second}",style=MaterialTheme.typography.bodySmall)}
+                                        Text("历史公共快照，非账户可成交保证。",style=MaterialTheme.typography.labelSmall)
+                                    }
                                     RepiChart(r.candles)
                                     if(r.candles.size>=2){
                                         val prior=r.candles.dropLast(1).takeLast(20)
