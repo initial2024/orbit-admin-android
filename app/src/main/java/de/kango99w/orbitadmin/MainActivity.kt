@@ -139,6 +139,70 @@ class MainActivity : FragmentActivity() {
     // Post-biometric app destination picker. This is presentation state only,
     // never a mail/admin authorization grant.
     private var showProductChooser by mutableStateOf(true)
+
+    private var showRepi by mutableStateOf(false)
+    private var repiNotice by mutableStateOf("")
+    private var repiView:WebView?=null
+    private val repiGeneration=AtomicLong()
+    private val repiIo=Executors.newSingleThreadExecutor()
+    private val repiPicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        if(uris.isEmpty())return@registerForActivityResult
+        if(uris.size>RepiOfflinePolicy.MAX_IMPORT_FILES){repiNotice="单次最多4份报告";return@registerForActivityResult}
+        val generation=repiGeneration.incrementAndGet()
+        val view=repiView
+        repiNotice="正在读取本地报告…"
+        repiIo.execute{
+            val payload=try{
+                val arr=JSONArray()
+                var total=0
+                for((index,uri) in uris.withIndex()){
+                    require(uri.scheme=="content")
+                    val out=ByteArrayOutputStream()
+                    contentResolver.openInputStream(uri)?.use{input->
+                        val buf=ByteArray(8192)
+                        while(true){val n=input.read(buf);if(n<0)break
+                            if(n==0)continue
+                            total+=n;require(total<=RepiOfflinePolicy.MAX_IMPORT_BYTES)
+                            out.write(buf,0,n)
+                        }
+                    }?:throw IllegalArgumentException("unreadable")
+                    val value=out.toByteArray().toString(Charsets.UTF_8)
+                    arr.put(JSONObject().put("name","report-${index+1}.json").put("text",value))
+                }
+                arr.toString().replace("\u2028","\\u2028").replace("\u2029","\\u2029")
+            }catch(_:Exception){null}
+            runOnUiThread{
+                if(!unlocked||!showRepi||generation!=repiGeneration.get()||view==null||view!==repiView||
+                    view.url!=RepiOfflinePolicy.ENTRY)return@runOnUiThread
+                if(payload==null){repiNotice="读取失败或报告超过384 KiB；未上传任何数据。";return@runOnUiThread}
+                view.evaluateJavascript("if(typeof window.repiImportLocalReports==='function'){window.repiImportLocalReports($payload);true}else{false}"){result->
+                    if(unlocked&&showRepi&&generation==repiGeneration.get()&&view===repiView)
+                        repiNotice=if(result=="true")"报告已交给本地校验器，请在自选页查看。" else "页面尚未就绪，请重新导入。"
+                }
+            }
+        }
+    }
+    private fun selectRepi(){
+        if(!unlocked||!showProductChooser||documentPickerOutstanding)return
+        repiGeneration.incrementAndGet()
+        repiNotice="离线研究 · 不联网，不连接交易账户"
+        showRepi=true
+    }
+    private fun closeRepi(){
+        repiGeneration.incrementAndGet()
+        repiView?.stopLoading();repiView=null
+        showRepi=false;repiNotice=""
+    }
+    private fun importRepiReports(){
+        if(!unlocked||!showRepi||repiView?.url!=RepiOfflinePolicy.ENTRY||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        try{repiPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器"}
+    }
+
     // Public directory metadata only; independent of mail and owner sessions.
     private val avenqirStatusIo = Executors.newSingleThreadExecutor()
     private val avenqirStatusPrefs by lazy {
@@ -1119,7 +1183,8 @@ class MainActivity : FragmentActivity() {
             OrbitMailTheme(appearanceMode) {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
-                    if (unlocked && showProductChooser) DestinationChooser()
+                    if (unlocked && showRepi) RepiOfflineScreen(appearanceMode,repiNotice,::closeRepi,::importRepiReports){repiView=it}
+                    else if (unlocked && showProductChooser) DestinationChooser()
                     else if (unlocked && adminRestoreChecking) AdminRestoreScreen()
                     else if (unlocked) AdminScreen() else LockScreen()
                 }
@@ -1151,7 +1216,7 @@ class MainActivity : FragmentActivity() {
         // Two actions, one screen. No scrolling, social feed, or eager mail restore.
         BackHandler { lock() }
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -1230,6 +1295,17 @@ class MainActivity : FragmentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Card(modifier=Modifier.fillMaxWidth().clickable { selectRepi() },
+                colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("REPI Research",style=MaterialTheme.typography.titleLarge)
+                        Text("市场 · 自选 · 图表 · 估值与回测",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text("›",style=MaterialTheme.typography.headlineMedium)
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 TextButton(onClick = ::selectAvenqirBrowser) { Text("选择浏览器") }
                 TextButton(onClick = ::openAvenqirCompatibility) { Text("兼容模式") }
@@ -1245,7 +1321,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("两项服务独立登录，互不共享账号数据",
+            Text("各工作区独立授权，互不共享账号数据",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -7707,6 +7783,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        closeRepi()
         clearAdminBriefAway()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
@@ -8389,6 +8466,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        closeRepi()
+        repiIo.shutdownNow()
         clearAdminBriefAway()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
