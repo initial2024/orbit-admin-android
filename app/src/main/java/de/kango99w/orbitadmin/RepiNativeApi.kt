@@ -104,6 +104,17 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val after=runCatching{quota()}.getOrNull()
         return report to after
     }
+    /** Separate public spot source; never substitutes equity prices or spends Twelve Data credits. */
+    fun tokenResearch(interval:Int):Pair<RepiReport,RepiQuota?> {
+        require(interval in listOf(5,15,30,60,240))
+        val (g,t)=ticket();if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val r=call("/api/research",JSONObject().put("source","token").put("interval",interval),t,g)
+        if(ticket()!=(g to t))throw RepiApiFailure("SESSION_CANCELLED")
+        val report=RepiNativeParser.parse(r.json.toString())
+        if(report.mode!="PUBLIC_SNAPSHOT"||!report.source.startsWith("Bybit V5 public spot API"))
+            throw RepiApiFailure("TOKEN_SOURCE_MISMATCH")
+        return report to runCatching{quota()}.getOrNull()
+    }
     fun logout(){
         val (g,t)=ticket()
         clear()
