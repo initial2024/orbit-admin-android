@@ -16,13 +16,15 @@ import androidx.compose.ui.unit.dp
 /** Deliberately separate protected credential surface. Inputs are never saved. */
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
-    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onLogout:()->Unit,
+    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onLogout:()->Unit,
     password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
     var symbols by remember{mutableStateOf(setOf("NVDA"))}
     var interval by remember{mutableStateOf(5)}
+    var tokenSource by remember{mutableStateOf(false)}
+    var tokenInterval by remember{mutableStateOf(15)}
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         .imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -52,6 +54,18 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }){Text("登录并检查额度")}
         }else{
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(selected=!tokenSource,enabled=!busy,onClick={tokenSource=false},label={Text("美股原股 USD")})
+                FilterChip(selected=tokenSource,enabled=!busy,onClick={tokenSource=true},label={Text("xStocks USDT")})
+            }
+            if(tokenSource){
+                Text("Bybit 公共现货研究 · NVDAX 等预设标的")
+                Text("与 NVDA 原股价格不同；公共列表状态不代表你的账户可交易。访问拒绝时直接停止，不使用其他来源替代。",style=MaterialTheme.typography.bodySmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    listOf(5,15,30,60,240).forEach{i->FilterChip(selected=i==tokenInterval,enabled=!busy,onClick={tokenInterval=i},label={Text("${i}m")})}
+                }
+                Button(enabled=!busy,onClick={onTokenResearch(tokenInterval)},modifier=Modifier.fillMaxWidth()){Text("查询代币现货研究报告")}
+            }else{
             Text("选择原股（USD）",style=MaterialTheme.typography.titleMedium)
             for(group in RepiNativeApi.SYMBOLS.chunked(4)){
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
@@ -67,7 +81,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Button(enabled=!busy&&symbols.isNotEmpty(),onClick={onResearch(RepiNativeApi.SYMBOLS.filter{it in symbols},interval)},modifier=Modifier.fillMaxWidth()){
                 Text("一键获取行情并分析")
             }
-            Text("每次点击先核查额度，再提交一次请求；不会持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
+            }
+            Text("原股查询先核查额度；代币查询使用独立公共接口。每次仅提交一次请求，不持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=!busy,onClick=onQuota){Text("刷新额度")}
             TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
         }
