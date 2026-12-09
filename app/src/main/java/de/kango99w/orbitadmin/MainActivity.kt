@@ -7783,8 +7783,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
-        closeRepi()
         clearAdminBriefAway()
+        closeRepi()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
@@ -8466,9 +8466,9 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        clearAdminBriefAway()
         closeRepi()
         repiIo.shutdownNow()
-        clearAdminBriefAway()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
