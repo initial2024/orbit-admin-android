@@ -52,4 +52,13 @@ class RepiNativeParserTest {
         m.put("source","equity fixture")
         assertTrue(RepiNativeParser.parse(report.toString()).rows.single().quote.isEmpty())
     }
+    @Test fun secMetadataOnlyValidatesOfficialLinkAndCutoff(){
+        val fixture="""{"execution":"DISABLED","market":{"collection_status":"NOT_REQUESTED","as_of":"2026-12-10T00:00:00Z"},"sec":{"status":"COLLECTED","as_of":"2026-12-10T00:00:00Z","filings":[{"form":"10-Q","accession":"0001045810-26-000099","accepted_at":"2026-12-09T22:00:00Z","report_period":"2026-10-25","url":"https://www.sec.gov/Archives/edgar/data/1045810/000104581026000099/report.htm"}]}}"""
+        val r=RepiNativeParser.parse(fixture)
+        assertEquals("SEC_ONLY",r.mode)
+        assertEquals("10-Q",r.filings.single().form)
+        assertTrue(RepiNativeParser.parse(fixture.replace("www.sec.gov/","fake.example.com/")).filings.isEmpty())
+        assertTrue(RepiNativeParser.parse(fixture.replace("2026-12-09T22:00:00Z","2026-12-11T00:00:00Z")).filings.isEmpty())
+        assertTrue(r.rows.isEmpty())
+    }
 }
