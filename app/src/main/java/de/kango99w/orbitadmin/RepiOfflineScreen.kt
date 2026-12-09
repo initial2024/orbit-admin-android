@@ -155,7 +155,7 @@ internal object RepiNativeParser {
 }
 
 @Composable
-private fun RepiChart(candles:List<RepiCandle>){
+internal fun RepiChart(candles:List<RepiCandle>){
     if(candles.isEmpty()){Text("无可验证的已收盘 K 线",style=MaterialTheme.typography.bodySmall);return}
     val grid=MaterialTheme.colorScheme.outlineVariant
     val up=Color(0xFF16845B);val down=Color(0xFFD34A53)
@@ -208,6 +208,11 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     var selectedFiling by remember{mutableStateOf<RepiSecFiling?>(null)}
     var secOpenError by remember{mutableStateOf(false)}
     var lab by remember{mutableStateOf(false)}
+    var replay by remember(report){mutableStateOf(false)}
+    if(replay&&report!=null){
+        RepiReplayScreen(report){replay=false}
+        return
+    }
     BackHandler{if(selectedFiling!=null)selectedFiling=null else onExit()}
     selectedFiling?.let{filing->AlertDialog(onDismissRequest={selectedFiling=null},title={Text("打开 SEC 官方原文？")},text={Text(filing.url)},confirmButton={TextButton(onClick={selectedFiling=null;secOpenError=runCatching{uriHandler.openUri(filing.url)}.isFailure}){Text("在浏览器打开")}},dismissButton={TextButton(onClick={selectedFiling=null}){Text("取消")}})}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
@@ -239,7 +244,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                 TextButton(onClick=onClear){Text("清空")}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                for(t in listOf("概览","标的","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
+                for(t in listOf("概览","标的","多周期","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{RepiBlock("数据状态"){
@@ -250,6 +255,10 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                 }}
                 when(tab){
                     "概览"->{
+                        item{RepiBlock("历史回放"){
+                            Text("仅在主动开始时逐根揭晓，不自动开始交易训练。")
+                            OutlinedButton(enabled=report.rows.any{it.candles.size>=12},onClick={replay=true}){Text("开始本地 K 线回放")}
+                        }}
                         item{RepiBlock("观察池"){Text(report.pool.joinToString(" · ").ifBlank{"无候选"})}}
                         item{RepiBlock("行业表现"){if(report.sectors.isEmpty())Text("无有效数据") else report.sectors.forEach{Text("${it.first}  ${it.second}%")}}}
                         item{RepiBlock("评分变化"){Text(report.changes.joinToString("\n").ifBlank{"暂无比较记录"})}}
@@ -290,6 +299,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                             }
                         }
                     }
+                    "多周期"->item{RepiBlock("多周期对照"){RepiComparePanel(reports,report)}}
                     else->item{RepiBlock("数据与公告诊断"){
                         report.diagnostics.forEach{Text(it)}
                         if(secOpenError)Text("无法打开浏览器",color=MaterialTheme.colorScheme.error)
