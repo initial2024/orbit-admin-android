@@ -90,4 +90,24 @@ class NativeMailLinksTest {
         assertEquals(listOf("https://c.example.com/verify?t=a%2B&z=1"),
             NativeMailLinks.read(null,"",html).map { it.url })
     }
+    @Test fun quotedAttributesAndInertElementsDoNotCreateFakeLinks(){
+        val html="""<div data-note='<a href="https://fake.example.com/verify">Verify</a>'>Text</div>
+            <template><a href="https://hidden.example.com/verify">Verify</a></template>
+            <a title="x > y" href="https://real.example.com/verify?z=2&amp;z=1">確認電子郵件</a>"""
+        assertEquals(listOf("https://real.example.com/verify?z=2&z=1"),NativeMailLinks.read(null,"",html).map{it.url})
+    }
+    @Test fun verifiedActionLabelCanEnrichGenericServerLabelWithoutRewritingUrl(){
+        val url="https://real.example.com/a?sig=a%2B&z=3&z=1"
+        val dto=JSONArray().put(org.json.JSONObject().put("url",url))
+        val html="""<a href="${url.replace("&","&amp;")}">確認電子郵件</a>"""
+        val links=NativeMailLinks.read(dto,"",html)
+        assertEquals(url,links.single().url)
+        assertEquals("確認電子郵件",NativeMailLinks.priority(links)?.label)
+    }
+    @Test fun unsubscribeIsNotPromotedToVerification(){
+        val item=NativeSafeMailLink("https://mail.example.com/confirm-unsubscribe","mail.example.com","Confirm unsubscribe")
+        assertNull(NativeMailLinks.priority(listOf(item)))
+        val other=NativeSafeMailLink("https://mail.example.com/a","mail.example.com","確認取消訂閱")
+        assertNull(NativeMailLinks.priority(listOf(other)))
+    }
 }
