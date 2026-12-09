@@ -12,8 +12,7 @@ class RepiPasswordVaultPolicyTest {
     @Test fun systemVaultIsSeparatedAndDoesNotAutoSubmit(){
         val s=source("MainActivity.kt")
         val choose=s.substringAfter("private fun chooseRepiVault()").substringBefore("private fun saveRepiVault")
-        assertTrue(s.contains("repi:$"+"it").not()) // Kotlin origin is interpolated with braces.
-        assertTrue(s.contains("repi:$"+"it".replace("it","{it}"))||s.contains("repi:$"+"it"))
+        assertTrue(s.contains("repi:$"+"it"))
         assertTrue(choose.contains("username!=id"))
         assertTrue(choose.contains("repiPasswordInput=password"))
         assertFalse(choose.contains("repiLogin("))
