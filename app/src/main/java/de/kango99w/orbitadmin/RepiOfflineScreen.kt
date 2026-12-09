@@ -31,7 +31,7 @@ internal data class RepiSecFiling(val form:String,val accepted:String,val period
 internal data class RepiReport(val mode:String,val source:String,val asOf:String,
     val status:String,val regime:String,val score:String,val coverage:String,
     val rows:List<RepiRow>,val pool:List<String>,val sectors:List<Pair<String,String>>,
-    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>,val filings:List<RepiSecFiling> = emptyList())
+    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>,val filings:List<RepiSecFiling> = emptyList(),val correlationPairs:List<RepiCorrelation> = emptyList())
 
 /** Parse bounded, execution-disabled reports only; no WebView, storage or network. */
 internal object RepiNativeParser {
@@ -141,16 +141,17 @@ internal object RepiNativeParser {
             changes?.optJSONObject(i)?.let { it.str("symbol")+" · 评分变化 "+number(it.num("score_delta")?:it.num("score_change")) }
         }
         val c=m.optJSONArray("correlations")
-        val correlations=(0 until minOf(c?.length()?:0,276)).mapNotNull { i->
+        val correlationPairs=(0 until minOf(c?.length()?:0,276)).mapNotNull { i->
             val p=c?.optJSONObject(i)?:return@mapNotNull null
             val x=p.str("a");val y=p.str("b");val n=p.num("matched_returns");val v=p.num("pearson")
-            if(x !in symbols||y !in symbols||x==y||n==null||n<20||n%1!=0.0||v==null||v !in -1.0..1.0||p.str("status")!="DESCRIPTIVE_ONLY")null
-            else "$x / $y: ${number(v)} (n=${n.toInt()})"
+            if(x !in symbols||y !in symbols||x==y||n==null||n !in 20.0..250.0||n%1!=0.0||v==null||v !in -1.0..1.0||p.str("status")!="DESCRIPTIVE_ONLY")null
+            else RepiCorrelation(x,y,v,n.toInt())
         }
+        val correlations=RepiCorrelationMath.unique(correlationPairs).values.map{"${it.a} / ${it.b}: ${number(it.value)} (n=${it.samples})"}
         return RepiReport(mode,m.str("source").ifBlank{"本地报告"},asOf,
             (if(secOnly)nested?.str("collection_status") else m.str("collection_status")).orEmpty().ifBlank{"未知"},
             k.str("regime").ifBlank{"UNKNOWN"},number(k.num("score")),number(k.num("coverage_pct")),
-            rows,observed,k.optJSONObject("sector_return_5bar_pct")?.pairs().orEmpty(),diagnostic,changed,correlations,secRows)
+            rows,observed,k.optJSONObject("sector_return_5bar_pct")?.pairs().orEmpty(),diagnostic,changed,correlations,secRows,correlationPairs)
     }
 }
 
@@ -244,7 +245,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                 TextButton(onClick=onClear){Text("清空")}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                for(t in listOf("概览","标的","多周期","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
+                for(t in listOf("概览","标的","多周期","相关性","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{RepiBlock("数据状态"){
@@ -300,6 +301,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                         }
                     }
                     "多周期"->item{RepiBlock("多周期对照"){RepiComparePanel(reports,report)}}
+                    "相关性"->item{RepiBlock("相关性矩阵"){RepiCorrelationPanel(report)}}
                     else->item{RepiBlock("数据与公告诊断"){
                         report.diagnostics.forEach{Text(it)}
                         if(secOpenError)Text("无法打开浏览器",color=MaterialTheme.colorScheme.error)
