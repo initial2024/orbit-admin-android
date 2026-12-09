@@ -161,7 +161,7 @@ private fun RepiBlock(title:String, body:@Composable ColumnScope.()->Unit){
 /** Native Compose research screen. All report content lives in the unlocked activity's memory. */
 @Composable
 internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:List<RepiReport>,
-    onExit:()->Unit,onImport:()->Unit,onClear:()->Unit,onTheme:(OrbitAppearanceMode)->Unit){
+    onExit:()->Unit,onImport:()->Unit,onClear:()->Unit,onTheme:(OrbitAppearanceMode)->Unit,onPrivate:()->Unit){
     var reportIndex by remember(reports){mutableStateOf(0)}
     val report=reports.getOrNull(reportIndex)
     var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
@@ -178,11 +178,12 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
             for(m in OrbitAppearanceMode.values())FilterChip(selected=mode==m,onClick={onTheme(m)},label={
                 Text(when(m){OrbitAppearanceMode.SYSTEM->"系统";OrbitAppearanceMode.DAY->"浅色";OrbitAppearanceMode.NIGHT->"深色";OrbitAppearanceMode.SOFT->"护眼"})})
         }
+        OutlinedButton(onClick=onPrivate,modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp)){Text("私人行情 · 一键研究")}
         Text(notice.ifBlank{"本地研究 · 交易执行关闭"},Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
         if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text("暂无研究报告",style=MaterialTheme.typography.headlineSmall)
-                Text("导入 REPI JSON 后自动解析行情、观察池、风险和图表。当前私人行情服务尚未接通，不显示伪造报价。")
+                Text("导入 REPI JSON 后自动解析行情、观察池、风险和图表。也可通过私人行情入口进行按需研究。不显示伪造报价。")
                 Button(onClick=onImport){Text("选择本地报告")}
             }
         }else{
@@ -220,6 +221,11 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                                 if(selected==r.symbol){
                                     if(r.instrument.isNotBlank())Text(r.instrument)
                                     RepiChart(r.candles)
+                                    if(r.candles.size>=2){
+                                        val prior=r.candles.dropLast(1).takeLast(20)
+                                        Text("条件情景（非预测）",style=MaterialTheme.typography.titleSmall)
+                                        Text("向上：后续收盘高于 ${prior.maxOf{it.high}} 时复核量价；区间：继续观察；向下：跌破 ${prior.minOf{it.low}} 时重新评估。",style=MaterialTheme.typography.bodySmall)
+                                    }
                                     (r.features+r.factors+r.technical).forEach{Text("${it.first}：${it.second}",style=MaterialTheme.typography.bodySmall)}
                                 }
                             }
