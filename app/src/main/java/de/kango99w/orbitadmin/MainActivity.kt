@@ -145,6 +145,54 @@ class MainActivity : FragmentActivity() {
     private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
     private var repiPaperRuns by mutableStateOf<List<RepiPaperRun>>(emptyList())
     private var repiPaperControl by mutableStateOf(RepiPaperControl())
+    private var repiImportedCheckpoints by mutableStateOf<List<RepiPaperCheckpoint>>(emptyList())
+    private val repiCheckpointEpoch=AtomicLong()
+    private fun dismissRepiCheckpoint(){
+        repiCheckpointEpoch.incrementAndGet()
+        repiImportedCheckpoints=emptyList()
+    }
+    private fun restoreRepiCheckpoint(checkpoint:RepiPaperCheckpoint){
+        if(!unlocked||!showRepi||repiPrivatePanel||checkpoint !in repiImportedCheckpoints)return
+        runCatching{repiPaperControl.restore(checkpoint)}.onSuccess{
+            repiPaperControl=it;dismissRepiCheckpoint();repiNotice="已恢复模拟参数；未继承审核结果"
+        }.onFailure{repiNotice="无法恢复：回退点无效或版本已达上限"}
+    }
+    private val repiCheckpointPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content")return@registerForActivityResult
+        val epoch=repiCheckpointEpoch.incrementAndGet()
+        repiIo.execute{
+            val parsed=runCatching{
+                val bytes=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(epoch==repiCheckpointEpoch.get())
+                        val n=input.read(buf);if(n<0)break
+                        require(bytes.size()+n<=768*1024);bytes.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                RepiPaperCheckpointParser.parse(bytes.toByteArray().toString(Charsets.UTF_8))
+            }.getOrNull()
+            runOnUiThread{
+                if(unlocked&&showRepi&&!repiPrivatePanel&&epoch==repiCheckpointEpoch.get()){
+                    repiImportedCheckpoints=parsed.orEmpty()
+                    repiNotice=if(parsed!=null)"已读取回退点，请确认恢复参数" else "回退点文件无效"
+                }
+            }
+        }
+    }
+    private fun importRepiCheckpoint(){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        dismissRepiCheckpoint()
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiCheckpointPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开回退点文件";updateRepiCapture()}
+    }
     private fun reviewRepiPaper(run:RepiPaperRun){
         if(!unlocked||!showRepi||repiPrivatePanel||run !in repiPaperRuns)return
         runCatching{repiPaperControl.review(run)}.onSuccess{repiPaperControl=it;repiNotice="模拟候选评估完成"}.onFailure{repiNotice="候选评估被拒绝：样本不足、重复数据或版本不一致"}
@@ -160,7 +208,10 @@ class MainActivity : FragmentActivity() {
     private var repiPendingExport:String?=null
     private val repiExportEpoch=AtomicLong()
     private fun recordRepiPaper(run:RepiPaperRun){
-        if(unlocked&&showRepi&&!repiPrivatePanel)repiPaperRuns=(listOf(run)+repiPaperRuns).take(6)
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        repiPaperRuns=(listOf(run)+repiPaperRuns).take(6)
+        if(run.bars.size>=60&&run.revision==repiPaperControl.active.id&&repiPaperControl.reviews.size<12&&repiPaperControl.reviews.none{it.dataId==run.dataId})
+            reviewRepiPaper(run)
     }
     private fun clearRepiPaper(){
         repiExportEpoch.incrementAndGet()
@@ -204,7 +255,7 @@ class MainActivity : FragmentActivity() {
         repiPendingExport=payload
         pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
         updateRepiCapture()
-        try{repiExportPicker.launch("repi-paper-results.json")}
+        try{repiExportPicker.launch(if(payload.contains("\"schema\":\"repi.paper.checkpoint.v1\""))"repi-paper-checkpoints.json" else "repi-paper-results.json")}
         catch(_:Exception){
             repiPendingExport=null;pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
             repiNotice="无法打开系统保存选择器";updateRepiCapture()
@@ -380,6 +431,7 @@ class MainActivity : FragmentActivity() {
         repiReports=emptyList()
         clearRepiPaper()
         repiPaperControl=RepiPaperControl()
+        dismissRepiCheckpoint()
         showRepi=false;repiNotice=""
     }
     private fun importRepiReports(){
@@ -1375,7 +1427,7 @@ class MainActivity : FragmentActivity() {
                     if (unlocked && showRepi) {
                         if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
-                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper)
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
                         }
                     }

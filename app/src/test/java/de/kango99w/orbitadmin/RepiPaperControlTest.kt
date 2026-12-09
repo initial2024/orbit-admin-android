@@ -52,4 +52,16 @@ class RepiPaperControlTest {
         assertTrue(doc.getJSONArray("runs").getJSONObject(0).getJSONArray("auto_summary").length()>1)
         assertTrue(RepiPaperSummary.summarize(r).any{it.contains("合成")})
     }
+    @Test fun checkpointExportAndRestoreOnlyImportSafeConfiguration(){
+        val control=RepiPaperControl(reviews=listOf(RepiPaperReview(1,"fixture","SYNTHETIC",5,1.0,0.5,0.0,true,"fixture"))).promote()
+        val checkpoints=RepiPaperCheckpointParser.parse(control.checkpointBundle())
+        assertEquals(2,checkpoints.size)
+        val restored=RepiPaperControl().restore(checkpoints.last())
+        assertEquals(5,restored.active.fast)
+        assertTrue(restored.reviews.isEmpty())
+        assertTrue(runCatching{restored.promote()}.isFailure)
+        assertTrue(runCatching{RepiPaperCheckpointParser.parse(control.checkpointBundle().replace("DISABLED","ENABLED"))}.isFailure)
+        assertTrue(runCatching{RepiPaperCheckpointParser.parse(control.checkpointBundle().replace("\"fast\":5","\"fast\":100"))}.isFailure)
+        assertTrue(runCatching{RepiPaperControl().review(fixture().copy(revision=2))}.isFailure)
+    }
 }

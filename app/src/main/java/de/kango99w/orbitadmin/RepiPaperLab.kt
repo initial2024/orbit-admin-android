@@ -16,7 +16,7 @@ import java.util.Locale
 import kotlin.math.sin
 
 @Composable
-internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit,control:RepiPaperControl,onReview:(RepiPaperRun)->Unit,onPromote:()->Unit,onRollback:(Int)->Unit){
+internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit,control:RepiPaperControl,onReview:(RepiPaperRun)->Unit,onPromote:()->Unit,onRollback:(Int)->Unit,checkpoints:List<RepiPaperCheckpoint>,onImportCheckpoint:()->Unit,onRestoreCheckpoint:(RepiPaperCheckpoint)->Unit,onDismissCheckpoint:()->Unit){
     val rows=report?.rows?.filter{it.candles.size>=19}.orEmpty()
     var demo by remember(report){mutableStateOf(true)}
     var symbol by remember(report){mutableStateOf(rows.firstOrNull()?.symbol)}
@@ -28,7 +28,17 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
     var error by remember{mutableStateOf("")}
     fun reset(){result=null;error=""}
     var confirm by remember{mutableStateOf<Int?>(null)}
+    var importedChoice by remember(checkpoints){mutableStateOf<RepiPaperCheckpoint?>(checkpoints.firstOrNull{it.wasActive})}
     LaunchedEffect(control.active.id){reset()}
+    if(checkpoints.isNotEmpty())AlertDialog(onDismissRequest=onDismissCheckpoint,title={Text("选择导入的策略回退点")},text={
+        Column{
+            Text("文件不是签名认证凭证；只恢复合法EMA参数，不导入历史审核通过状态、账户或交易授权。")
+            checkpoints.forEach{c->Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                RadioButton(selected=importedChoice==c,onClick={importedChoice=c})
+                Text("R${c.id} · EMA${c.fast}/14"+if(c.wasActive)" · 文件中当前" else "")
+            }}
+        }
+    },confirmButton={TextButton(enabled=importedChoice!=null&&control.revisions.size<12,onClick={importedChoice?.let(onRestoreCheckpoint)}){Text("确认恢复参数")}},dismissButton={TextButton(onClick=onDismissCheckpoint){Text("取消")}})
     confirm?.let{id->AlertDialog(onDismissRequest={confirm=null},title={Text(if(id==0)"确认切换模拟候选？" else "确认回退策略？")},text={Text("只变更下一次模拟的参数。历史成交和结果不会被重写；不会启用实盘。")},confirmButton={TextButton(onClick={confirm=null;if(id==0)onPromote() else onRollback(id)}){Text("确认")}},dismissButton={TextButton(onClick={confirm=null}){Text("取消")}})}
     fun fmt(v:Double)=String.format(Locale.ROOT,"%.4f",v)
     Card(Modifier.fillMaxWidth()){
@@ -80,7 +90,7 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                 Text("自动归纳",style=MaterialTheme.typography.titleMedium)
                 RepiPaperSummary.summarize(newest).forEach{Text("• "+it)}
                 OutlinedButton(enabled=newest.bars.size>=60&&newest.revision==control.active.id&&control.reviews.size<12&&control.reviews.none{it.dataId==newest.dataId},onClick={onReview(newest)},modifier=Modifier.fillMaxWidth()){Text("生成并评估升级候选")}
-                Text("固定候选EMA5/14、7/14、9/14；前60%选择，后40%仅验证一次；收益必须改善且回撤不扩大。合成或单段数据不能证明真实策略有效。")
+                Text("满足条件的模拟结果自动评估固定候选EMA5/14、7/14、9/14；前60%选择，后40%验证，同一数据在本会话仅评估一次。收益必须改善且回撤不扩大；已见数据及合成数据不能证明真实策略有效。")
                 runs.forEachIndexed{i,run->
                     Text("#${i+1} ${run.symbol} · ${run.mode} · ${run.currency} · R${run.revision}")
                     Text("期末权益 "+fmt(run.result.mark)+" · 净变化 "+fmt(run.result.mark-run.result.initial)+" · 回撤 "+fmt(run.result.maxDrawdownPct)+"%")
@@ -104,7 +114,11 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                 }
                 Text(rev.reason.take(100),style=MaterialTheme.typography.labelSmall)
             }
-            Text("最多12个版本/12次评估，达到上限停止追加；版本回退创建新记录。仅本次解锁会话，导出包含版本历史。")
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                OutlinedButton(onClick={onExport(control.checkpointBundle())}){Text("保存回退点")}
+                OutlinedButton(onClick=onImportCheckpoint){Text("导入回退点")}
+            }
+            Text("最多12个版本/12次评估，达到上限停止追加；版本回退创建新记录。会话退出清除内存，主动导出后可跨会话恢复参数。")
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             result?.let{r->
                 Text(if(demo)"合成数据结果" else "报告片段结果 · 非样本外验证")

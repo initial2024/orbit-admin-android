@@ -16,7 +16,7 @@ internal data class RepiPaperControl(
     val active get()=revisions.last()
     fun review(run:RepiPaperRun):RepiPaperControl{
         require(reviews.size<12&&reviews.none{it.dataId==run.dataId})
-        require(run.config.fast==active.fast&&run.config.slow==14)
+        require(run.revision==active.id&&run.config.fast==active.fast&&run.config.slow==14)
         val cut=run.bars.size*3/5
         require(run.bars.size>=60&&cut>=19&&run.bars.size-cut>=19)
         val train=run.bars.take(cut);val validation=run.bars.drop(cut)
@@ -48,6 +48,11 @@ internal data class RepiPaperControl(
         val target=revisions.single{it.id==id}
         return copy(revisions=revisions+RepiPaperRevision(active.id+1,active.id,target.fast,"ROLLBACK_TO:"+target.id))
     }
+    fun restore(checkpoint:RepiPaperCheckpoint):RepiPaperControl{
+        require(revisions.size<12&&checkpoint.fast in listOf(5,7,9)&&checkpoint.id in 1..12)
+        return copy(revisions=revisions+RepiPaperRevision(active.id+1,active.id,checkpoint.fast,"IMPORT_CONFIG_ONLY:R"+checkpoint.id))
+    }
+    fun checkpointBundle():String=JSONObject().put("schema","repi.paper.checkpoint.v1").put("execution","DISABLED").put("governance",json()).toString()
     fun json():JSONObject=JSONObject().apply{
         put("active_revision",active.id);put("scope","SESSION_PAPER_ONLY")
         put("revisions",JSONArray().apply{revisions.forEach{r->put(JSONObject().apply{
@@ -58,6 +63,28 @@ internal data class RepiPaperControl(
             put("train_delta",r.trainDelta?:JSONObject.NULL);put("validation_delta",r.validationDelta?:JSONObject.NULL)
             put("validation_drawdown_delta",r.validationDrawdownDelta?:JSONObject.NULL);put("eligible",r.eligible);put("reason",r.reason)
         })}})
+    }
+}
+internal data class RepiPaperCheckpoint(val id:Int,val fast:Int,val wasActive:Boolean)
+internal object RepiPaperCheckpointParser {
+    fun parse(text:String):List<RepiPaperCheckpoint>{
+        require(text.toByteArray(Charsets.UTF_8).size<=768*1024)
+        val root=JSONObject(text)
+        require(root.optString("schema") in listOf("repi.paper.audit.v1","repi.paper.checkpoint.v1"))
+        require(root.optString("execution")=="DISABLED")
+        val g=root.getJSONObject("governance")
+        require(g.optString("scope")=="SESSION_PAPER_ONLY")
+        val revisions=g.getJSONArray("revisions")
+        require(revisions.length() in 1..12)
+        val active=g.getInt("active_revision")
+        require(active==revisions.length())
+        return (0 until revisions.length()).map{i->
+            val r=revisions.getJSONObject(i)
+            val id=r.getInt("id");val fast=r.getInt("fast")
+            require(id==i+1&&fast in listOf(5,7,9)&&r.getInt("slow")==14)
+            if(i==0)require(r.isNull("parent")&&fast==7) else require(r.getInt("parent")==i)
+            RepiPaperCheckpoint(id,fast,id==active)
+        }
     }
 }
 internal object RepiPaperSummary {
