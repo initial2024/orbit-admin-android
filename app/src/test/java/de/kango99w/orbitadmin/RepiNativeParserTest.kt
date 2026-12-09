@@ -1,0 +1,38 @@
+package de.kango99w.orbitadmin
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class RepiNativeParserTest {
+    private fun report(candles:String="[]",execution:String="DISABLED",symbol:String="DEMO-A")="""
+        {"execution":"$execution","market":{"mode":"HISTORICAL","source":"fixture","as_of":"2026-12-09T10:00:00Z","collection_status":"OK","market":{"coverage_pct":100,"score":72,"regime":"MIXED"},"ranked":[{"symbol":"$symbol","score":70,"veto":["UNKNOWN"],"chart":{"candles":$candles}}],"observation_pool":["$symbol"]},"sec":{"status":"NOT_REQUESTED"}}
+    """.trimIndent()
+    private val first="""{"end":"2026-12-09T09:00:00Z","open":10,"high":12,"low":9,"close":11,"volume":500}"""
+    private val second="""{"end":"2026-12-09T10:00:00Z","open":11,"high":13,"low":10,"close":12,"volume":800}"""
+    @Test fun validReportParsesNativeCandleAndRiskFields(){
+        val r=RepiNativeParser.parse(report("[$first,$second]"))
+        assertEquals("HISTORICAL",r.mode)
+        assertEquals("100.00",r.coverage)
+        assertEquals(listOf("UNKNOWN"),r.rows.single().veto)
+        assertEquals(12.0,r.rows.single().candles.last().close,0.0)
+        assertEquals(listOf("DEMO-A"),r.pool)
+    }
+    @Test fun rejectsFutureAndMalformedCandlesWithoutInventingData(){
+        val future=second.replace("10:00:00Z","11:00:00Z")
+        assertTrue(RepiNativeParser.parse(report("[$first,$future]")).rows.single().candles.isEmpty())
+        assertTrue(RepiNativeParser.parse(report("[$second,$first]")).rows.single().candles.isEmpty())
+        assertTrue(RepiNativeParser.parse(report("[$first,${second.replace("\"high\":13","\"high\":1")}]")).rows.single().candles.isEmpty())
+    }
+    @Test fun executionMustBeDisabled(){
+        assertTrue(runCatching { RepiNativeParser.parse(report(execution="ENABLED")) }.isFailure)
+    }
+    @Test fun acceptsSecOnlyWithoutFabricatedMarketValues(){
+        val r=RepiNativeParser.parse("""{"execution":"DISABLED","market":{"collection_status":"NOT_REQUESTED"},"sec":{"status":"OK","filings":[]}}""")
+        assertEquals("SEC_ONLY",r.mode)
+        assertEquals("—",r.score)
+        assertTrue(r.rows.isEmpty())
+    }
+    @Test fun rejectsUnknownObservationPoolReferences(){
+        assertTrue(runCatching { RepiNativeParser.parse(report().replace("\"observation_pool\":[\"DEMO-A\"]","\"observation_pool\":[\"OTHER\"]")) }.isFailure)
+    }
+}
