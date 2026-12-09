@@ -1,0 +1,67 @@
+package de.kango99w.orbitadmin
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+
+/** Deliberately separate protected credential surface. Inputs are never saved. */
+@Composable
+internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String)->Unit,
+    onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onLogout:()->Unit){
+    var password by remember{mutableStateOf("")}
+    var totp by remember{mutableStateOf("")}
+    var symbols by remember{mutableStateOf(setOf("NVDA"))}
+    var interval by remember{mutableStateOf(5)}
+    BackHandler{onBack()}
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        .imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement=Arrangement.spacedBy(10.dp)){
+        TextButton(onClick=onBack){Text("返回研究面板")}
+        Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
+        Text("只读研究 · 不连接交易账户 · 不自动下单")
+        if(state.message.isNotBlank())Text(state.message)
+        if(state.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(!state.configured){
+            Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
+        }else if(!state.signedIn){
+            OutlinedTextField(value=password,onValueChange={password=it.take(1024)},label={Text("REPI 独立密码")},
+                singleLine=true,enabled=!state.busy,visualTransformation=PasswordVisualTransformation(),
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(value=totp,onValueChange={totp=it.filter{c->c in '0'..'9'}.take(6)},label={Text("六位动态验证码")},
+                singleLine=true,enabled=!state.busy,visualTransformation=PasswordVisualTransformation(),
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),modifier=Modifier.fillMaxWidth())
+            Button(enabled=!state.busy&&password.isNotBlank()&&totp.length==6,onClick={
+                onLogin(password,totp);password="";totp=""
+            }){Text("登录并检查额度")}
+        }else{
+            Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
+            Text("选择原股（USD）",style=MaterialTheme.typography.titleMedium)
+            for(group in RepiNativeApi.SYMBOLS.chunked(4)){
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    group.forEach{s->FilterChip(selected=s in symbols,enabled=!state.busy,onClick={
+                        symbols=if(s in symbols)symbols-s else symbols+s
+                    },label={Text(s)})}
+                }
+            }
+            Text("已收盘 K 线周期")
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                listOf(1,5,15,30,60).forEach{i->FilterChip(selected=i==interval,enabled=!state.busy,onClick={interval=i},label={Text("${i}m")})}
+            }
+            Button(enabled=!state.busy&&symbols.isNotEmpty(),onClick={onResearch(RepiNativeApi.SYMBOLS.filter{it in symbols},interval)},modifier=Modifier.fillMaxWidth()){
+                Text("一键获取行情并分析")
+            }
+            Text("每次点击先核查额度，再提交一次请求；不会持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled=!state.busy,onClick=onQuota){Text("刷新额度")}
+            TextButton(enabled=!state.busy,onClick=onLogout){Text("退出私人服务")}
+        }
+    }
+}
