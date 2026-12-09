@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -26,10 +27,11 @@ internal data class RepiRow(val symbol:String,val sector:String,val score:String
     val veto:List<String>,val features:List<Pair<String,String>>,val candles:List<RepiCandle>,
     val instrument:String,val technical:List<Pair<String,String>>,val factors:List<Pair<String,String>>,
     val quote:List<Pair<String,String>> = emptyList())
+internal data class RepiSecFiling(val form:String,val accepted:String,val period:String,val url:String)
 internal data class RepiReport(val mode:String,val source:String,val asOf:String,
     val status:String,val regime:String,val score:String,val coverage:String,
     val rows:List<RepiRow>,val pool:List<String>,val sectors:List<Pair<String,String>>,
-    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>)
+    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>,val filings:List<RepiSecFiling> = emptyList())
 
 /** Parse bounded, execution-disabled reports only; no WebView, storage or network. */
 internal object RepiNativeParser {
@@ -115,8 +117,24 @@ internal object RepiNativeParser {
         val errors=m.optJSONObject("collection_errors")
         errors?.keys()?.asSequence()?.take(40)?.forEach { diagnostic.add(it.take(80)+"："+errors.str(it)) }
         val filings=sec?.optJSONArray("filings")
+        val secCutoff=time(sec?.str("as_of").orEmpty()) ?: time(asOf)
+        val secRows=mutableListOf<RepiSecFiling>()
+        if(sec!=null){
+            diagnostic.add("SEC仅申报元数据，不代表文件内容已审计或事件风险解除。")
+            if(sec.str("error").isNotBlank())diagnostic.add(sec.str("error"))
+        }
         for(i in 0 until minOf(filings?.length()?:0,30))filings?.optJSONObject(i)?.let {
-            diagnostic.add(it.str("form")+" · "+it.str("accepted_at"))
+            val accepted=time(it.str("accepted_at"))
+            val form=it.str("form")
+            val url=it.str("url",2049)
+            val accession=it.str("accession")
+            if(accepted!=null&&secCutoff!=null&&accepted<=secCutoff&&
+                form in setOf("10-Q","10-Q/A","NT 10-Q","10-K","10-K/A","NT 10-K","8-K","8-K/A","4","4/A")&&
+                accession.matches(Regex("""\d{10}-\d{2}-\d{6}"""))&&
+                url.matches(Regex("""https://www\.sec\.gov/Archives/edgar/data/1045810/\d{18}/[A-Za-z0-9_.-]+"""))&&
+                url.contains("/"+accession.replace("-","")+"/")&&url.substringAfterLast('/') !in listOf(".","..")){
+                secRows.add(RepiSecFiling(form,accepted.toString(),it.str("report_period"),url))
+            }
         }
         val changes=root.optJSONArray("changes")
         val changed=(0 until minOf(changes?.length()?:0,100)).mapNotNull { i->
@@ -132,7 +150,7 @@ internal object RepiNativeParser {
         return RepiReport(mode,m.str("source").ifBlank{"本地报告"},asOf,
             (if(secOnly)nested?.str("collection_status") else m.str("collection_status")).orEmpty().ifBlank{"未知"},
             k.str("regime").ifBlank{"UNKNOWN"},number(k.num("score")),number(k.num("coverage_pct")),
-            rows,observed,k.optJSONObject("sector_return_5bar_pct")?.pairs().orEmpty(),diagnostic,changed,correlations)
+            rows,observed,k.optJSONObject("sector_return_5bar_pct")?.pairs().orEmpty(),diagnostic,changed,correlations,secRows)
     }
 }
 
@@ -185,9 +203,13 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     val report=reports.getOrNull(reportIndex)
     var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
     var filter by remember(report){mutableStateOf("全部")}
-    var tab by remember{mutableStateOf("概览")}
+    var tab by remember(report){mutableStateOf(if(report?.mode=="SEC_ONLY")"诊断" else "概览")}
+    val uriHandler=LocalUriHandler.current
+    var selectedFiling by remember{mutableStateOf<RepiSecFiling?>(null)}
+    var secOpenError by remember{mutableStateOf(false)}
     var lab by remember{mutableStateOf(false)}
-    BackHandler{onExit()}
+    BackHandler{if(selectedFiling!=null)selectedFiling=null else onExit()}
+    selectedFiling?.let{filing->AlertDialog(onDismissRequest={selectedFiling=null},title={Text("打开 SEC 官方原文？")},text={Text(filing.url)},confirmButton={TextButton(onClick={selectedFiling=null;secOpenError=runCatching{uriHandler.openUri(filing.url)}.isFailure}){Text("在浏览器打开")}},dismissButton={TextButton(onClick={selectedFiling=null}){Text("取消")}})}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
             TextButton(onClick=onExit){Text("返回")}
@@ -268,7 +290,15 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                             }
                         }
                     }
-                    else->item{RepiBlock("数据与公告诊断"){report.diagnostics.forEach{Text(it)}}}
+                    else->item{RepiBlock("数据与公告诊断"){
+                        report.diagnostics.forEach{Text(it)}
+                        if(secOpenError)Text("无法打开浏览器",color=MaterialTheme.colorScheme.error)
+                        report.filings.forEach{filing->
+                            Text(filing.form+" · "+filing.accepted)
+                            if(filing.period.isNotBlank())Text("报告期："+filing.period)
+                            TextButton(onClick={selectedFiling=filing}){Text("查看 SEC 原文")}
+                        }
+                    }}
                 }
             }
         }
