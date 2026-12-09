@@ -205,12 +205,13 @@ class MainActivity : FragmentActivity() {
         repiRendered=false
         repiPrivatePanel=false
     }
-    private fun repiNetwork(action:()->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false,onVerified:(()->Unit)?=null){
+    private fun repiNetwork(action:(Long)->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false,onVerified:(()->Unit)?=null){
         if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||repiApi.origin==null)return
         val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
         repiApiUi=repiApiUi.copy(busy=true,message="正在请求私人服务…")
         repiNetworkIo.execute{
-            val result=runCatching{action()}
+            val result=runCatching{action(sessionEpoch)}
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
                 val value=result.getOrNull()
@@ -231,17 +232,17 @@ class MainActivity : FragmentActivity() {
     }
     private fun repiLogin(password:String,totp:String,save:Boolean){
         repiPasswordInput=""
-        repiNetwork({
-            repiApi.login(password,totp)
-            null to repiApi.quota()
+        repiNetwork({sessionEpoch->
+            repiApi.login(password,totp,sessionEpoch)
+            null to repiApi.quota(sessionEpoch)
         },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
     }
-    private fun repiQuota()=repiNetwork({null to repiApi.quota()},"额度已更新")
-    private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({
-        repiApi.research(symbols,interval)
+    private fun repiQuota()=repiNetwork({sessionEpoch->null to repiApi.quota(sessionEpoch)},"额度已更新")
+    private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({sessionEpoch->
+        repiApi.research(symbols,interval,sessionEpoch)
     },"研究报告已返回",true)
-    private fun repiTokenResearch(interval:Int)=repiNetwork({repiApi.tokenResearch(interval)},"代币现货研究报告已返回",true)
-    private fun repiLogout()=repiNetwork({repiApi.logout();null to null},"已退出私人服务")
+    private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
+    private fun repiLogout()=repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
     private var repiRendered=false
     private var repiForeground=false
     private val repiGeneration=AtomicLong()
