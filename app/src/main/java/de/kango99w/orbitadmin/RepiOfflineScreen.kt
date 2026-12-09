@@ -1,96 +1,233 @@
 package de.kango99w.orbitadmin
 
-import android.annotation.SuppressLint
-import android.net.Uri
-import android.net.http.SslError
-import android.webkit.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import java.io.ByteArrayInputStream
+import org.json.JSONObject
+import java.time.Instant
+import java.util.Locale
+import kotlin.math.max
 
-/** Separate bundled renderer. No mail WebView, bridge, credentials or remote content. */
-@SuppressLint("SetJavaScriptEnabled")
+internal data class RepiCandle(val end: Instant, val open: Double, val high: Double,
+    val low: Double, val close: Double, val volume: Double)
+internal data class RepiRow(val symbol:String,val sector:String,val score:String,
+    val veto:List<String>,val features:List<Pair<String,String>>,val candles:List<RepiCandle>,
+    val instrument:String,val technical:List<Pair<String,String>>,val factors:List<Pair<String,String>>)
+internal data class RepiReport(val mode:String,val source:String,val asOf:String,
+    val status:String,val regime:String,val score:String,val coverage:String,
+    val rows:List<RepiRow>,val pool:List<String>,val sectors:List<Pair<String,String>>,
+    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>)
+
+/** Parse bounded, execution-disabled reports only; no WebView, storage or network. */
+internal object RepiNativeParser {
+    private fun JSONObject.str(k:String,limit:Int=240):String =
+        if(isNull(k)) "" else optString(k,"").take(limit)
+    private fun JSONObject.num(k:String):Double? =
+        if(isNull(k)) null else optDouble(k,Double.NaN).takeIf { it.isFinite() }
+    private fun number(v:Double?):String = v?.let { String.format(Locale.ROOT,"%.2f",it) } ?: "—"
+    private fun JSONObject.pairs():List<Pair<String,String>> =
+        keys().asSequence().take(40).map { it.take(80) to number(num(it)) }.toList()
+    private fun time(value:String):Instant? = runCatching { Instant.parse(value) }.getOrNull()
+    private fun candles(row:JSONObject,cutoff:Instant?):List<RepiCandle> {
+        val a=row.optJSONObject("chart")?.optJSONArray("candles") ?: return emptyList()
+        if(cutoff==null||a.length() !in 2..40)return emptyList()
+        val result=mutableListOf<RepiCandle>()
+        for(i in 0 until a.length()){
+            val v=a.optJSONObject(i)?:return emptyList()
+            val t=time(v.str("end"))?:return emptyList()
+            val o=v.num("open")?:return emptyList()
+            val h=v.num("high")?:return emptyList()
+            val l=v.num("low")?:return emptyList()
+            val c=v.num("close")?:return emptyList()
+            val vol=v.num("volume")?:return emptyList()
+            if(l<=0||h<max(o,c)||l>minOf(o,c)||vol<0||t>cutoff||
+                result.lastOrNull()?.let { t<=it.end }==true)return emptyList()
+            result.add(RepiCandle(t,o,h,l,c,vol))
+        }
+        return result
+    }
+    fun parse(text:String):RepiReport {
+        require(text.length<=384*1024)
+        val root=JSONObject(text)
+        val nested=root.optJSONObject("market")
+        val m=if(nested?.optJSONObject("market")!=null)nested else root
+        require(root.str("execution").ifBlank { m.str("execution") }=="DISABLED")
+        val secOnly=nested?.str("collection_status")=="NOT_REQUESTED"&&root.optJSONObject("sec")!=null&&m===root
+        val mode=if(secOnly)"SEC_ONLY" else m.str("mode")
+        require(mode in setOf("SYNTHETIC","HISTORICAL","PUBLIC_SNAPSHOT","SEC_ONLY"))
+        val k=if(secOnly)JSONObject() else requireNotNull(m.optJSONObject("market"))
+        val asOf=m.str("as_of").ifBlank { nested?.str("as_of").orEmpty() }
+        val a=m.optJSONArray("ranked")
+        val pool=m.optJSONArray("observation_pool")
+        require(secOnly||(a!=null&&pool!=null))
+        require((a?.length()?:0)<=100&&(pool?.length()?:0)<=100)
+        val symbols=mutableSetOf<String>()
+        val rows=(0 until (a?.length()?:0)).map { i->
+            val row=requireNotNull(a?.optJSONObject(i))
+            val s=row.str("symbol",81)
+            require(s.isNotBlank()&&s.length<=80&&symbols.add(s))
+            val v=requireNotNull(row.optJSONArray("veto"))
+            require(v.length()<=64)
+            val veto=(0 until v.length()).map { j->(v.get(j) as String).take(240) }
+            val f=row.optJSONObject("features")
+            val ins=row.optJSONObject("instrument")
+            val tech=row.optJSONObject("technical")
+            val technical=tech?.pairs().orEmpty()+tech?.optJSONObject("bollinger20")?.pairs().orEmpty()
+            RepiRow(s,row.str("sector").ifBlank{"未分类"},number(row.num("score")),veto,
+                listOf("5周期收益 %" to number(f?.num("return_5bar_pct")),
+                    "ATR %" to number(f?.num("atr14_pct")),"相对量" to number(f?.num("relative_volume"))),
+                candles(row,time(asOf)),
+                listOfNotNull(ins?.str("product"),ins?.str("currency"),ins?.str("last_completed_end")).filter { it.isNotBlank() }.joinToString(" · "),
+                technical,row.optJSONObject("factors")?.pairs().orEmpty())
+        }
+        val observed=(0 until (pool?.length()?:0)).map { i->
+            (pool?.get(i) as String).also { require(it in symbols) }
+        }
+        val sec=root.optJSONObject("sec")
+        val diagnostic=mutableListOf("SEC："+(sec?.str("status")?.ifBlank{"未知"}?:"未请求"))
+        val errors=m.optJSONObject("collection_errors")
+        errors?.keys()?.asSequence()?.take(40)?.forEach { diagnostic.add(it.take(80)+"："+errors.str(it)) }
+        val filings=sec?.optJSONArray("filings")
+        for(i in 0 until minOf(filings?.length()?:0,30))filings?.optJSONObject(i)?.let {
+            diagnostic.add(it.str("form")+" · "+it.str("accepted_at"))
+        }
+        val changes=root.optJSONArray("changes")
+        val changed=(0 until minOf(changes?.length()?:0,100)).mapNotNull { i->
+            changes?.optJSONObject(i)?.let { it.str("symbol")+" · 评分变化 "+number(it.num("score_delta")?:it.num("score_change")) }
+        }
+        val c=m.optJSONArray("correlations")
+        val correlations=(0 until minOf(c?.length()?:0,276)).mapNotNull { i->
+            val p=c?.optJSONObject(i)?:return@mapNotNull null
+            val x=p.str("a");val y=p.str("b");val n=p.num("matched_returns");val v=p.num("pearson")
+            if(x !in symbols||y !in symbols||x==y||n==null||n<20||n%1!=0.0||v==null||v !in -1.0..1.0||p.str("status")!="DESCRIPTIVE_ONLY")null
+            else "$x / $y: ${number(v)} (n=${n.toInt()})"
+        }
+        return RepiReport(mode,m.str("source").ifBlank{"本地报告"},asOf,
+            (if(secOnly)nested?.str("collection_status") else m.str("collection_status")).orEmpty().ifBlank{"未知"},
+            k.str("regime").ifBlank{"UNKNOWN"},number(k.num("score")),number(k.num("coverage_pct")),
+            rows,observed,k.optJSONObject("sector_return_5bar_pct")?.pairs().orEmpty(),diagnostic,changed,correlations)
+    }
+}
+
 @Composable
-internal fun RepiOfflineScreen(mode:OrbitAppearanceMode,notice:String,onExit:()->Unit,
-    onImport:()->Unit,onView:(WebView?)->Unit) {
-    val context=LocalContext.current
-    val importAction by rememberUpdatedState(onImport)
-    val view=remember {
-        WebView(context).apply {
-            settings.javaScriptEnabled=true
-            settings.domStorageEnabled=true // appearance only; reports remain in JS memory
-            settings.allowFileAccess=false
-            settings.allowContentAccess=false
-            settings.javaScriptCanOpenWindowsAutomatically=false
-            settings.setSupportMultipleWindows(false)
-            settings.mixedContentMode=WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            settings.cacheMode=WebSettings.LOAD_NO_CACHE
-            settings.setGeolocationEnabled(false)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
-            webViewClient=object:WebViewClient(){
-                private fun denied()=WebResourceResponse("text/plain","UTF-8",403,"Forbidden",
-                    mapOf("Cache-Control" to "no-store"),ByteArrayInputStream(ByteArray(0)))
-                override fun shouldInterceptRequest(v:WebView,request:WebResourceRequest):WebResourceResponse {
-                    val name=RepiOfflinePolicy.asset(request.url.toString(),request.method)?:return denied()
-                    val mime=when {
-                        name.endsWith(".html")->"text/html"
-                        name.endsWith(".css")->"text/css"
-                        else->"text/javascript"
-                    }
-                    return try {
-                        WebResourceResponse(mime,"UTF-8",200,"OK",mapOf(
-                            "Cache-Control" to "no-store",
-                            "X-Content-Type-Options" to "nosniff",
-                            "Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-                        ),context.assets.open("repi/$name"))
-                    }catch(_:Exception){denied()}
-                }
-                override fun shouldOverrideUrlLoading(v:WebView,request:WebResourceRequest)=true
-                override fun onReceivedSslError(v:WebView,handler:SslErrorHandler,error:SslError){handler.cancel()}
-                override fun onPageFinished(v:WebView,url:String){
-                    if(url!=RepiOfflinePolicy.ENTRY)return
-                    val appearance=when(mode){OrbitAppearanceMode.SYSTEM->"system";OrbitAppearanceMode.DAY->"light";OrbitAppearanceMode.NIGHT->"dark";OrbitAppearanceMode.SOFT->"soft"}
-                    v.evaluateJavascript("(()=>{const s=document.getElementById('appearance-mode');if(s){s.value='$appearance';s.dispatchEvent(new Event('change'))}})()",null)
-                }
-            }
-            webChromeClient=object:WebChromeClient(){
-                override fun onPermissionRequest(request:PermissionRequest){request.deny()}
-                override fun onGeolocationPermissionsShowPrompt(origin:String?,callback:GeolocationPermissions.Callback?){callback?.invoke(origin,false,false)}
-                override fun onShowFileChooser(webView:WebView,callback:ValueCallback<Array<Uri>>,params:FileChooserParams):Boolean{
-                    callback.onReceiveValue(null)
-                    if(webView.url==RepiOfflinePolicy.ENTRY)importAction()
-                    return true
-                }
-            }
-            setDownloadListener { _,_,_,_,_-> }
-            loadUrl(RepiOfflinePolicy.ENTRY)
+private fun RepiChart(candles:List<RepiCandle>){
+    if(candles.isEmpty()){Text("无可验证的已收盘 K 线",style=MaterialTheme.typography.bodySmall);return}
+    val grid=MaterialTheme.colorScheme.outlineVariant
+    val up=Color(0xFF16845B);val down=Color(0xFFD34A53)
+    Canvas(Modifier.fillMaxWidth().height(190.dp)){
+        val low=candles.minOf{it.low}
+        val high=candles.maxOf{it.high}
+        val span=max(high-low,high*0.001)
+        val top=size.height*0.05f;val bottom=size.height*0.72f
+        fun y(price:Double)=bottom-((price-low)/span).toFloat()*(bottom-top)
+        for(i in 0..4){val yy=top+(bottom-top)*i/4;drawLine(grid,Offset(0f,yy),Offset(size.width,yy))}
+        val cell=size.width/candles.size;val w=cell*0.55f
+        val vmax=max(1.0,candles.maxOf{it.volume})
+        candles.forEachIndexed { i,b->
+            val x=(i+0.5f)*cell;val col=if(b.close>=b.open)up else down
+            drawLine(col,Offset(x,y(b.high)),Offset(x,y(b.low)),strokeWidth=1.5f)
+            drawRect(col,Offset(x-w/2,minOf(y(b.open),y(b.close))),Size(w,max(1f,kotlin.math.abs(y(b.open)-y(b.close)))))
+            val vh=(b.volume/vmax).toFloat()*size.height*0.20f
+            drawRect(col.copy(alpha=0.65f),Offset(x-w/2,size.height-vh),Size(w,vh))
         }
     }
-    DisposableEffect(view){
-        onView(view)
-        onDispose{
-            onView(null)
-            view.stopLoading()
-            view.webChromeClient=null
-            view.removeAllViews()
-            view.destroy()
+    val prior=candles.dropLast(1).takeLast(20)
+    Text("前期低点 ${prior.minOf{it.low}} · 最新收盘 ${candles.last().close} · 前期高点 ${prior.maxOf{it.high}}",
+        style=MaterialTheme.typography.bodySmall)
+    Text("已收盘 K 线及成交量 · 不是实时价格或预测",style=MaterialTheme.typography.labelSmall)
+}
+
+@Composable
+private fun RepiBlock(title:String, body:@Composable ColumnScope.()->Unit){
+    Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Text(title,style=MaterialTheme.typography.titleMedium)
+            body()
         }
     }
-    BackHandler { onExit() }
-    Column(Modifier.fillMaxSize().statusBarsPadding()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+}
+
+/** Native Compose research screen. All report content lives in the unlocked activity's memory. */
+@Composable
+internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:List<RepiReport>,
+    onExit:()->Unit,onImport:()->Unit,onClear:()->Unit,onTheme:(OrbitAppearanceMode)->Unit){
+    var reportIndex by remember(reports){mutableStateOf(0)}
+    val report=reports.getOrNull(reportIndex)
+    var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
+    var filter by remember(report){mutableStateOf("全部")}
+    var tab by remember{mutableStateOf("概览")}
+    BackHandler{onExit()}
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
             TextButton(onClick=onExit){Text("返回")}
-            Text("REPI 研究",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-            TextButton(onClick=onImport){Text("导入")}
+            Text("REPI 研究",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium)
+            TextButton(onClick=onImport){Text("导入报告")}
         }
-        if(notice.isNotEmpty())Text(notice,Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
-        AndroidView(factory={view},modifier=Modifier.weight(1f).fillMaxWidth())
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            for(m in OrbitAppearanceMode.values())FilterChip(selected=mode==m,onClick={onTheme(m)},label={
+                Text(when(m){OrbitAppearanceMode.SYSTEM->"系统";OrbitAppearanceMode.DAY->"浅色";OrbitAppearanceMode.NIGHT->"深色";OrbitAppearanceMode.SOFT->"护眼"})})
+        }
+        Text(notice.ifBlank{"本地研究 · 交易执行关闭"},Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
+        if(report==null){
+            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("暂无研究报告",style=MaterialTheme.typography.headlineSmall)
+                Text("导入 REPI JSON 后自动解析行情、观察池、风险和图表。当前私人行情服务尚未接通，不显示伪造报价。")
+                Button(onClick=onImport){Text("选择本地报告")}
+            }
+        }else{
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                reports.forEachIndexed{i,r->FilterChip(selected=reportIndex==i,onClick={reportIndex=i},label={Text("报告 ${i+1} · ${r.mode}")})}
+                TextButton(onClick=onClear){Text("清空")}
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                for(t in listOf("概览","标的","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                item{RepiBlock("数据状态"){
+                    Text("${report.mode} · ${report.status}")
+                    Text(report.source);Text(report.asOf.ifBlank{"时间未知"})
+                    Text("研究评分 ${report.score} · 覆盖 ${report.coverage}%")
+                    Text("市场阶段 ${report.regime} · 非实时交易信号")
+                }}
+                when(tab){
+                    "概览"->{
+                        item{RepiBlock("观察池"){Text(report.pool.joinToString(" · ").ifBlank{"无候选"})}}
+                        item{RepiBlock("行业表现"){if(report.sectors.isEmpty())Text("无有效数据") else report.sectors.forEach{Text("${it.first}  ${it.second}%")}}}
+                        item{RepiBlock("评分变化"){Text(report.changes.joinToString("\n").ifBlank{"暂无比较记录"})}}
+                        item{RepiBlock("同期收益相关性"){Text(report.correlations.take(24).joinToString("\n").ifBlank{"数据缺失"});Text("描述性相关性，不代表因果或预测。",style=MaterialTheme.typography.labelSmall)}}
+                    }
+                    "标的"->{
+                        item{Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            for(f in listOf("全部","有风险","无已记录否决"))FilterChip(selected=filter==f,onClick={filter=f},label={Text(f)})
+                        }}
+                        val visible=report.rows.filter{filter=="全部"||(filter=="有风险"&&it.veto.isNotEmpty())||(filter=="无已记录否决"&&it.veto.isEmpty())}
+                        items(visible,key={it.symbol}){r->
+                            RepiBlock(r.symbol){
+                                Text("${r.sector} · 评分 ${r.score}")
+                                Text(r.veto.joinToString("；").ifBlank{"无已记录否决（非交易授权）"})
+                                TextButton(onClick={selected=if(selected==r.symbol)null else r.symbol}){Text(if(selected==r.symbol)"收起" else "查看原生图表")}
+                                if(selected==r.symbol){
+                                    if(r.instrument.isNotBlank())Text(r.instrument)
+                                    RepiChart(r.candles)
+                                    (r.features+r.factors+r.technical).forEach{Text("${it.first}：${it.second}",style=MaterialTheme.typography.bodySmall)}
+                                }
+                            }
+                        }
+                    }
+                    else->item{RepiBlock("数据与公告诊断"){report.diagnostics.forEach{Text(it)}}}
+                }
+            }
+        }
     }
 }
