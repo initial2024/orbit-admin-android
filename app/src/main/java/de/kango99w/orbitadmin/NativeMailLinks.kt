@@ -25,6 +25,11 @@ object NativeMailLinks {
     private val naked = Regex("""https://[^\s<>"']+""", RegexOption.IGNORE_CASE)
     private val ipv4 = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
     private val hostName = Regex("""^[a-z0-9.-]+$""")
+    // Attribute values are HTML, not URL-encoded strings. Decode only the HTML separator.
+    private val ampEntity = Regex("""&(?:amp|#38|#x26);""", RegexOption.IGNORE_CASE)
+    private val anchor = Regex("""<a\b([^>]*?)(?:>([\s\S]*?)</a\s*>|>)""", RegexOption.IGNORE_CASE)
+    private val href = Regex("""(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
+    private fun htmlUrl(value: String): String = ampEntity.replace(value, "&")
     private val trailing = ".,;:!?)。 ，；：！？"
 
     fun approved(url: String): NativeSafeMailLink? {
@@ -61,8 +66,17 @@ object NativeMailLinks {
             val link = value.optJSONObject(i) ?: continue
             add(link.optString("url"),link.optString("label"))
         }
-        // Backward compatibility for a service that has not deployed safe_links.
-        // HTML anchor-only links require the trusted server to expose that DTO.
+        // Inert anchor extraction for older servers. Never render HTML or load remote resources.
+        if (result.size < 12) {
+            val boundedHtml = html.take(16000)
+            for (match in anchor.findAll(boundedHtml)) {
+                val attribute = href.find(match.groupValues[1]) ?: continue
+                val raw = attribute.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: continue
+                add(htmlUrl(raw), match.groupValues[2].replace(Regex("""<[^>]*>"""), " "))
+                if (result.size >= 12) break
+            }
+        }
+        // Plain text is not MIME wire data. Do not URL-decode or sort parameters.
         if (result.size < 12) {
             val visibleHtml = html.take(16000).replace(Regex("""<[^>]*>""")," ")
             for (match in naked.findAll((text.take(16000)+"\n"+visibleHtml).take(32000))) {

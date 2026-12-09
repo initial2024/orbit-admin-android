@@ -52,4 +52,22 @@ class NativeMailLinksTest {
         assertNull(NativeMailLinks.priority(emptyList()))
     }
 
+
+    @Test fun signedHtmlAnchorPreservesOrderAndEscapes() {
+        val raw = "https://verify.example.com/email/verify/demo?expires=1799999999&signature=72ab%2f%2B&z=3&z=1"
+        val html = "<a href=\"" + raw.replace("&", "&amp;") + "\">Verify email</a>"
+        val links = NativeMailLinks.read(null, "", html)
+        assertEquals(1, links.size)
+        assertEquals(raw, links[0].url)
+        assertEquals("Verify email", links[0].label)
+    }
+    @Test fun signedServerDtoRemainsUnmodified() {
+        val raw = "https://verify.example.com/verify?signature=72ab%2f&z=3&z=1"
+        val dto = JSONArray().put(org.json.JSONObject().put("url", raw).put("label", "Verify"))
+        assertEquals(raw, NativeMailLinks.read(dto, "", "")[0].url)
+    }
+    @Test fun inertHtmlFallbackRejectsUnsafeAnchor() {
+        val html = "<a href=\"javascript:alert(1)\">Verify</a><a href=\"https://user:secret@example.com/\">Login</a>"
+        assertTrue(NativeMailLinks.read(null, "", html).isEmpty())
+    }
 }
