@@ -10,16 +10,15 @@ data class NativeSafeMailLink(val url: String, val host: String, val label: Stri
 object NativeMailLinks {
     /** A candidate verification action, not proof that the sending site is trustworthy. */
     fun priority(links: List<NativeSafeMailLink>): NativeSafeMailLink? {
-        val valid=links.filter { approved(it.url)!=null }
-        val actions=Regex("验证|确认|激活|重置|登录|verify|confirm|activate|reset|sign.?in|log.?in|authorize|authentication",
+        val actions=Regex("验证|驗證|确认|確認|激活|啟用|啟動|重置|登录|登入|verify|verification|confirm|activate|reset|sign.?in|log.?in|authorize|authentication",
             RegexOption.IGNORE_CASE)
-        return valid.withIndex().maxByOrNull { pair ->
-            val item=pair.value
+        return links.mapNotNull { item ->
+            val safe=approved(item.url) ?: return@mapNotNull null
             val path=try { URI(item.url).path.orEmpty() } catch(_: Exception) { "" }
-            (if(actions.containsMatchIn(item.label)) 100 else 0) +
-                (if(actions.containsMatchIn(path)) 20 else 0) -
-                pair.index
-        }?.value
+            val score=(if(actions.containsMatchIn(item.label)) 100 else 0) +
+                (if(actions.containsMatchIn(path)) 20 else 0)
+            if(score==0) null else safe.copy(label=item.label.take(120)) to score
+        }.maxByOrNull { it.second }?.first
     }
 
     private val naked = Regex("""https://[^\s<>"']+""", RegexOption.IGNORE_CASE)
@@ -68,7 +67,7 @@ object NativeMailLinks {
         }
         // Inert anchor extraction for older servers. Never render HTML or load remote resources.
         if (result.size < 12) {
-            val boundedHtml = html.take(16000)
+            val boundedHtml = html.take(16000).replace(Regex("""<!--[\s\S]*?(?:-->|$)|<(script|style)\b[^>]*>[\s\S]*?</\1\s*>""",RegexOption.IGNORE_CASE)," ")
             for (match in anchor.findAll(boundedHtml)) {
                 val attribute = href.find(match.groupValues[1]) ?: continue
                 val raw = attribute.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: continue
@@ -78,9 +77,12 @@ object NativeMailLinks {
         }
         // Plain text is not MIME wire data. Do not URL-decode or sort parameters.
         if (result.size < 12) {
-            val visibleHtml = html.take(16000).replace(Regex("""<[^>]*>""")," ")
+            val visibleHtml = html.take(16000).replace(Regex("""<!--[\s\S]*?(?:-->|$)|<(script|style)\b[^>]*>[\s\S]*?</\1\s*>""",RegexOption.IGNORE_CASE)," ").replace(Regex("""<[^>]*>""")," ")
             for (match in naked.findAll((text.take(16000)+"\n"+visibleHtml).take(32000))) {
-                add(match.value.trimEnd { it in trailing })
+                // Keep legal ASCII punctuation in signed query/fragment values.
+                val raw=match.value
+                add(if(raw.contains('?')||raw.contains('#'))raw.trimEnd { it in "。，；：！？）" }
+                    else raw.trimEnd { it in trailing })
                 if (result.size >= 12) break
             }
         }
