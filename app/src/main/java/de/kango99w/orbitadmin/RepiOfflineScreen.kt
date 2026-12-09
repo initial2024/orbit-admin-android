@@ -22,11 +22,13 @@ import java.util.Locale
 import kotlin.math.max
 
 internal data class RepiCandle(val end: Instant, val open: Double, val high: Double,
-    val low: Double, val close: Double, val volume: Double)
+    val low: Double, val close: Double, val volume: Double,val availableAt:Instant?=null)
 internal data class RepiRow(val symbol:String,val sector:String,val score:String,
     val veto:List<String>,val features:List<Pair<String,String>>,val candles:List<RepiCandle>,
     val instrument:String,val technical:List<Pair<String,String>>,val factors:List<Pair<String,String>>,
-    val quote:List<Pair<String,String>> = emptyList())
+    val quote:List<Pair<String,String>> = emptyList(),val tape:List<RepiCandle> = emptyList()){
+    val paperBars get()=tape.ifEmpty{candles}
+}
 internal data class RepiSecFiling(val form:String,val accepted:String,val period:String,val url:String)
 internal data class RepiReport(val mode:String,val source:String,val asOf:String,
     val status:String,val regime:String,val score:String,val coverage:String,
@@ -66,6 +68,7 @@ internal object RepiNativeParser {
     fun parse(text:String):RepiReport {
         require(text.length<=384*1024)
         val root=JSONObject(text)
+        if(root.optString("mode")=="HISTORICAL"&&root.has("bars")&&!root.has("market"))return RepiHistoricalTape.standalone(root)
         val nested=root.optJSONObject("market")
         val m=if(nested?.optJSONObject("market")!=null)nested else root
         require(root.str("execution").ifBlank { m.str("execution") }=="DISABLED")
@@ -74,6 +77,7 @@ internal object RepiNativeParser {
         require(mode in setOf("SYNTHETIC","HISTORICAL","PUBLIC_SNAPSHOT","SEC_ONLY"))
         val k=if(secOnly)JSONObject() else requireNotNull(m.optJSONObject("market"))
         val asOf=m.str("as_of").ifBlank { nested?.str("as_of").orEmpty() }
+        val tape=root.optJSONObject("dataset")?.takeUnless{secOnly}?.let{RepiHistoricalTape.parse(it,mode,m.str("source"),time(asOf))}
         val a=m.optJSONArray("ranked")
         val pool=m.optJSONArray("observation_pool")
         require(secOnly||(a!=null&&pool!=null))
@@ -107,13 +111,14 @@ internal object RepiNativeParser {
                     "EMA7" to number(f?.num("ema7")),"EMA14" to number(f?.num("ema14")),"EMA28" to number(f?.num("ema28"))),
                 candles(row,time(asOf)),
                 listOfNotNull(ins?.str("product"),ins?.str("currency"),ins?.str("last_completed_end")).filter { it.isNotBlank() }.joinToString(" · "),
-                technical,row.optJSONObject("factors")?.pairs().orEmpty(),quote)
+                technical,row.optJSONObject("factors")?.pairs().orEmpty(),quote,tape?.get(s).orEmpty())
         }
         val observed=(0 until (pool?.length()?:0)).map { i->
             (pool?.get(i) as String).also { require(it in symbols) }
         }
         val sec=root.optJSONObject("sec")
         val diagnostic=mutableListOf("SEC："+(sec?.str("status")?.ifBlank{"未知"}?:"未请求"))
+        if(tape!=null)diagnostic.add("一次采集原始序列：${tape.values.sumOf{it.size}} 根；仅回溯收盘时点模拟，非认证历史发布时间。")
         val errors=m.optJSONObject("collection_errors")
         errors?.keys()?.asSequence()?.take(40)?.forEach { diagnostic.add(it.take(80)+"："+errors.str(it)) }
         val filings=sec?.optJSONArray("filings")
@@ -293,6 +298,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                                         else r.quote.forEach{Text("${it.first}：${it.second}",style=MaterialTheme.typography.bodySmall)}
                                         Text("历史公共快照，非账户可成交保证。",style=MaterialTheme.typography.labelSmall)
                                     }
+                                    if(r.tape.isNotEmpty())Text("模拟数据 ${r.tape.size} 根 · 图表仅显示最近40根")
                                     RepiChart(r.candles)
                                     if(r.candles.size>=2){
                                         val prior=r.candles.dropLast(1).takeLast(20)

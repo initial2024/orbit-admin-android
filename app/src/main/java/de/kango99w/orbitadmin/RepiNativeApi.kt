@@ -111,7 +111,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
         if(ticket(g)!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         if(!before.allows(symbols.size))throw RepiApiFailure("QUOTA_LIMIT_OR_COOLDOWN")
         // The service performs the authoritative quota reservation and policy checks.
-        val r=call("/api/research",JSONObject().put("source","equity").put("symbols",JSONArray(symbols)).put("interval",interval),t,g)
+        val r=call("/api/research",JSONObject().put("source","equity").put("symbols",JSONArray(symbols)).put("interval",interval).put("include_tape",true),t,g)
         if(ticket(g)!= (g to t))throw RepiApiFailure("SESSION_CANCELLED")
         val report=RepiNativeParser.parse(r.json.toString())
         // The last read is a local estimate, not another provider request. Do not retry research if it fails.
@@ -122,7 +122,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     fun tokenResearch(interval:Int,expected:Long=epoch()):Pair<RepiReport,RepiQuota?> {
         require(interval in listOf(5,15,30,60,240))
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
-        val r=call("/api/research",JSONObject().put("source","token").put("interval",interval),t,g)
+        val r=call("/api/research",JSONObject().put("source","token").put("interval",interval).put("include_tape",true),t,g)
         if(ticket(g)!=(g to t))throw RepiApiFailure("SESSION_CANCELLED")
         val report=RepiNativeParser.parse(r.json.toString())
         if(report.mode!="PUBLIC_SNAPSHOT"||!report.source.startsWith("Bybit V5 public spot API"))

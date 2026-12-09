@@ -17,7 +17,7 @@ import kotlin.math.sin
 
 @Composable
 internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(RepiPaperRun)->Unit,onExport:(String)->Unit,onClear:()->Unit,control:RepiPaperControl,onReview:(RepiPaperRun)->Unit,onPromote:()->Unit,onRollback:(Int)->Unit,checkpoints:List<RepiPaperCheckpoint>,onImportCheckpoint:()->Unit,onRestoreCheckpoint:(RepiPaperCheckpoint)->Unit,onDismissCheckpoint:()->Unit){
-    val rows=report?.rows?.filter{it.candles.size>=19}.orEmpty()
+    val rows=report?.rows?.filter{it.paperBars.size>=19}.orEmpty()
     var demo by remember(report){mutableStateOf(true)}
     var symbol by remember(report){mutableStateOf(rows.firstOrNull()?.symbol)}
     var capital by remember{mutableStateOf("10")}
@@ -44,19 +44,19 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("自动策略 · 离线模拟",style=MaterialTheme.typography.titleMedium)
-            Text("只在历史数据上模拟自动买卖；资金完全虚拟。不会连接账户、借币、下单、自动充值或在后台持续运行。")
+            Text("一次导入或查询后，本地逐时点释放有限窗口；不需要反复拉行情。原始采集时间仅作来源记录，属于回溯模拟而非已验证历史发布时间。资金完全虚拟。不会连接账户、借币、下单、自动充值或在后台持续运行。")
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=demo,onClick={demo=true;reset()},label={Text("合成数据")})
                 FilterChip(selected=!demo,enabled=rows.isNotEmpty(),onClick={demo=false;reset()},label={Text("报告数据")})
             }
             if(!demo)Row(Modifier.horizontalScroll(rememberScrollState())){
-                rows.forEach{r->FilterChip(selected=symbol==r.symbol,onClick={symbol=r.symbol;reset()},label={Text(r.symbol)})}
+                rows.forEach{r->FilterChip(selected=symbol==r.symbol,onClick={symbol=r.symbol;reset()},label={Text(r.symbol+" · "+r.paperBars.size+"根")})}
             }
             PaperInput("虚拟初始资金（报价币）",capital){capital=it;reset()}
             PaperInput("单边手续费 %（假设）",fee){fee=it;reset()}
             PaperInput("单边不利滑点 %（假设）",slip){slip=it;reset()}
             PaperInput("最小成交金额（假设）",minimum){minimum=it;reset()}
-            Text("当前模拟策略 R${control.active.id} · EMA${control.active.fast}/14；信号延迟一完整K线；最大回撤达到20%后锁定停止新买入，尝试下一根开盘退出。跳空或低于最小成交金额可能使亏损更大或残留持仓。")
+            Text("当前模拟策略 R${control.active.id} · EMA${control.active.fast}/14；仅观察最近60根已收盘K线，信号延迟一完整K线；最大回撤达到20%后锁定停止新买入，尝试下一根开盘退出。跳空或低于最小成交金额可能使亏损更大或残留持仓。")
             Button(onClick={
                 reset()
                 try{
@@ -64,7 +64,7 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                         val c=100+i*0.025+sin(i/9.0)*6+sin(i/31.0)*7
                         val o=c+kotlin.math.cos(i.toDouble())*0.3
                         RepiCandle(Instant.parse("2026-01-01T00:00:00Z").plusSeconds(i*900L),o,maxOf(o,c)+0.2,minOf(o,c)-0.2,c,100.0)
-                    }else rows.firstOrNull{it.symbol==symbol}?.candles?:throw IllegalArgumentException()
+                    }else rows.firstOrNull{it.symbol==symbol}?.paperBars?:throw IllegalArgumentException()
                     val cfg=RepiPaperEngine.Config(initial=capital.toDouble(),fast=control.active.fast,feePct=fee.toDouble(),slippagePct=slip.toDouble(),minimumNotional=minimum.toDouble())
                     val r=RepiPaperEngine.run(bars,cfg)
                     val mode=if(demo)"SYNTHETIC" else report?.mode?:"UNKNOWN"
@@ -144,7 +144,7 @@ internal fun RepiPaperLab(report:RepiReport?,runs:List<RepiPaperRun>,onRecord:(R
                 r.fills.takeLast(20).forEach{f->
                     Text(f.side+" · "+f.barEnd+" · "+fmt(f.quantity)+" @ "+fmt(f.price)+" · "+f.reason)
                 }
-                Text("最近20笔模拟成交；不含真实盘口、停牌、数量步进、税费或账户权限。")
+                Text("最近20笔模拟成交；导出含每步可见截止时间、窗口长度及信号。不含真实盘口、停牌、数量步进、税费或账户权限。")
             }
         }
     }
