@@ -28,4 +28,20 @@ class RepiNativeApiTest {
         assertEquals("PRIVATE_ORIGIN_NOT_CONFIGURED",(result.exceptionOrNull() as? RepiApiFailure)?.reason)
         assertFalse(api.signedIn())
     }
+    @Test fun queuedOperationsFromBeforeLockCannotReauthenticateOrAccessNetwork(){
+        val api=RepiNativeApi("")
+        val prior=api.epoch()
+        api.clear()
+        assertNotEquals(prior,api.epoch())
+        for(result in listOf(
+            runCatching{api.login("fixture","123456",prior)},
+            runCatching{api.quota(prior)},
+            runCatching{api.research(listOf("NVDA"),5,prior)},
+            runCatching{api.tokenResearch(15,prior)},
+            runCatching{api.logout(prior)}
+        )){
+            assertEquals("SESSION_CANCELLED",(result.exceptionOrNull() as? RepiApiFailure)?.reason)
+        }
+        assertFalse(api.signedIn())
+    }
 }
