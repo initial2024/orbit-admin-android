@@ -143,6 +143,59 @@ class MainActivity : FragmentActivity() {
     private var showRepi by mutableStateOf(false)
     private var repiNotice by mutableStateOf("")
     private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
+    private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
+    private var repiPrivatePanel by mutableStateOf(false)
+    private var repiApiUi by mutableStateOf(RepiApiUi(false))
+    private val repiNetworkIo=Executors.newSingleThreadExecutor()
+    private var repiNetworkGeneration=0L
+    private fun showRepiPrivatePanel(){
+        if(!unlocked||!showRepi||repiApiUi.busy)return
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
+        repiApiUi=repiApiUi.copy(configured=repiApi.origin!=null,signedIn=repiApi.signedIn())
+        repiPrivatePanel=true
+    }
+    private fun hideRepiPrivatePanel(){
+        if(repiApiUi.busy){
+            repiNetworkGeneration++
+            repiApi.clear()
+            repiApiUi=RepiApiUi(repiApi.origin!=null,message="已取消本地会话；服务端在途请求可能仍完成。")
+        }
+        repiRendered=false
+        repiPrivatePanel=false
+    }
+    private fun repiNetwork(action:()->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiApi.origin==null)return
+        val epoch=++repiNetworkGeneration
+        repiApiUi=repiApiUi.copy(busy=true,message="正在请求私人服务…")
+        repiNetworkIo.execute{
+            val result=runCatching{action()}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason ?: "NETWORK_OR_RESPONSE_ERROR"
+                val signed=repiApi.signedIn()
+                repiApiUi=RepiApiUi(true,signed,false,
+                    if(value==null)"请求未完成：$reason" else success,
+                    if(signed)value?.second else null)
+                if(value!=null&&value.first!=null&&showReport&&signed){
+                    repiGeneration.incrementAndGet()
+                    repiReports=(listOf(requireNotNull(value.first))+repiReports).take(4)
+                    repiNotice="服务端已返回报告 · ${value.first!!.status} · 非实时成交报价"
+                    hideRepiPrivatePanel()
+                }
+            }
+        }
+    }
+    private fun repiLogin(password:String,totp:String)=repiNetwork({
+        repiApi.login(password,totp)
+        null to repiApi.quota()
+    },"私人会话已认证并核查额度")
+    private fun repiQuota()=repiNetwork({null to repiApi.quota()},"额度已更新")
+    private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({
+        repiApi.research(symbols,interval)
+    },"研究报告已返回",true)
+    private fun repiLogout()=repiNetwork({repiApi.logout();null to null},"已退出私人服务")
     private var repiRendered=false
     private var repiForeground=false
     private val repiGeneration=AtomicLong()
@@ -150,7 +203,7 @@ class MainActivity : FragmentActivity() {
     // Only the native, unlocked REPI research surface may be captured.
     private fun updateRepiCapture(){
         val deviceLocked=(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
-        if(unlocked&&showRepi&&repiRendered&&repiForeground&&hasWindowFocus()&&!pickerPending&&!documentPickerOutstanding&&!deviceLocked)
+        if(unlocked&&showRepi&&!repiPrivatePanel&&repiRendered&&repiForeground&&hasWindowFocus()&&!pickerPending&&!documentPickerOutstanding&&!deviceLocked)
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
@@ -203,6 +256,10 @@ class MainActivity : FragmentActivity() {
     private fun closeRepi(){
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         repiRendered=false
+        repiPrivatePanel=false
+        repiNetworkGeneration++
+        repiApi.clear()
+        repiApiUi=RepiApiUi(repiApi.origin!=null)
         repiGeneration.incrementAndGet()
         repiReports=emptyList()
         showRepi=false;repiNotice=""
@@ -1198,8 +1255,11 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode)
-                        androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiLogout)
+                        else {
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel)
+                            androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
+                        }
                     }
                     else if (unlocked && showProductChooser) DestinationChooser()
                     else if (unlocked && adminRestoreChecking) AdminRestoreScreen()
@@ -8494,6 +8554,7 @@ class MainActivity : FragmentActivity() {
         clearAdminBriefAway()
         closeRepi()
         repiIo.shutdownNow()
+        repiNetworkIo.shutdownNow()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
