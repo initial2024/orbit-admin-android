@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={}){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={},onPasskey:(Boolean)->Unit={}){
     var savePassword by remember{mutableStateOf(false)}
     var trustConfirm by remember{mutableStateOf(false)}
     var forgetConfirm by remember{mutableStateOf(false)}
@@ -92,6 +92,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
         }else if(!state.signedIn||reauth){
             if(reauth&&state.signedIn)Text("重新完整认证 · 保留现有普通会话直至提交",style=MaterialTheme.typography.titleMedium)
+            if(!state.signedIn)Button(enabled=!busy,onClick={onPasskey(false)},modifier=Modifier.fillMaxWidth()){Text("使用通行密钥登录")}
             if(!state.signedIn&&trustExpiry!=null&&trustExpiry>java.time.Instant.now().epochSecond){
                 Button(enabled=!busy,onClick=onTrustedLogin,modifier=Modifier.fillMaxWidth()){Text("使用可信设备登录")}
                 Text("本机登记到期："+java.time.Instant.ofEpochSecond(trustExpiry).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
@@ -299,6 +300,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 HorizontalDivider()
                 OrbitSectionHeader("账户与安全",securityExpanded,{securityExpanded=!securityExpanded},subtitle=if(trustExpiry==null)"未登记可信设备" else "本机已有可信设备")
                 if(securityExpanded){
+                OutlinedButton(enabled=!busy,onClick={onPasskey(true)},modifier=Modifier.fillMaxWidth()){Text("登记 REPI 通行密钥")}
                 if(trustExpiry==null)TextButton(enabled=!busy,onClick={trustConfirm=true}){Text("信任此私人设备 · 7天")}
                 else TextButton(enabled=!busy,onClick=onRevokeTrust){Text("撤销本机可信设备（需近期完整认证）")}
                 Text("当前服务会话受服务器有效期和本机解锁控制；密码箱不等同于可信设备。",style=MaterialTheme.typography.bodySmall)
