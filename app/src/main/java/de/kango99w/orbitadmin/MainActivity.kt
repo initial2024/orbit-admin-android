@@ -759,6 +759,7 @@ class MainActivity : FragmentActivity() {
     private var adminQuickMenuOpen by mutableStateOf(false)
     private var adminQuickActionsExpanded by mutableStateOf(false)
     private val adminTriageStore by lazy { AdminMailTriageStore(applicationContext) }
+    private var showOrdinaryMailSearch by mutableStateOf(false)
     private var showAdminMailSearch by mutableStateOf(false)
     private var showAdminVerificationCenter by mutableStateOf(false)
     // Administrator authentication never consumes ordinary-account native grants.
@@ -2234,6 +2235,7 @@ class MainActivity : FragmentActivity() {
     private fun switchWorkspace(next: MailWorkspace) {
         invalidateTransferReceive()
         invalidateAttachmentSave()
+        showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
@@ -2348,6 +2350,7 @@ class MainActivity : FragmentActivity() {
             (adminPasskeyBusy||adminSystemCredentialBusy))return
         invalidateTransferReceive()
         invalidateAttachmentSave()
+        showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         showTools = false
@@ -2684,6 +2687,7 @@ class MainActivity : FragmentActivity() {
     // A 401 is not proof of revocation: the Worker also uses it for clock,
     // signature and nonce failures. Deny all reads but keep the non-exportable key.
     private fun rejectNativeReadAuthorization() {
+        showOrdinaryMailSearch=false
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
@@ -3666,6 +3670,18 @@ class MainActivity : FragmentActivity() {
     @Composable
     @OptIn(ExperimentalMaterial3Api::class)
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
+        if(showOrdinaryMailSearch&&unlocked&&workspace==MailWorkspace.ORDINARY&&nativeApiActive&&nativeDeviceClient.isBound()){
+            val device=remember{nativeDeviceClient.currentId()}
+            AdminMailSearchDialog(ordinaryMode=true,
+                load={query,_->val reply=nativeDeviceClient.searchMail(query,device);NativeAdminClient.Reply(reply.status,reply.value,reply.error)},
+                stillAuthorized={showOrdinaryMailSearch&&unlocked&&workspace==MailWorkspace.ORDINARY&&nativeApiActive&&device!=null&&device==nativeDeviceClient.currentId()&&activeSection in listOf(MailSection.INBOX,MailSection.MAILBOXES)},
+                onDismiss={showOrdinaryMailSearch=false},onUnauthorized={showOrdinaryMailSearch=false;rejectNativeReadAuthorization()},
+                formatTime={formatNativeMessageTime(it)},onOpen={item->
+                    if(showOrdinaryMailSearch&&unlocked&&workspace==MailWorkspace.ORDINARY&&nativeApiActive&&!nativeApiLoading&&!nativeMutationBusy&&device!=null&&device==nativeDeviceClient.currentId()&&nativeInbox?.mailboxes?.any{it.id==item.mailboxId&&!it.isProtected}==true){
+                        showOrdinaryMailSearch=false;openNativeMailbox(item.mailboxId);true
+                    }else false
+                })
+        }
         var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
         BackHandler(enabled=searchExpanded){searchExpanded=false;nativeSearchQuery=""}
         val query = nativeSearchQuery.trim()
@@ -3726,6 +3742,7 @@ class MainActivity : FragmentActivity() {
                 TextButton(onClick={if(searchExpanded){searchExpanded=false;nativeSearchQuery=""}else searchExpanded=true},modifier=Modifier.weight(1f)) {
                     Text(if(searchExpanded) "返回列表" else if(query.isNotBlank()) "搜索 · $query" else if(showMailboxes) "搜索邮箱" else "搜索邮件",maxLines=1)
                 }
+                if(nativeApiActive&&nativeDeviceClient.isBound())TextButton(enabled=!nativeApiLoading&&!nativeMutationBusy,onClick={showOrdinaryMailSearch=true}){Text("跨邮箱")}
                 if(query.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}){Text("清除")}
                 if(!showMailboxes&&!snapshot.locked) FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},label={Text(if(MailCodeCandidate.isTraditionalChinese())"疑似驗證" else "疑似验证")})
             }
@@ -5488,6 +5505,7 @@ class MainActivity : FragmentActivity() {
 
     private fun logoutNativeAdmin() {
         adminTrustThisDevice=false;adminTrustDays=7
+        showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
@@ -5773,6 +5791,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openAdminNativePane(pane: String,force:Boolean=false) {
+        showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
@@ -8517,13 +8536,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
-        adminTrustThisDevice=false;adminTrustDays=7
         clearAdminBriefAway()
+        adminTrustThisDevice=false;adminTrustDays=7
         closeRepi()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
+        showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         nativeListValidator = null
