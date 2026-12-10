@@ -94,6 +94,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
     var note by remember{mutableStateOf("尚未取得服务器回执")}
     var quota by remember{mutableStateOf<InternalMailProtocol.Quota?>(null)}
     var rows by remember{mutableStateOf<List<InternalMailProtocol.Item>>(emptyList())}
+    var more by remember{mutableStateOf(false)}
     var detail by remember{mutableStateOf<InternalMailProtocol.Item?>(null)}
     var subject by remember{mutableStateOf("")}
     var body by remember{mutableStateOf("")}
@@ -119,7 +120,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         }
     }
     fun refreshBoxes(){
-        rows=emptyList();detail=null;quota=null
+        rows=emptyList();more=false;detail=null;quota=null
         request("mailboxes"){r->
             val value=if(r.status==200)InternalMailProtocol.boxes(r.value) else null
             available=value!=null
@@ -129,13 +130,23 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                 note=if(value.second)"邮箱列表仅显示前100个；仅使用已核验身份" else "已核验内部邮箱身份"}
         }
     }
-    fun refreshFeed(){
+    fun refreshFeed(append:Boolean=false){
         val box=active?:return
-        detail=null;rows=emptyList()
-        request(direction,JSONObject().put("mailbox_id",box.id)){r->
+        val payload=JSONObject().put("mailbox_id",box.id)
+        val tail=if(append)rows.lastOrNull()?:return else null
+        if(append&&!more)return
+        if(tail!=null)payload.put("before_created_at",tail.time).put("before_id",tail.id)
+        detail=null
+        if(!append){rows=emptyList();more=false}
+        request(direction,payload){r->
             val feed=if(r.status==200)InternalMailProtocol.feed(r.value,box.address,direction) else null
-            rows=feed?.first.orEmpty()
-            note=if(feed==null)"无法读取或核验内部邮件" else if(feed.second)"仅显示最新50封" else "已读取内部邮件 · ${rows.size} 封"
+            val incoming=feed?.first
+            val valid=incoming!=null&&(tail==null||incoming.all{it.time<tail.time||it.time==tail.time&&it.id<tail.id})&&incoming.zipWithNext().all{(a,b)->a.time>b.time||a.time==b.time&&a.id>b.id}&&(!append||incoming.none{item->rows.any{it.id==item.id}})
+            if(valid&&feed!=null&&incoming!=null){
+                rows=if(append)rows+incoming else incoming
+                more=feed.second
+                note="已读取内部邮件 · ${rows.size} 封"+if(more)" · 可加载更多" else ""
+            }else note="无法读取或核验内部邮件；可重试"
         }
     }
     fun send(){
@@ -147,7 +158,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         request("send",payload){r->
             val id=if(r.status in listOf(200,201))InternalMailProtocol.receipt(r.value) else null
             if(id==null){note=if(r.status==429)"达到内部额度限制；可在额度恢复后使用同一请求重试" else "未获得有效投递回执；重试将沿用同一请求"}
-            else{pending=null;subject="";body="";target="";quota=null;tab=1;rows=emptyList();note="服务器确认内部投递 · "+id.take(12)+"；未消耗 Resend"}
+            else{pending=null;subject="";body="";target="";quota=null;tab=1;rows=emptyList();more=false;note="服务器确认内部投递 · "+id.take(12)+"；未消耗 Resend"}
         }
     }
     LaunchedEffect(Unit){refreshBoxes();while(auth())delay(500);onDismiss()}
@@ -159,7 +170,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                 TextButton(enabled=!busy&&pending==null,onClick=onDismiss){Text("返回")}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                listOf("内部收件","内部发件","写内部邮件").forEachIndexed{i,label->FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={tab=i;detail=null;rows=emptyList()},label={Text(label)})}
+                listOf("内部收件","内部发件","写内部邮件").forEachIndexed{i,label->FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={tab=i;detail=null;rows=emptyList();more=false},label={Text(label)})}
             }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -167,7 +178,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
             else{
                 Box{
                     OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text(active?.address?:"选择内部邮箱")}
-                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;selected=b.id;detail=null;rows=emptyList()})}}
+                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;selected=b.id;detail=null;rows=emptyList();more=false})}}
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(quota?.let{"今日 ${it.daily}/100 · 近60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
@@ -214,6 +225,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                                 }
                             }
                         }
+                        if(more)OutlinedButton(enabled=!busy,onClick={refreshFeed(true)},modifier=Modifier.fillMaxWidth()){Text("加载更早的内部邮件")}
                     }
                 }
                 Text("仅限已授权内部邮箱 · 不消耗 Resend · 不属于外部验证码",style=MaterialTheme.typography.labelSmall)
@@ -222,5 +234,5 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
       }
     }
     if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("确认内部投递？")},text={Text("发件：${active?.address}\n收件：${destination?.address}\n主题：$subject\n仅存入内部信箱，不调用外部服务。")},confirmButton={TextButton(enabled=!busy,onClick={confirm=false;send()}){Text("确认")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
-    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃同一请求重试？")},text={Text("原请求可能已投递成功。请先查询内部发件记录；再次发送新请求可能产生重复邮件。")},confirmButton={TextButton(onClick={discard=false;pending=null;subject="";body="";target="";tab=1;rows=emptyList();note="请查询内部发件记录核对"}){Text("放弃并查询")}},dismissButton={TextButton(onClick={discard=false}){Text("保留")}})
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃同一请求重试？")},text={Text("原请求可能已投递成功。请先查询内部发件记录；再次发送新请求可能产生重复邮件。")},confirmButton={TextButton(onClick={discard=false;pending=null;subject="";body="";target="";tab=1;rows=emptyList();more=false;note="请查询内部发件记录核对"}){Text("放弃并查询")}},dismissButton={TextButton(onClick={discard=false}){Text("保留")}})
 }
