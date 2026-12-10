@@ -317,8 +317,8 @@ class MainActivity : FragmentActivity() {
         cancelRepiVault()
         if(repiApiUi.busy){
             repiNetworkGeneration++
-            repiApi.clear()
-            repiApiUi=RepiApiUi(repiApi.origin!=null,message="已取消本地会话；服务端在途请求可能仍完成。")
+            repiApi.cancelPending()
+            repiApiUi=RepiApiUi(repiApi.origin!=null,signedIn=repiApi.signedIn(),message="已取消当前页面请求；服务端在途请求可能仍完成。")
         }
         repiRendered=false
         repiPrivatePanel=false
@@ -337,7 +337,7 @@ class MainActivity : FragmentActivity() {
                 val signed=repiApi.signedIn()
                 repiApiUi=RepiApiUi(true,signed,false,
                     if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null)
+                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
