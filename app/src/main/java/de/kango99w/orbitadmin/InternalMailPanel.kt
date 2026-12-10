@@ -86,6 +86,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
     val auth by rememberUpdatedState(stillAuthorized)
     val scope=rememberCoroutineScope()
     var boxes by remember{mutableStateOf<List<InternalMailProtocol.BoxItem>>(emptyList())}
+    var moreBoxes by remember{mutableStateOf(false)}
     var selected by remember{mutableStateOf("")}
     var target by remember{mutableStateOf("")}
     var tab by remember{mutableStateOf(0)}
@@ -119,15 +120,25 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
             done(result)
         }
     }
-    fun refreshBoxes(){
-        rows=emptyList();more=false;detail=null;quota=null
-        request("mailboxes"){r->
+    fun refreshBoxes(append:Boolean=false){
+        val tail=if(append)boxes.lastOrNull()?:return else null
+        if(append&&!moreBoxes)return
+        val payload=JSONObject()
+        if(tail!=null)payload.put("after_address",tail.address).put("after_id",tail.id)
+        if(!append){rows=emptyList();more=false;detail=null;quota=null;moreBoxes=false}
+        request("mailboxes",payload){r->
             val value=if(r.status==200)InternalMailProtocol.boxes(r.value) else null
-            available=value!=null
-            if(value==null){boxes=emptyList();selected="";target="";note="内部邮件尚未启用、权限不足或响应无法核验"}
-            else{boxes=value.first;if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id.orEmpty()
+            val incoming=value?.first
+            val valid=incoming!=null&&(!append||incoming.none{item->boxes.any{it.id==item.id||it.address==item.address}})
+            if(!valid||value==null||incoming==null){
+                if(!append){available=false;boxes=emptyList();selected="";target=""}
+                note="无法核验邮箱列表；可重试"
+            }else{
+                available=true;boxes=if(append)boxes+incoming else incoming;moreBoxes=value.second
+                if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id.orEmpty()
                 if(boxes.none{it.id==target})target=""
-                note=if(value.second)"邮箱列表仅显示前100个；仅使用已核验身份" else "已核验内部邮箱身份"}
+                note="已核验 ${boxes.size} 个内部邮箱"+if(moreBoxes)" · 可加载更多" else ""
+            }
         }
     }
     fun refreshFeed(append:Boolean=false){
@@ -180,6 +191,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                     OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text(active?.address?:"选择内部邮箱")}
                     DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;selected=b.id;detail=null;rows=emptyList();more=false})}}
                 }
+                if(moreBoxes)TextButton(enabled=!busy&&pending==null,onClick={refreshBoxes(true)}){Text("加载更多可用邮箱")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(quota?.let{"今日 ${it.daily}/100 · 近60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
                     TextButton(enabled=!busy,onClick={request("quota"){r->quota=if(r.status==200)InternalMailProtocol.quota(r.value)else null;if(quota==null)note="内部额度暂不可核验"}}){Text("额度")}
