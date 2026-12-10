@@ -7320,7 +7320,9 @@ class MainActivity : FragmentActivity() {
                     }
                     if (adminBusy) Text("加载中…",style=MaterialTheme.typography.labelSmall)
                 }
-                Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=4.dp),
+                var mailboxActionsExpanded by remember(selected.id){mutableStateOf(false)}
+                TextButton(onClick={mailboxActionsExpanded=!mailboxActionsExpanded},modifier=Modifier.fillMaxWidth()){Text(if(mailboxActionsExpanded)"收起邮箱操作" else if(selected.privateMailbox)"邮箱操作 · 标星 / 删除" else "邮箱操作 · 续期 / 删除")}
+                if(mailboxActionsExpanded) Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=4.dp),
                     horizontalArrangement=Arrangement.spacedBy(7.dp)) {
                     if (selected.privateMailbox) {
                         OutlinedButton(enabled=!adminBusy,
@@ -7482,7 +7484,7 @@ class MainActivity : FragmentActivity() {
                             TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={confirmBatch=true}){Text("删除",color=MaterialTheme.colorScheme.error)}
                         }
                         if(currentPicked.size>50)Text("单次最多删除50封，请缩小选择。",Modifier.padding(horizontal=12.dp))
-                    } else Text("长按邮件进入多选；全选仅限当前筛选列表。",Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                    }
                     if(confirmBatch&&currentPicked.isNotEmpty())AlertDialog(onDismissRequest={confirmBatch=false},title={Text("永久删除所选邮件？")},
                         text={Text("仅删除当前邮箱内选中的 ${currentPicked.size} 封邮件，不删除邮箱。不可撤销；失败即停止。")},
                         confirmButton={TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={val target=currentPicked;confirmBatch=false;picked=emptySet();deleteNativeAdminBatch(selected,target)}){Text("确认删除")}},
@@ -7501,6 +7503,7 @@ class MainActivity : FragmentActivity() {
                             Text(if(adminSearchExpanded) "收起搜索" else if(query.isBlank()) "搜索邮件" else "搜索 · $query",maxLines=1)
                         }
                         if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
+                        FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("未读")})
                     }
                     if(adminSearchExpanded || query.isNotBlank()){
                     OutlinedTextField(value=adminSearchQuery,
@@ -7523,14 +7526,15 @@ class MainActivity : FragmentActivity() {
                                 style=MaterialTheme.typography.labelSmall,
                                 color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},
-                            label={Text("未读")})
+                        if(currentPicked.isEmpty()&&canSelect&&messages.isNotEmpty())TextButton(onClick={picked=setOf(messages.first().id)}){Text("多选")}
                         TextButton(enabled=!adminBusy,
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
                         }
                     }
-                    if(platforms.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    var sourceFiltersExpanded by remember(selected.id){mutableStateOf(false)}
+                    if(platforms.isNotEmpty())TextButton(onClick={sourceFiltersExpanded=!sourceFiltersExpanded}){Text(if(sourceFiltersExpanded)"收起来源" else "来源 · "+platform.ifBlank{"全部"})}
+                    if(platforms.isNotEmpty()&&(sourceFiltersExpanded||platform.isNotBlank())) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected=platform.isBlank(),onClick={platform=""},label={Text("全部来源")})
                         platforms.forEach { value -> FilterChip(selected=platform==value,onClick={platform=value},label={Text(value+" · "+adminMessages.count { it.intent?.platform==value })}) }
                     }
