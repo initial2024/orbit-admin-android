@@ -48,7 +48,7 @@ private fun ResearchReturnBar(label:String,value:Double,scale:Double,series:Colo
 }
 
 @Composable
-internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,busy:Boolean,onRefresh:()->Unit,imported:RepiOfflineResearchStatus?,onImport:()->Unit,onClear:()->Unit){
+internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,busy:Boolean,onRefresh:()->Unit,imported:RepiOfflineResearchStatus?,onImport:()->Unit,onClear:()->Unit,fetch:RepiOfflineFetch){
     var localSelected by remember(imported){mutableStateOf(imported!=null)}
     val local=localSelected&&imported!=null
     val snapshot=if(local)imported else hostSnapshot
@@ -68,7 +68,14 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                     FilterChip(selected=local,onClick={localSelected=true;page=0},enabled=imported!=null,label={Text("本地文件")})
                 }
                 OutlinedButton(onClick={localSelected=false;onRefresh()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("刷新主机成果")}
-                OutlinedButton(onClick=onImport,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("导入成果 JSON · 仅本机")}
+                if(!local){
+                    Text("登录后自动查询；正常每分钟刷新，失败后等待5分钟。",style=MaterialTheme.typography.bodySmall)
+                    fetch.successUnix?.let{at->Text("上次成功拉取："+DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(at)),style=MaterialTheme.typography.bodySmall)}
+                    fetch.error?.let{Text("刷新失败：$it"+if(hostSnapshot!=null)"；下方为上次成功报告，非实时状态。" else "；暂无已认证报告。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+                }
+                var backup by remember{mutableStateOf(false)}
+                TextButton(onClick={backup=!backup}){Text(if(backup)"收起备用导入" else "备用：从本地文件导入")}
+                if(backup)OutlinedButton(onClick=onImport,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("导入成果 JSON · 仅本机")}
                 if(imported!=null)TextButton(onClick={onClear();localSelected=false;page=0},enabled=!busy){Text("清除本地报告")}
                 if(local)Text("本地导入 · 仅结构校验，来源及内容未经主机认证；不代表当前主机状态。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 if(snapshot==null)Text("尚无有效回执。旧版主机可能尚未开放接口，不显示假数据。")

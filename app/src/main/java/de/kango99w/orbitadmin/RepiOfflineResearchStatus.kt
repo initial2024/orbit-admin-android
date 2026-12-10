@@ -57,3 +57,17 @@ internal data class RepiOfflineResearchStatus(val observed:Long,val planned:Int,
         }
     }
 }
+
+/** In-memory, session-scoped fetch metadata. Never substitutes file data for host data. */
+internal data class RepiOfflineFetch(val attemptedMs:Long?=null,val successUnix:Long?=null,val error:String?=null){
+    fun delayMs(nowMs:Long):Long {
+        val interval=if(error!=null)300_000L else 60_000L
+        return attemptedMs?.let{(interval-(nowMs-it).coerceAtLeast(0)).coerceAtLeast(0)}?:0L
+    }
+}
+internal fun offlineFetchFailure(reason:String)=when(reason){
+    "HTTP_404"->"主机接口尚未开放或尚无成果文件"
+    "HTTP_429"->"主机限流"
+    "HTTP_503"->"主机成果暂不可用"
+    else->"连接或成果校验失败：$reason"
+}

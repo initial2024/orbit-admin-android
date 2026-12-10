@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean){
     var savePassword by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
@@ -41,6 +41,13 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         if(selectedTab==1&&autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
             kotlinx.coroutines.delay(3000)
             onJob(null,null,null)
+        }
+    }
+    val fetchLatest by rememberUpdatedState(onOfflineStatus)
+    LaunchedEffect(state.signedIn,state.configured,foreground,selectedTab,busy,reauth,state.offlineFetch){
+        if(state.configured&&state.signedIn&&foreground&&selectedTab==0&&!busy&&!reauth){
+            kotlinx.coroutines.delay(state.offlineFetch.delayMs(android.os.SystemClock.elapsedRealtime()))
+            fetchLatest()
         }
     }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
@@ -87,7 +94,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
-                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported)
+                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineFetch)
                 RepiCampaignPanel(state.campaign,busy,onCampaign)
             }
             if(selectedTab==1){
