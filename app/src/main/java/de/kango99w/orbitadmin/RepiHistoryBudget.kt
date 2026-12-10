@@ -1,7 +1,7 @@
 package de.kango99w.orbitadmin
 import org.json.JSONObject
 
-internal data class RepiHistoryBudget(val state:String,val month:String,val reserved:Int?,val daily:Int?,val free:Int?,val receipt:Long?,val completed:Int?,val bars:Int?,val pendingBudget:Int?) {
+internal data class RepiHistoryBudget(val state:String,val month:String,val reserved:Int?,val daily:Int?,val free:Int?,val receipt:Long?,val completed:Int?,val bars:Int?,val pendingBudget:Int?,val observedAt:Long?=null) {
     companion object {
         fun parse(j:JSONObject):RepiHistoryBudget {
             require(j.getString("schema")=="repi.history.budget.monitor.v1"&&j.getString("execution")=="DISABLED")
@@ -14,7 +14,8 @@ internal data class RepiHistoryBudget(val state:String,val month:String,val rese
             val pending=count("remaining_plan_max_bars",79500)
             if(completed!=null)require(bars!=null&&bars in completed..completed*500&&pending==(159-completed)*500)
             val receipt=if(j.isNull("receipt_unix"))null else j.getLong("receipt_unix").also{require(it in 0..4102444800L)}
-            return RepiHistoryBudget(state,month,count("monthly_reserved",200000),count("daily_reserved",16000),count("last_reported_free_bars",1000000000),receipt,completed,bars,pending)
+            val observed=if(j.isNull("observed_unix"))null else j.getLong("observed_unix").also{require(it in 0..4102444800L)}
+            return RepiHistoryBudget(state,month,count("monthly_reserved",200000),count("daily_reserved",16000),count("last_reported_free_bars",1000000000),receipt,completed,bars,pending,observed)
         }
     }
 }

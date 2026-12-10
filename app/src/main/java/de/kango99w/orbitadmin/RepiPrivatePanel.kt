@@ -51,6 +51,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         TextButton(onClick=onBack){Text("返回研究面板")}
         Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
         Text("行情与受限CPU研究 · 不连接交易账户 · 不自动下单")
+        Text("日常查询与任务直接连接私人主机，不经过 GitHub Actions。",style=MaterialTheme.typography.bodySmall)
         if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -212,13 +213,15 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 OutlinedButton(enabled=!busy,onClick=onHistoryBudget,modifier=Modifier.fillMaxWidth()){Text("刷新月度额度与数据库存")}
                 state.historyBudget?.let{ h->
                     Text(h.month+" UTC · "+h.state,style=MaterialTheme.typography.bodySmall)
+                    Text("主机状态观测："+(h.observedAt?.let{java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))}?:"未知"),style=MaterialTheme.typography.bodySmall)
+                    Text("状态读取不等于供应商实时余额；以已记录回执为准。",style=MaterialTheme.typography.bodySmall)
                     Text("月度预扣："+(h.reserved?.toString()?:"—")+" / 200000")
                     if(h.reserved!=null)LinearProgressIndicator(progress={h.reserved/200000f},modifier=Modifier.fillMaxWidth())
                     Text("今日预扣："+(h.daily?.toString()?:"—")+" / 16000")
                     Text("上次免费余额："+(h.free?.toString()?:"—")+" · 保留50000")
                     Text("历史窗口："+(h.completed?.toString()?:"—")+" / 159 · "+(h.bars?.toString()?:"—")+" 根")
                     Text("剩余计划最大预扣："+(h.pendingBudget?.toString()?:"—"))
-                    Text("供应商余额回执："+(h.receipt?.let{java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))}?:"—"),style=MaterialTheme.typography.bodySmall)
+                    Text("历史库存汇总更新时间："+(h.receipt?.let{java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))}?:"—"),style=MaterialTheme.typography.bodySmall)
                 } ?: Text("尚未取得有效主机回执；需部署支持此接口的后端。",style=MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text("行情请求额度",style=MaterialTheme.typography.titleMedium)

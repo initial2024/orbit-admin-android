@@ -17,3 +17,6 @@ Use original permanent signer; verify package identity, certificate continuity, 
 
 ## Prompt for another AI
 Read this file, the live Draft PR #27 and its current CI. Continue from the latest verified source, not the historical README. Keep existing features, fix actual blockers, make small reviewed changes, and distinguish CI, staging, deployment and signed-device acceptance. Ask for owner approval only when a protected production action requires it. Do not expose keys or modify unrelated infrastructure.
+
+## Direct host update (2026-12-10)
+Project index: https://github.com/initial2024/supabse. App ordinary research already uses private HTTPS, not Actions. This update distinguishes host observation time from inventory summary update and provider balance; unknown remains unknown. Prior candidate 9b6959a4 passed Debug, unsigned preflight and Keystore CI. This new revision needs its own CI and signed-device validation. AI direct API is a separate backend candidate, not an owner session or an app credential. No production mutation.
