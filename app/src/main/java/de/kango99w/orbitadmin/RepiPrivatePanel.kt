@@ -17,8 +17,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
+    var trustConfirm by remember{mutableStateOf(false)}
+    var forgetConfirm by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
@@ -53,6 +55,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         }
     }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
+    if(trustConfirm)AlertDialog(onDismissRequest={trustConfirm=false},title={Text("信任此私人设备7天？")},text={Text("仅近期密码+动态码认证后登记。密钥由本机Android Keystore保存；不保存动态码或会话Cookie。到期不自动延长。")},confirmButton={TextButton(enabled=!busy,onClick={trustConfirm=false;onEnrollTrust()}){Text("确认登记")}},dismissButton={TextButton(onClick={trustConfirm=false}){Text("取消")}})
+    if(forgetConfirm)AlertDialog(onDismissRequest={forgetConfirm=false},title={Text("清除本机设备凭据？")},text={Text("本机将无法使用该密钥；不代表服务器已撤销登记。可在完整认证后管理服务器设备。")},confirmButton={TextButton(onClick={forgetConfirm=false;onForgetTrust()}){Text("清除")}},dismissButton={TextButton(onClick={forgetConfirm=false}){Text("取消")}})
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         .imePadding().padding(horizontal=12.dp),
@@ -82,6 +86,11 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
         }else if(!state.signedIn||reauth){
             if(reauth&&state.signedIn)Text("重新完整认证 · 保留现有普通会话直至提交",style=MaterialTheme.typography.titleMedium)
+            if(!state.signedIn&&trustExpiry!=null){
+                Button(enabled=!busy,onClick=onTrustedLogin,modifier=Modifier.fillMaxWidth()){Text("使用可信设备登录")}
+                Text("本机登记到期："+java.time.Instant.ofEpochSecond(trustExpiry).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
+                TextButton(enabled=!busy,onClick={forgetConfirm=true}){Text("清除本机设备凭据")}
+            }
             if(!state.signedIn)OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
             OutlinedTextField(value=password,onValueChange={onPassword(it.take(1024))},label={Text("REPI 独立密码")},
                 singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
@@ -99,6 +108,10 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             if(reauth&&state.signedIn)TextButton(enabled=!busy,onClick={reauth=false;onPassword("");totp="";savePassword=false}){Text("取消重新验证")}
         }else{
             val job=state.job
+            if(selectedTab==3){
+                if(trustExpiry==null)TextButton(enabled=!busy,onClick={trustConfirm=true}){Text("信任此私人设备 · 7天")}
+                else TextButton(enabled=!busy,onClick=onRevokeTrust){Text("撤销本机可信设备（需近期完整认证）")}
+            }
             if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")||state.message.contains("REPI_LOGIN_REJECTED")){
                 Text("敏感操作需要近期完整认证；普通研究会话仍需服务器核验。",style=MaterialTheme.typography.bodySmall)
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}

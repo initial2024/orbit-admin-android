@@ -264,6 +264,8 @@ class MainActivity : FragmentActivity() {
         }
     }
     private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
+    private val repiTrust by lazy { RepiTrustedDeviceStore(this,BuildConfig.REPI_PRIVATE_ORIGIN) }
+    private var repiTrustExpiry by mutableStateOf<Long?>(null)
     private var repiPrivatePanel by mutableStateOf(false)
     private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
     private var repiPasswordInput by mutableStateOf("")
@@ -314,6 +316,7 @@ class MainActivity : FragmentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         repiRendered=false
         repiApiUi=repiApiUi.copy(configured=repiApi.origin!=null,signedIn=repiApi.signedIn())
+        repiTrustExpiry=repiTrust.current()?.expiry
         repiPrivatePanel=true
     }
     private fun hideRepiPrivatePanel(){
@@ -360,6 +363,24 @@ class MainActivity : FragmentActivity() {
             repiApi.login(password,totp,sessionEpoch)
             null to repiApi.quota(sessionEpoch)
         },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
+    }
+    private fun repiEnrollTrust(){
+        if(!repiForeground||!repiApi.signedIn())return
+        repiNetwork({g->repiApi.enrollTrust(repiTrust,g);null to null},"服务器已确认七天设备登记",onVerified={repiTrustExpiry=repiTrust.current()?.expiry})
+    }
+    private fun repiTrustedLogin(){
+        if(!repiForeground||repiApi.signedIn())return
+        repiPasswordInput="";repiImportedOffline=null
+        repiNetwork({g->repiApi.loginTrusted(repiTrust,g);null to null},"可信设备登录已认证")
+    }
+    private fun repiRevokeTrust(){
+        if(!repiForeground||!repiApi.signedIn())return
+        repiNetwork({g->repiApi.revokeTrust(repiTrust,g);null to null},"服务器已确认设备撤销",onVerified={repiTrustExpiry=null})
+    }
+    private fun repiForgetTrust(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiApi.signedIn())return
+        repiTrust.clear();repiTrustExpiry=null
+        repiApiUi=repiApiUi.copy(message="已清除本机密钥；服务器登记未确认撤销")
     }
     private fun repiQuota()=repiNetwork({sessionEpoch->null to repiApi.quota(sessionEpoch)},"额度已更新")
     private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({sessionEpoch->
@@ -552,7 +573,8 @@ class MainActivity : FragmentActivity() {
     }
     private fun repiLogout(){
         repiImportedOffline=null
-        repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
+        repiNetwork({sessionEpoch->try{repiApi.logout(sessionEpoch)}finally{repiTrust.clear()};null to null},"已退出私人服务")
+        repiTrustExpiry=null
     }
     private var repiRendered=false
     private var repiForeground by mutableStateOf(false)
@@ -1621,7 +1643,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
