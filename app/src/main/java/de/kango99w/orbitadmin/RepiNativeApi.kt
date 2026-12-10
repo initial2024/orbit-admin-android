@@ -16,12 +16,12 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null,val costStress:RepiStressStatus?=null)
 internal fun RepiApiUi.withOfflineRead(value:RepiOfflineResearchStatus?,reason:String,signed:Boolean,now:Long):RepiApiUi{
     if(!signed)return RepiApiUi(configured,message="会话已失效，请重新认证")
     val accepted=value!=null&&(offlineStatus==null||value.observed>=offlineStatus.observed)
     val failure=if(value!=null)"STALE_RESPONSE" else reason
-    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,message="已读取离线研究回执")
+    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,costStress=costStress?.takeIf{value!=null&&it.matches(value)},message="已读取离线研究回执")
     else copy(busy=false,offlineError=failure,message=if(failure=="HTTP_404")"主机尚未提供成果接口或快照" else "成果读取失败：$failure")
 }
 internal class RepiApiFailure(val reason:String):Exception(reason)
@@ -61,7 +61,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null):Response{
         require(raw==null||(body==null&&path=="/api/cpu-datasets"&&raw.size in 1..384*1024))
-        require(path in setOf("/auth/password","/auth/logout","/auth/native/enroll/options","/auth/native/enroll/verify","/auth/native/login/options","/auth/native/login/verify","/auth/native/revoke","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status"))
+        require(path in setOf("/auth/password","/auth/logout","/auth/native/enroll/options","/auth/native/enroll/verify","/auth/native/login/options","/auth/native/login/verify","/auth/native/revoke","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status","/api/research/cost-stress"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -239,6 +239,10 @@ internal class RepiNativeApi(configuredOrigin:String) {
     fun offlineStatus(expected:Long=epoch()):RepiOfflineResearchStatus{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         return RepiOfflineResearchStatus.parse(call("/api/research/offline-status",null,t,g).json)
+    }
+    fun stressStatus(expected:Long=epoch()):RepiStressStatus{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        return RepiStressStatus.parse(call("/api/research/cost-stress",null,t,g).json)
     }
     fun historyBudget(expected:Long=epoch()):RepiHistoryBudget{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
