@@ -18,6 +18,8 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
     var showResults by remember{mutableStateOf(false)}
+    var stepPage by remember { mutableStateOf(0) }
+    var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
     LaunchedEffect(auto,expanded,busy){
         if(auto&&expanded&&!busy){delay(30000);refresh()}
@@ -45,17 +47,36 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                     Text("下次执行 ${at(s.next)} · 截止 ${at(s.deadline)}")
                     Text("读取于 ${at(s.observed)}；回执更新于 ${at(s.updated)}",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={showSteps=!showSteps}){Text("采集与回测步骤（${s.attempts.size}）")}
-                    if(showSteps)for(a in s.attempts.asReversed())Text("${a.symbol} · ${a.state} · ${at(a.at)} ${a.code}",style=MaterialTheme.typography.bodySmall)
+                    if(showSteps){
+                        val page=s.attempts.asReversed().chunked(6)
+                        val index=stepPage.coerceIn(0,(page.size-1).coerceAtLeast(0))
+                        for(a in page.getOrNull(index).orEmpty())Text("${a.symbol} · ${a.state} · ${at(a.at)} ${a.code}",style=MaterialTheme.typography.bodySmall)
+                        RepiPageControls(index,page.size){stepPage=it}
+                    }
                     TextButton(onClick={showResults=!showResults}){Text("各标的回测成绩（${s.results.size}）")}
-                    if(showResults)for(r in s.results){
+                    if(showResults){
+                      val pages=s.results.chunked(4)
+                      val index=resultPage.coerceIn(0,(pages.size-1).coerceAtLeast(0))
+                      for(r in pages.getOrNull(index).orEmpty()){
                         HorizontalDivider()
                         Text("${r.symbol} · ${r.bars}根 · ${r.folds}折",style=MaterialTheme.typography.titleSmall)
                         if(r.warning)Text("大幅价格跳变：须核对公司行动")
                         for((name,value) in r.returns)Text(name+"： "+String.format(Locale.ROOT,"%.2f%%",value))
                     }
+                      RepiPageControls(index,pages.size){resultPage=it}
+                    }
                     Text("相同历史区间跨标的相关；平均测试折收益不等于未来收益。",style=MaterialTheme.typography.bodySmall)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun RepiPageControls(index:Int,count:Int,onPage:(Int)->Unit){
+    if(count>1)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+        TextButton(enabled=index>0,onClick={onPage(index-1)}){Text("上一页")}
+        Text("${index+1}/$count",style=MaterialTheme.typography.labelMedium)
+        TextButton(enabled=index+1<count,onClick={onPage(index+1)}){Text("下一页")}
     }
 }
