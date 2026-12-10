@@ -49,16 +49,16 @@ private fun ResearchReturnBar(label:String,value:Double,scale:Double,series:Colo
 
 @Composable
 internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,busy:Boolean,onRefresh:()->Unit,imported:RepiOfflineResearchStatus?,onImport:()->Unit,onClear:()->Unit,checkedAt:Long?,readError:String?){
-    var localSelected by remember(imported){mutableStateOf(imported!=null)}
+    var localSelected by remember(imported){mutableStateOf(false)}
     val local=localSelected&&imported!=null
     val snapshot=if(local)imported else hostSnapshot
     var expanded by remember{mutableStateOf(true)}
     var backupExpanded by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
-    var showChart by remember{mutableStateOf(false)}
+    var showChart by remember{mutableStateOf(true)}
     var metricsExpanded by remember{mutableStateOf(false)}
-    var comparisonExpanded by remember{mutableStateOf(false)}
+    var comparisonExpanded by remember{mutableStateOf(true)}
     val modelColor=MaterialTheme.colorScheme.primary
     val emaColor=MaterialTheme.colorScheme.tertiary
     val holdColor=MaterialTheme.colorScheme.secondary
@@ -114,13 +114,14 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                     Text("进程状态未知 · 独立验证 0 · 复权与可用时刻未认证",style=MaterialTheme.typography.bodySmall)
                     if(snapshot.items.isNotEmpty()){
                         val overview=offlineResearchOverview(snapshot.items)
+                        val cashBeat=snapshot.items.count{it.net>0.0}
                         HorizontalDivider()
                         Text("模型表现",style=MaterialTheme.typography.titleMedium)
                         OrbitSectionHeader("实验明细与对照图",comparisonExpanded,{comparisonExpanded=!comparisonExpanded},subtitle="超过持有 ${overview.beatsHold}/${snapshot.completed} · 最大回撤 ${magnitude(overview.worstDrawdown)}")
                         if(overview.beatsHold==0)Text("目前没有实验超过买入持有基准。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                         if(comparisonExpanded){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            ResearchMetric("正收益实验","${overview.positive}/${snapshot.completed}",Modifier.weight(1f))
+                            ResearchMetric("超过现金","${cashBeat}/${snapshot.completed}",Modifier.weight(1f))
                             ResearchMetric("超过 EMA","${overview.beatsEma}/${snapshot.completed}",Modifier.weight(1f))
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -149,6 +150,8 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                             ResearchReturnBar("研究模型",r.net,scale,modelColor)
                             ResearchReturnBar("EMA 对照",r.ema,scale,emaColor)
                             ResearchReturnBar("买入持有",r.hold,scale,holdColor)
+                            ResearchReturnBar("现金基准",0.0,scale,MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("最大回撤 "+magnitude(r.drawdown)+" · 正收益折 "+r.positive+"/"+r.folds,style=MaterialTheme.typography.labelSmall)
                         }
                         }else{
                         Text("研究成绩表",style=MaterialTheme.typography.titleMedium)
