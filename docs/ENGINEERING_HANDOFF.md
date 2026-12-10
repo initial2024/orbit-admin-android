@@ -23,3 +23,7 @@ Project index: https://github.com/initial2024/supabse. App ordinary research alr
 
 ## Inventory queue UI
 The native task tab now parses the optional server auto-research queue and shows real stored dataset count, pending work, completed/failed/cancelled counts and next eligibility (not a guaranteed start time). Missing queue remains unknown; no additional API call, schedule activation or quota consumption. Older servers remain supported. Requires CI and production/device validation.
+
+## Reserved automation navigation (2026-12-10)
+- Added an authenticated REPI fifth tab, 自动化交易, as a local-only informational surface. No trade API, order entry, account/key capture, background work, or enabled control is present. No server response may activate execution in this build. Existing research, jobs, market and quota tabs remain unchanged.
+- Future work may reuse the same entry and layout, but real execution must receive a separate explicit authorization and independently reviewed security/risk gates; it cannot become live merely by changing an arbitrary backend flag. Prior a73879598 passed all three CI workflows (Keystore attempt 2); new candidate requires its own CI and device validation. No release/signing or production changes.

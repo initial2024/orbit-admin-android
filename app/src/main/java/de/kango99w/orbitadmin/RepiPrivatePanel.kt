@@ -78,7 +78,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("长期研究","任务管理","行情研究","额度").forEachIndexed{i,label->
+                listOf("长期研究","任务管理","行情研究","额度","自动化交易").forEachIndexed{i,label->
                     FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
                 }
             }
@@ -217,6 +217,9 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("独立查询公告元数据，不消耗原股行情额度；不等于公告内容审计。",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=!busy,onClick=onCpuResults,modifier=Modifier.fillMaxWidth()){Text("拉取主机最新训练结果")}
             Text("仅读取已完成的 CPU 滚动验证结果，不启动训练、不调用行情API。",style=MaterialTheme.typography.bodySmall)
+            }
+            if(selectedTab==4){
+                RepiAutomationReservedPanel()
             }
             if(selectedTab==3){
                 Text("历史数据额度 · Market History",style=MaterialTheme.typography.titleMedium)
