@@ -7367,14 +7367,15 @@ class MainActivity : FragmentActivity() {
                     }
                 } else {
                     val query=adminSearchQuery.trim()
+                    var adminSearchExpanded by remember(selected.id,selected.privateMailbox) { mutableStateOf(false) }
                     var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
                     var platform by remember(selected.id) { mutableStateOf("") }
                     val platforms=remember(adminMessages) { adminMessages.mapNotNull { it.intent?.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
                     val spamCount=adminMessages.count{triage?.isSpam(selected.id,it.id,it.sender)==true}
                     val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly,platform,triage,spamFolder,selected.id) {
                         adminMessages.filter { ((triage?.isSpam(selected.id,it.id,it.sender)==true)==spamFolder) && (platform.isBlank() || it.intent?.platform==platform) && (!unreadOnly || !it.read) &&
-                            (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
-                                it.sender.contains(query,ignoreCase=true) || it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true) }
+                            (NativeInboxFilter.matches(it.sender,it.subject,query,false) ||
+                                (!query.startsWith("from:",true) && !query.startsWith("subject:",true) && (it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true))) }
                     }
                     var picked by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(emptySet<String>())}
                     var confirmBatch by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(false)}
@@ -7404,11 +7405,24 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     if(triageNotice.isNotBlank())Text(triageNotice,Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(onClick={adminSearchExpanded=!adminSearchExpanded},modifier=Modifier.weight(1f)){
+                            Text(if(adminSearchExpanded) "收起搜索" else if(query.isBlank()) "搜索邮件" else "搜索 · $query",maxLines=1)
+                        }
+                        if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
+                    }
+                    if(adminSearchExpanded || query.isNotBlank()){
                     OutlinedTextField(value=adminSearchQuery,
                         onValueChange={adminSearchQuery=it.take(70)},
                         label={Text("搜索发件人或主题")},
                         singleLine=true,
                         modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=7.dp))
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            FilterChip(selected=query.startsWith("from:",true),onClick={adminSearchQuery="from:"},label={Text("发件人")})
+                            FilterChip(selected=query.startsWith("subject:",true),onClick={adminSearchQuery="subject:"},label={Text("主题")})
+                        }
+                        Text("仅搜索当前加载的邮件元数据及已归纳来源。",Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
+                    }
                     Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Column(modifier=Modifier.weight(1f)) {
@@ -7947,11 +7961,15 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun AdminScreen() {
+        val composeFocus=workspace==MailWorkspace.ADMIN && activeSection==MailSection.PRIVATE &&
+            showNativeToolsPanel && privateMailReady
         BackHandler {
+
             when {
                 showTools -> showTools = false
                 workspaceSwitcherExpanded -> workspaceSwitcherExpanded = false
                 activeSection == MailSection.SETTINGS -> openSection(previousWebSection)
+                composeFocus -> { if(!privateMailBusy) selectAdminNavigation(AdminDestinationTab.MAILBOXES) }
                 (activeSection == MailSection.INBOX || activeSection == MailSection.MAILBOXES) && showNativeMail -> {
                     if (pendingNativeMessageId != null || nativeMailDetail != null) {
                         invalidateAttachmentSave()
@@ -8103,7 +8121,14 @@ class MainActivity : FragmentActivity() {
             topBar = {
                 // Single non-overlapping toolbar; account choice lives in a popup,
                 // not a second permanent row. Scaffold reserves its measured height.
-                Surface(shadowElevation=1.dp) {
+                if(composeFocus) Surface(shadowElevation=1.dp) {
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(enabled=!privateMailBusy,onClick={selectAdminNavigation(AdminDestinationTab.MAILBOXES)}){Text("返回")}
+                        Text("新邮件",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        TextButton(enabled=!privateMailBusy,onClick={launchNativeDocumentPicker(true)}){Text("附件")}
+                        TextButton(onClick=::lock){Text("锁定")}
+                    }
+                } else Surface(shadowElevation=1.dp) {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=8.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
@@ -8128,7 +8153,7 @@ class MainActivity : FragmentActivity() {
                 }
             },
             bottomBar = {
-                NavigationBar {
+                if(!composeFocus) NavigationBar {
                     if(workspace==MailWorkspace.ORDINARY) {
                         WorkspaceNavigation.ordinaryTabs.forEach { section ->
                             NavigationBarItem(
