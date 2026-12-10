@@ -59,6 +59,7 @@ class NativeAdminClient(context: Context) {
         private val ORDINARY_MAILBOX = Regex("^/api/admin/ordinary-inbox/mailboxes/$UUID$")
         private val TRUSTED_REVOKE = Regex("^/api/admin/trusted-devices/$UUID/revoke$")
         private val GET_PATHS = setOf(
+            "/api/admin/mail-triage",
             "/api/admin/status",
             "/api/admin/verification-center",
             "/api/admin/passkeys/capabilities",
@@ -76,6 +77,7 @@ class NativeAdminClient(context: Context) {
             "/api/admin/lucky-glyphs/status"
         )
         private val POST_PATHS = setOf(
+            "/api/admin/mail-triage",
             "/api/admin/login", "/api/admin/login/totp", "/api/admin/logout",
             "/api/admin/passkeys/authentication/options",
             "/api/admin/passkeys/authentication/verify",
@@ -168,7 +170,7 @@ class NativeAdminClient(context: Context) {
             return Reply(499, null, "ADMIN_NATIVE_REQUEST_CANCELLED")
         if (!allows(method, path)) return Reply(400, null, "ADMIN_NATIVE_ROUTE_DENIED")
         val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
-        if (bytes != null && bytes.size > 16_384)
+        if (bytes != null && bytes.size > (if(path=="/api/admin/mail-triage")120_000 else 16_384))
             return Reply(400, null, "ADMIN_NATIVE_PAYLOAD_TOO_LARGE")
         var connection: HttpsURLConnection? = null
         try {

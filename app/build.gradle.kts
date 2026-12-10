@@ -26,8 +26,16 @@ android {
         applicationId = "de.kango99w.orbitadmin"
         minSdk = 30
         targetSdk = 35
-        versionCode = 59
-        versionName = "0.9.42"
+        versionCode = 60
+        versionName = "0.9.43"
+        // Owner-selected dedicated first-party origin; explicit empty property disables networking.
+        // Reject arbitrary build-time destinations for independent REPI owner credentials.
+        val approvedRepiOrigin = "https://repi.kango99w.de"
+        val repiOrigin = providers.gradleProperty("orbit.repiPrivateOrigin").orNull ?: approvedRepiOrigin
+        require(repiOrigin.isEmpty() || repiOrigin == approvedRepiOrigin) {
+            "REPI private origin must be the approved first-party service or empty"
+        }
+        buildConfigField("String", "REPI_PRIVATE_ORIGIN", "\"$repiOrigin\"")
         // AVENQIR browser-only is the default; this does not affect Orbit Mail credentials.
         buildConfigField("boolean", "AVENQIR_NATIVE_PASSKEY_ENABLED",
             (providers.gradleProperty("orbit.avenqirNativePasskey").orNull == "true").toString())
@@ -73,6 +81,8 @@ android {
             applicationIdSuffix = ".compactpreview"
             versionNameSuffix = "-compactpreview"
             matchingFallbacks += listOf("compact", "debug")
+            // Separate preview package must not receive production REPI credentials.
+            buildConfigField("String", "REPI_PRIVATE_ORIGIN", "\"\"")
             // Never register test app push credentials or production FCM tokens.
             for (name in listOf(
                 "ORBIT_FIREBASE_APP_ID", "ORBIT_FIREBASE_API_KEY",

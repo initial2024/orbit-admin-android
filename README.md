@@ -1,5 +1,7 @@
 # Orbit Mail for Android
 
+**Current engineering entry point (2026-12-10):** [Engineering handoff](docs/ENGINEERING_HANDOFF.md) · [0.9.43 integrated Draft PR #27](https://github.com/initial2024/orbit-admin-android/pull/27). Older milestones below are historical, not the current release status.
+
 Public Android mail client for the existing [Orbit Mail service](https://inbox.kango99w.de/).
 
 **Status: v0.9.1-dev is a Compose-native test client; not a production release.** Production has an earlier signed-device reader, but native password/TOTP enrollment and new sanitized HTML-only mail support remain pending [backend PR #620](https://github.com/initial2024/kango99w-temp-mail/pull/620).

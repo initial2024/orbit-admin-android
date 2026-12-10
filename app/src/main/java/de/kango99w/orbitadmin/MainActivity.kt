@@ -139,6 +139,498 @@ class MainActivity : FragmentActivity() {
     // Post-biometric app destination picker. This is presentation state only,
     // never a mail/admin authorization grant.
     private var showProductChooser by mutableStateOf(true)
+
+    private var showRepi by mutableStateOf(false)
+    private var repiNotice by mutableStateOf("")
+    private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
+    private var repiPaperRuns by mutableStateOf<List<RepiPaperRun>>(emptyList())
+    private var repiPaperControl by mutableStateOf(RepiPaperControl())
+    private var repiImportedCheckpoints by mutableStateOf<List<RepiPaperCheckpoint>>(emptyList())
+    private val repiCheckpointEpoch=AtomicLong()
+    private fun dismissRepiCheckpoint(){
+        repiCheckpointEpoch.incrementAndGet()
+        repiImportedCheckpoints=emptyList()
+    }
+    private fun restoreRepiCheckpoint(checkpoint:RepiPaperCheckpoint){
+        if(!unlocked||!showRepi||repiPrivatePanel||checkpoint !in repiImportedCheckpoints)return
+        runCatching{repiPaperControl.restore(checkpoint)}.onSuccess{
+            repiPaperControl=it;dismissRepiCheckpoint();repiNotice="已恢复模拟参数；未继承审核结果"
+        }.onFailure{repiNotice="无法恢复：回退点无效或版本已达上限"}
+    }
+    private val repiCheckpointPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content")return@registerForActivityResult
+        val epoch=repiCheckpointEpoch.incrementAndGet()
+        repiIo.execute{
+            val parsed=runCatching{
+                val bytes=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(epoch==repiCheckpointEpoch.get())
+                        val n=input.read(buf);if(n<0)break
+                        require(bytes.size()+n<=768*1024);bytes.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                RepiPaperCheckpointParser.parse(bytes.toByteArray().toString(Charsets.UTF_8))
+            }.getOrNull()
+            runOnUiThread{
+                if(unlocked&&showRepi&&!repiPrivatePanel&&epoch==repiCheckpointEpoch.get()){
+                    repiImportedCheckpoints=parsed.orEmpty()
+                    repiNotice=if(parsed!=null)"已读取回退点，请确认恢复参数" else "回退点文件无效"
+                }
+            }
+        }
+    }
+    private fun importRepiCheckpoint(){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        dismissRepiCheckpoint()
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiCheckpointPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开回退点文件";updateRepiCapture()}
+    }
+    private fun reviewRepiPaper(run:RepiPaperRun){
+        if(!unlocked||!showRepi||repiPrivatePanel||run !in repiPaperRuns)return
+        runCatching{repiPaperControl.review(run)}.onSuccess{repiPaperControl=it;repiNotice="模拟候选评估完成"}.onFailure{repiNotice="候选评估被拒绝：样本不足、重复数据或版本不一致"}
+    }
+    private fun promoteRepiPaper(){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.promote()}.onSuccess{repiPaperControl=it;repiNotice="已切换模拟策略；保留原版本"}.onFailure{repiNotice="候选尚未通过门禁或已失效"}
+    }
+    private fun rollbackRepiPaper(id:Int){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.rollback(id)}.onSuccess{repiPaperControl=it;repiNotice="已创建回退版本；历史结果未改写"}.onFailure{repiNotice="回退不可用或版本上限已达"}
+    }
+    private var repiPendingExport:String?=null
+    private val repiExportEpoch=AtomicLong()
+    private fun recordRepiPaper(run:RepiPaperRun){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        repiPaperRuns=(listOf(run)+repiPaperRuns).take(6)
+        if(run.bars.size>=60&&run.revision==repiPaperControl.active.id&&repiPaperControl.reviews.size<12&&repiPaperControl.reviews.none{it.dataId==run.dataId})
+            reviewRepiPaper(run)
+    }
+    private fun clearRepiPaper(){
+        repiExportEpoch.incrementAndGet()
+        repiPendingExport=null
+        repiPaperRuns=emptyList()
+    }
+    private val repiExportPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        val payload=repiPendingExport
+        repiPendingExport=null
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||payload==null)return@registerForActivityResult
+        val generation=repiExportEpoch.incrementAndGet()
+        repiIo.execute{
+            val bytes=payload.toByteArray(Charsets.UTF_8)
+            val ok=try{
+                require(bytes.size<=768*1024&&generation==repiExportEpoch.get())
+                contentResolver.openOutputStream(uri,"w")?.use{out->
+                    var offset=0
+                    while(offset<bytes.size){
+                        check(generation==repiExportEpoch.get())
+                        val n=minOf(8192,bytes.size-offset)
+                        out.write(bytes,offset,n);offset+=n
+                    }
+                    out.flush()
+                    check(generation==repiExportEpoch.get())
+                }?:throw java.io.IOException("NO_OUTPUT")
+                generation==repiExportEpoch.get()
+            }catch(_:Exception){false}finally{bytes.fill(0)}
+            runOnUiThread{
+                if(unlocked&&showRepi&&generation==repiExportEpoch.get())
+                    repiNotice=if(ok)"模拟结果JSON已保存至所选位置" else "导出未完成，所选位置可能存在不完整文件"
+            }
+        }
+    }
+    private fun exportRepiPaper(payload:String){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        if(payload.toByteArray(Charsets.UTF_8).size>768*1024){repiNotice="导出数据超限";return}
+        repiPendingExport=payload
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiExportPicker.launch(if(payload.contains("\"schema\":\"repi.paper.checkpoint.v1\""))"repi-paper-checkpoints.json" else "repi-paper-results.json")}
+        catch(_:Exception){
+            repiPendingExport=null;pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+            repiNotice="无法打开系统保存选择器";updateRepiCapture()
+        }
+    }
+    private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
+    private var repiPrivatePanel by mutableStateOf(false)
+    private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
+    private var repiPasswordInput by mutableStateOf("")
+    private var repiVaultBusy by mutableStateOf(false)
+    private var repiVaultAt=0L
+    private var repiVaultNotice by mutableStateOf("")
+    private fun repiCredentialId():String?=repiApi.origin?.let{"repi:$it"}
+    private fun hasRepiVaultSheet():Boolean {
+        val age=SystemClock.elapsedRealtime()-repiVaultAt
+        return unlocked&&showRepi&&repiPrivatePanel&&repiVaultBusy&&repiVaultAt>0L&&age in 0..90_000L
+    }
+    private fun cancelRepiVault(){
+        repiPasswordVault.cancel()
+        repiVaultBusy=false;repiVaultAt=0L;repiPasswordInput="";repiVaultNotice=""
+    }
+    private fun chooseRepiVault(){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.signedIn||repiApiUi.busy||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime();repiVaultNotice=""
+        repiPasswordVault.choose{username,password,error->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(!unlocked||!showRepi||!repiPrivatePanel)return@choose
+            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){lock();return@choose}
+            if(error!=null||username!=id||password.isNullOrBlank()||password.length>1024){
+                repiVaultNotice=if(error!=null)"系统未提供密码，请手动输入或重新选择。" else "所选凭据不属于此 REPI 私人服务，未使用。"
+                return@choose
+            }
+            repiPasswordInput=password
+            repiVaultNotice="已填入 REPI 密码，请输入动态验证码后登录。"
+        }
+    }
+    private fun saveRepiVault(password:String){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiApiUi.signedIn||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime()
+        repiPasswordVault.saveAfterVerifiedLogin(id,password){saved,_->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(unlocked&&showRepi&&repiPrivatePanel)
+                repiVaultNotice=if(saved)"REPI 密码已保存至系统密码箱。" else "未确认保存；仍可手动登录。"
+        }
+    }
+    private var repiApiUi by mutableStateOf(RepiApiUi(false))
+    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiOfflineResearchStatus>?>(null)
+    private val repiNetworkIo=Executors.newSingleThreadExecutor()
+    private var repiNetworkGeneration=0L
+    private fun showRepiPrivatePanel(){
+        if(!unlocked||!showRepi||repiApiUi.busy)return
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
+        repiApiUi=repiApiUi.copy(configured=repiApi.origin!=null,signedIn=repiApi.signedIn())
+        repiPrivatePanel=true
+    }
+    private fun hideRepiPrivatePanel(){
+        repiImportedOffline=null
+        cancelRepiVault()
+        if(repiApiUi.busy){
+            repiNetworkGeneration++
+            repiApi.cancelPending()
+            repiApiUi=RepiApiUi(repiApi.origin!=null,signedIn=repiApi.signedIn(),message="已取消当前页面请求；服务端在途请求可能仍完成。")
+        }
+        repiRendered=false
+        repiPrivatePanel=false
+    }
+    private fun repiNetwork(action:(Long)->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false,onVerified:(()->Unit)?=null){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||repiApi.origin==null)return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在请求私人服务…")
+        repiNetworkIo.execute{
+            val result=runCatching{action(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason ?: "NETWORK_OR_RESPONSE_ERROR"
+                val signed=repiApi.signedIn()
+                repiApiUi=RepiApiUi(true,signed,false,
+                    if(value==null)"请求未完成：$reason" else success,
+                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null,if(signed)repiApiUi.offlineStatus else null)
+                if(value!=null&&signed)onVerified?.invoke()
+                if(value!=null&&value.first!=null&&showReport&&signed){
+                    repiGeneration.incrementAndGet()
+                    repiReports=(listOf(requireNotNull(value.first))+repiReports).take(4)
+                    repiNotice="服务端已返回报告 · ${value.first!!.status} · 非实时成交报价"
+                    hideRepiPrivatePanel()
+                }
+            }
+        }
+    }
+    private fun repiLogin(password:String,totp:String,save:Boolean){
+        repiPasswordInput=""
+        repiNetwork({sessionEpoch->
+            repiApi.login(password,totp,sessionEpoch)
+            null to repiApi.quota(sessionEpoch)
+        },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
+    }
+    private fun repiQuota()=repiNetwork({sessionEpoch->null to repiApi.quota(sessionEpoch)},"额度已更新")
+    private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({sessionEpoch->
+        repiApi.research(symbols,interval,sessionEpoch)
+    },"研究报告已返回",true)
+    private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
+    private fun repiSecResearch()=repiNetwork({sessionEpoch->repiApi.secResearch(sessionEpoch)},"SEC 公告快照已返回",true)
+    private fun repiCpuResults()=repiNetwork({sessionEpoch->repiApi.cpuResults(sessionEpoch)},"主机训练结果已返回",true)
+    private fun repiHistoryBudget(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取历史数据额度…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.historyBudget(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
+                    else repiApiUi.copy(busy=false,historyBudget=value,message=if(value!=null)"已读取历史数据额度回执" else "历史数据额度未确认：$reason")
+            }
+        }
+    }
+    private fun repiOfflineStatus(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取离线研究回执…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.offlineStatus(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,offlineStatus=value,message=if(value!=null)"已读取离线研究回执" else if(reason=="HTTP_404")"主机尚未开放离线成果查询接口" else "离线成果未确认：$reason")
+            }
+        }
+    }
+    private fun repiCampaign(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取长期研究回执…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.campaign(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,campaign=value,message=if(value!=null)"已读取长期研究回执" else "长期研究回执未确认：$reason")
+            }
+        }
+    }
+    private fun repiAuto(enabled:Boolean?){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在同步自动研究设置…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuAuto(enabled,sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val value=result.getOrNull()
+                repiApiUi=if(!signed)RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,automation=value,message=if(value==null)"未确认自动研究状态，请重新查询" else "已获取主机自动研究状态")
+            }
+        }
+    }
+    private fun repiJob(mode:String?,cancelId:String?,costs:RepiSimulationCosts?){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        // Explicit dialog-confirmed submissions may occur before activity focus returns.
+        if(mode==null&&cancelId==null&&!hasWindowFocus())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        val datasetId=if(mode=="HISTORY")repiApiUi.dataset?.id else null
+        repiApiUi=repiApiUi.copy(busy=true,message="正在与主机同步任务…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch,datasetId,costs)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,
+                    message=if(value!=null)"主机已返回任务状态" else "未确认任务状态：$reason；请查询状态，勿重复提交。")
+            }
+        }
+    }
+    private val repiOfflineStatusPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+        if(!safe||!unlocked||!showRepi||!repiPrivatePanel){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||!repiApi.signedIn())return@registerForActivityResult
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在本地校验研究成果…")
+        repiNetworkIo.execute{
+            val result=runCatching{
+                contentResolver.openInputStream(uri)?.use{RepiOfflineResearchStatus.readLocal(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
+            }
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                if(!repiApi.signedIn()||repiApi.epoch()!=sessionEpoch){
+                    repiImportedOffline=null
+                    repiApiUi=RepiApiUi(repiApi.origin!=null,signedIn=repiApi.signedIn(),message="会话已改变，请重新导入")
+                    return@runOnUiThread
+                }
+                val value=result.getOrNull()
+                if(value!=null)repiImportedOffline=sessionEpoch to value
+                repiApiUi=repiApiUi.copy(busy=false,message=if(value!=null)"已导入本地文件，来源未经主机验证" else "本地成果格式无效或超限；原报告保留")
+            }
+        }
+    }
+    private fun importRepiOfflineStatus(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiOfflineStatusPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiApiUi=repiApiUi.copy(message="无法打开成果文件选择器");updateRepiCapture()}
+    }
+    private val repiDatasetPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+        if(!safe||!unlocked||!showRepi||!repiPrivatePanel){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||!repiApi.signedIn())return@registerForActivityResult
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,dataset=null,message="正在校验并上传所选数据集…")
+        repiNetworkIo.execute{
+            val result=runCatching{
+                val out=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(repiApi.epoch()==sessionEpoch)
+                        val n=input.read(buf);if(n<0)break
+                        require(out.size()+n<=384*1024);out.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                val raw=out.toByteArray()
+                try{repiApi.uploadDataset(raw,sessionEpoch)}finally{raw.fill(0)}
+            }
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn();val d=result.getOrNull()
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,dataset=if(signed)d else null,automation=if(signed)repiApiUi.automation else null,
+                    job=if(signed)repiApiUi.job else null,jobHistory=if(signed)repiApiUi.jobHistory else null,
+                    message=if(d!=null)"数据集已校验；请单独确认训练" else "上传未确认：检查文件格式、大小及会话；未启动训练")
+            }
+        }
+    }
+    private fun repiUploadDataset(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiDatasetPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiApiUi=repiApiUi.copy(message="无法打开文件选择器");updateRepiCapture()}
+    }
+    private fun repiJobHistory(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取任务历史…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuJobHistory(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val history=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)repiApiUi.job else null,
+                    jobHistory=if(signed)history else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
+            }
+        }
+    }
+    private fun repiReadJob(id:String)=repiNetwork({epoch->repiApi.cpuJobReport(id,epoch) to null},"历史任务报告已返回",true)
+    private fun repiJobReport(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||!repiApi.signedIn())return
+        val report=repiApiUi.job?.report?:return
+        repiGeneration.incrementAndGet()
+        repiReports=(listOf(report)+repiReports).take(4)
+        repiNotice="主机已返回历史研究报告 · 非实盘"
+        hideRepiPrivatePanel()
+    }
+    private fun repiLogout(){
+        repiImportedOffline=null
+        repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
+    }
+    private var repiRendered=false
+    private var repiForeground=false
+    private val repiGeneration=AtomicLong()
+    private val repiIo=Executors.newSingleThreadExecutor()
+    // Only the native, unlocked REPI research surface may be captured.
+    private fun updateRepiCapture(){
+        val deviceLocked=(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
+        if(unlocked&&showRepi&&!repiPrivatePanel&&repiRendered&&repiForeground&&hasWindowFocus()&&!pickerPending&&!documentPickerOutstanding&&!deviceLocked)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+    private val repiPicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uris.isEmpty())return@registerForActivityResult
+        if(uris.size>RepiOfflinePolicy.MAX_IMPORT_FILES){repiNotice="单次最多4份报告";return@registerForActivityResult}
+        val generation=repiGeneration.incrementAndGet()
+        repiNotice="正在自动校验报告…"
+        repiIo.execute{
+            val payload=try{
+                var total=0
+                uris.map{uri->
+                    require(uri.scheme=="content")
+                    val out=ByteArrayOutputStream()
+                    contentResolver.openInputStream(uri)?.use{input->
+                        val buf=ByteArray(8192)
+                        while(true){val n=input.read(buf);if(n<0)break
+                            if(n==0)continue
+                            total+=n;require(total<=RepiOfflinePolicy.MAX_IMPORT_BYTES)
+                            out.write(buf,0,n)
+                        }
+                    }?:throw IllegalArgumentException("unreadable")
+                    RepiNativeParser.parse(out.toByteArray().toString(Charsets.UTF_8))
+                }
+            }catch(_:Exception){null}
+            runOnUiThread{
+                if(!unlocked||!showRepi||generation!=repiGeneration.get())return@runOnUiThread
+                if(payload==null){repiNotice="导入失败：报告无效或超过384 KiB；原报告保留。";return@runOnUiThread}
+                repiReports=payload
+                repiNotice="已自动校验 ${payload.size} 份报告 · 仅保存在当前会话内存"
+            }
+        }
+    }
+    private fun clearRepiReports(){
+        repiGeneration.incrementAndGet()
+        repiReports=emptyList()
+        repiNotice="已清空当前报告"
+    }
+    private fun selectRepi(){
+        if(!unlocked||!showProductChooser||documentPickerOutstanding)return
+        repiGeneration.incrementAndGet()
+        repiRendered=false
+        repiNotice="原生离线研究 · 不连接交易账户"
+        showRepi=true
+    }
+    private fun closeRepi(){
+        repiImportedOffline=null
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
+        repiPrivatePanel=false
+        cancelRepiVault()
+        repiNetworkGeneration++
+        repiApi.clear()
+        repiApiUi=RepiApiUi(repiApi.origin!=null)
+        repiGeneration.incrementAndGet()
+        repiReports=emptyList()
+        clearRepiPaper()
+        repiPaperControl=RepiPaperControl()
+        dismissRepiCheckpoint()
+        showRepi=false;repiNotice=""
+    }
+    private fun importRepiReports(){
+        if(!unlocked||!showRepi||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器";updateRepiCapture()}
+    }
+
     // Public directory metadata only; independent of mail and owner sessions.
     private val avenqirStatusIo = Executors.newSingleThreadExecutor()
     private val avenqirStatusPrefs by lazy {
@@ -716,6 +1208,7 @@ class MainActivity : FragmentActivity() {
     private val adminScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && showRepi) lock()
         }
     }
     private fun clearAdminBriefAway() {
@@ -1046,6 +1539,7 @@ class MainActivity : FragmentActivity() {
         initialUnlockPending = savedInstanceState == null
         resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         ContextCompat.registerReceiver(this, adminScreenOffReceiver,
             IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createNotificationChannel()
@@ -1119,7 +1613,38 @@ class MainActivity : FragmentActivity() {
             OrbitMailTheme(appearanceMode) {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
-                    if (unlocked && showProductChooser) DestinationChooser()
+                    if (unlocked && showRepi) {
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null})
+                        else {
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
+                            // Do not unsecure a window during composition, before the research frame is submitted.
+                            val researchView=androidx.compose.ui.platform.LocalView.current
+                            androidx.compose.runtime.DisposableEffect(researchView){
+                                var active=true
+                                val observer=researchView.viewTreeObserver
+                                val committed=Runnable{
+                                    researchView.postOnAnimation{
+                                        if(active&&unlocked&&showRepi&&!repiPrivatePanel){
+                                            repiRendered=true
+                                            updateRepiCapture()
+                                        }
+                                    }
+                                }
+                                if(Build.VERSION.SDK_INT>=29&&researchView.isHardwareAccelerated&&observer.isAlive){
+                                    observer.registerFrameCommitCallback(committed)
+                                    researchView.invalidate()
+                                }
+                                onDispose{
+                                    active=false
+                                    repiRendered=false
+                                    if(Build.VERSION.SDK_INT>=29&&observer.isAlive)
+                                        observer.unregisterFrameCommitCallback(committed)
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                }
+                            }
+                        }
+                    }
+                    else if (unlocked && showProductChooser) DestinationChooser()
                     else if (unlocked && adminRestoreChecking) AdminRestoreScreen()
                     else if (unlocked) AdminScreen() else LockScreen()
                 }
@@ -1151,7 +1676,7 @@ class MainActivity : FragmentActivity() {
         // Two actions, one screen. No scrolling, social feed, or eager mail restore.
         BackHandler { lock() }
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -1230,6 +1755,17 @@ class MainActivity : FragmentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Card(modifier=Modifier.fillMaxWidth().clickable { selectRepi() },
+                colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("REPI Research",style=MaterialTheme.typography.titleLarge)
+                        Text("市场 · 自选 · 图表 · 估值与回测",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text("›",style=MaterialTheme.typography.headlineMedium)
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 TextButton(onClick = ::selectAvenqirBrowser) { Text("选择浏览器") }
                 TextButton(onClick = ::openAvenqirCompatibility) { Text("兼容模式") }
@@ -1245,7 +1781,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("两项服务独立登录，互不共享账号数据",
+            Text("各工作区独立授权，互不共享账号数据",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -3121,6 +3657,7 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
+        var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
         val query = nativeSearchQuery.trim()
         val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
             val rows=snapshot.mailboxes.distinctBy { it.id }
@@ -3171,16 +3708,32 @@ class MainActivity : FragmentActivity() {
                 Text(nativeMutationNotice,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={nativeMutationNotice=""}){Text("关闭")}
             }
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={searchExpanded=!searchExpanded},modifier=Modifier.weight(1f)) {
+                    Text(if(searchExpanded) "收起搜索" else if(query.isNotBlank()) "搜索 · $query" else "搜索邮件",maxLines=1)
+                }
+                if(query.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}){Text("清除")}
+            }
+            if(searchExpanded || query.isNotEmpty()) {
             OutlinedTextField(
                 value=nativeSearchQuery,
                 onValueChange={nativeSearchQuery=it.take(80)},
-                label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索发件人或主题")},
+                label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索当前邮箱元数据")},
                 leadingIcon={Icon(painterResource(R.drawable.ic_mail),contentDescription=null)},
                 trailingIcon={if (nativeSearchQuery.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}) { Text("×") }},
                 shape=RoundedCornerShape(24.dp),
                 singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)
             )
+
+                if(!showMailboxes) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected=query.startsWith("from:",true),onClick={nativeSearchQuery="from:"},label={Text("发件人")})
+                        FilterChip(selected=query.startsWith("subject:",true),onClick={nativeSearchQuery="subject:"},label={Text("主题")})
+                    }
+                    Text("仅搜索当前已加载邮件的发件人和主题",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall)
+                }
+            }
             if (!showMailboxes && !snapshot.locked) {
                 val traditional = MailCodeCandidate.isTraditionalChinese()
                 Column(modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
@@ -3294,8 +3847,8 @@ class MainActivity : FragmentActivity() {
             } else {
                 LazyColumn(
                     modifier=Modifier.fillMaxSize(),
-                    contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
-                    verticalArrangement=Arrangement.spacedBy(6.dp)
+                    contentPadding=PaddingValues(horizontal=6.dp,vertical=4.dp),
+                    verticalArrangement=Arrangement.spacedBy(1.dp)
                 ) {
                     items(mails,key={it.id},contentType={ "mail" }) { mail ->
                         OrbitInboxMailRow(sender=mail.sender,subject=mail.subject,
@@ -3842,8 +4395,8 @@ class MainActivity : FragmentActivity() {
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text("私人邮箱 · 写信",style=MaterialTheme.typography.headlineSmall)
-                    Text("私人发信 · 六种发件身份",
+                    Text("新邮件",style=MaterialTheme.typography.headlineSmall)
+                    Text("Orbit 私人发信 · 已授权身份",
                         style=MaterialTheme.typography.labelSmall)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -3890,15 +4443,6 @@ class MainActivity : FragmentActivity() {
                 var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
-                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
-                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
-                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
-                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
-                }
-                if(contactOwner!=null) {
-                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
-                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
-                        sendBusy=privateMailBusy)
                     if(showContacts) PrivateContactsDialog(owner=contactOwner,store=privateContactsStore,
                         stillAuthorized={privateDraftScope()==contactOwner},
                         onDismiss={showContacts=false},onPick={email->
@@ -3915,47 +4459,7 @@ class MainActivity : FragmentActivity() {
                 val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
                 val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
                 val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
-                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
-                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
-                        }
-                        if(draftExpanded) {
-                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
-                            style=MaterialTheme.typography.bodySmall)
-                        if(privateDraftScope()==null) {
-                            OutlinedButton(enabled=!privateMailBusy,onClick={
-                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
-                            }) { Text("核验草稿身份") }
-                        } else {
-                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
-                                TextButton(enabled=!privateMailBusy,
-                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
-                            }
-                        }
-                        }
-                    }
-                }
-                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
-                    onDismissRequest={privateDraftConfirm=""},
-                    title={Text("确认本地草稿操作？")},
-                    text={Text(when(privateDraftConfirm) {
-                        "save" -> "覆盖本管理员已保存的文字草稿。"
-                        "load" -> "用本地草稿替换当前输入的文字与附件。"
-                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
-                    })},
-                    confirmButton={TextButton(onClick={
-                        val action=privateDraftConfirm
-                        privateDraftConfirm=""
-                        privateDraftAction(action)
-                    }) { Text("确认") }},
-                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
+                HorizontalDivider()
                 Text("发件人",style=MaterialTheme.typography.labelLarge)
                 Box(modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(enabled=!privateMailBusy,
@@ -3977,7 +4481,7 @@ class MainActivity : FragmentActivity() {
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Text("收件人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("＋ 联系人") }
+                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("联系人") }
                 }
                 OutlinedTextField(value=privateMailTo,
                     enabled=!privateMailBusy,
@@ -3993,7 +4497,7 @@ class MainActivity : FragmentActivity() {
                         PrivateContactPolicy.complete(privateMailTo,address)?.let{privateMailTo=it}
                     }})
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
-                    Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
+                    Text(if(privateMailExpandCc) "收起 CC / BCC" else "CC / BCC")
                 }
                 if(privateMailExpandCc) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -4021,10 +4525,11 @@ class MainActivity : FragmentActivity() {
                     label={Text("主题")},singleLine=true,
                     supportingText={Text("${privateMailSubject.length}/200")},
                     modifier=Modifier.fillMaxWidth())
+                HorizontalDivider()
                 OutlinedTextField(value=privateMailText,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
-                    label={Text("邮件正文")},minLines=8,maxLines=18,
+                    label={Text("邮件正文")},minLines=9,maxLines=18,
                     supportingText={Text("${privateMailText.length}/20000")},
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
@@ -4089,6 +4594,65 @@ class MainActivity : FragmentActivity() {
                         onClick=::cancelNativePrivateScheduled) {
                         Text("取消上次定时发送")
                     }
+                var toolsExpanded by remember(contactOwner) { mutableStateOf(false) }
+                HorizontalDivider()
+                TextButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()) {
+                    Text(if(toolsExpanded) "收起发信管理 ▲" else "发信管理 · 额度 / 已提交 / 草稿 ▼")
+                }
+                if(toolsExpanded) {
+                if(contactOwner!=null) {
+                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
+                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
+                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
+                }
+                if(contactOwner!=null) {
+                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
+                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
+                        sendBusy=privateMailBusy)
+                }
+                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
+                        }
+                        if(draftExpanded) {
+                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
+                            style=MaterialTheme.typography.bodySmall)
+                        if(privateDraftScope()==null) {
+                            OutlinedButton(enabled=!privateMailBusy,onClick={
+                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
+                            }) { Text("核验草稿身份") }
+                        } else {
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
+                                TextButton(enabled=!privateMailBusy,
+                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
+                            }
+                        }
+                        }
+                    }
+                }
+                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
+                    onDismissRequest={privateDraftConfirm=""},
+                    title={Text("确认本地草稿操作？")},
+                    text={Text(when(privateDraftConfirm) {
+                        "save" -> "覆盖本管理员已保存的文字草稿。"
+                        "load" -> "用本地草稿替换当前输入的文字与附件。"
+                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
+                    })},
+                    confirmButton={TextButton(onClick={
+                        val action=privateDraftConfirm
+                        privateDraftConfirm=""
+                        privateDraftAction(action)
+                    }) { Text("确认") }},
+                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
+                }
                 Text("仅成功提交给发信服务才会显示已接受；最终送达仍以邮件服务商状态为准。",
                     style=MaterialTheme.typography.bodySmall)
             }
@@ -5575,6 +6139,46 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Explicit selection, current mailbox only; existing exact server receipts remain authoritative. */
+    private fun deleteNativeAdminBatch(mailbox:AdminNativeMailbox, ids:Set<String>) {
+        if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||activeSection!=MailSection.ADMIN||
+            adminBusy||!adminMessagesLoaded||adminInboxLoading||adminSelectedMailbox?.id!=mailbox.id||
+            adminSelectedMailbox?.privateMailbox!=mailbox.privateMailbox||ids.isEmpty()||ids.size>50||
+            !AdminNativeModels.validId(mailbox.id)||ids.any{!AdminNativeModels.validId(it)}||
+            !adminMessages.map{it.id}.containsAll(ids))return
+        val epoch=nativeAdminClient.requestEpoch()
+        val generation=adminGeneration.incrementAndGet()
+        val prefix=if(mailbox.privateMailbox)"pieterj-mail" else "ordinary-inbox"
+        adminBusy=true
+        adminMutationNotice="正在等待批量删除回执…"
+        adminIo.execute {
+            val confirmed=mutableSetOf<String>()
+            var stopped=false
+            var unauthorized=false
+            for(id in ids) {
+                if(epoch!=nativeAdminClient.requestEpoch()||generation!=adminGeneration.get()){stopped=true;break}
+                val reply=nativeAdminClient.delete("/api/admin/$prefix/mailboxes/${mailbox.id}/messages/$id",epoch)
+                val v=reply.value
+                if(reply.status==200&&v?.opt("deleted")==true&&v.opt("id")==id&&v.opt("mailbox_id")==mailbox.id)confirmed.add(id)
+                else {unauthorized=reply.status==401;stopped=true;break}
+            }
+            runOnUiThread {
+                if(!unlocked||!adminAuthenticated||workspace!=MailWorkspace.ADMIN||
+                    epoch!=nativeAdminClient.requestEpoch()||generation!=adminGeneration.get())return@runOnUiThread
+                adminBusy=false
+                adminMutationNotice="服务器确认删除 ${confirmed.size}/${ids.size} 封。"+if(stopped)"其余未确认，已停止；请刷新核对，不自动重试。" else "正在同步。"
+                adminInboxReadGeneration.incrementAndGet()
+                adminDetailReadGeneration.incrementAndGet()
+                adminDetailCache.clear()
+                if(unauthorized){adminAuthenticated=false;adminLastServerVerifiedAtMs=0L;refreshNativeAdmin();return@runOnUiThread}
+                if(adminSelectedMailbox?.id==mailbox.id&&adminSelectedMailbox?.privateMailbox==mailbox.privateMailbox){
+                    adminMessages=adminMessages.filterNot{it.id in confirmed}
+                    openNativeAdminMailbox(mailbox)
+                }
+            }
+        }
+    }
+
     private fun revokeNativeAdminTrustedDevice() {
         val target = adminRevokeTrustedTarget ?: return
         if (!unlocked || !adminAuthenticated || adminBusy || adminPane != "security" ||
@@ -5619,6 +6223,128 @@ class MainActivity : FragmentActivity() {
                     adminRevokeTrustedTarget = null
                 }) { Text("取消") }
             }
+        )
+    }
+
+    @Composable
+    private fun ForwardEmailDomainEntry() {
+        var opened by remember { mutableStateOf(false) }
+        var input by remember { mutableStateOf("") }
+        var owns by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf<ForwardEmailDomainPolicy.State?>(null) }
+        var notice by remember { mutableStateOf("") }
+        val normalized=ForwardEmailDomainPolicy.normalize(input)
+        var confirmAction by remember { mutableStateOf("") }
+        fun request(action:String) {
+            val domain=normalized ?: return
+            if(busy || adminBusy || !unlocked || !adminAuthenticated ||
+                workspace!=MailWorkspace.ADMIN || adminPane!="domains" || (action!="status"&&!ForwardEmailDomainPolicy.permitted(action,result,owns)))return
+            val generation=adminGeneration.get()
+            val ownershipConfirmed=owns
+            val epoch=nativeAdminClient.requestEpoch()
+            busy=true;result=null;notice="正在向服务器核验…"
+            adminIo.execute {
+                val outcome=runCatching {
+                    val route="/api/admin/pieterj-mail/status"
+                    val before=nativeAdminClient.get(route,epoch)
+                    if(before.status!=200) Pair<ForwardEmailDomainPolicy.State?,String>(null,"状态读取失败（HTTP ${before.status}）；未提交登记。")
+                    else {
+                        val old=ForwardEmailDomainPolicy.lookup(before.value,domain)
+                        if(old==null) Pair(null,"服务器状态格式不完整；未提交登记。")
+                        else if(action=="status" || !ForwardEmailDomainPolicy.permitted(action,old,ownershipConfirmed)) Pair(old,"服务器状态已读取；不满足操作条件时不会提交修改。")
+                        else {
+                            val reply=if(action=="register") nativeAdminClient.post("/api/admin/pieterj-mail/domains",
+                                JSONObject().put("domain",domain).put("ingress","forwardemail_webhook"),epoch)
+                            else nativeAdminClient.patch("/api/admin/pieterj-mail/domains/"+domain,
+                                JSONObject().put("enabled",action=="reenable"),epoch)
+                            val after=nativeAdminClient.get(route,epoch)
+                            val verified=if(after.status==200)ForwardEmailDomainPolicy.lookup(after.value,domain) else null
+                            if(verified!=null && verified.state!="absent")
+                                Pair(verified,if(reply.status in 200..299) "已重新读取服务器状态。" else "操作响应 HTTP ${reply.status}；以下为重新读取的实际状态。")
+                            else Pair(null,"登记未获服务器状态确认（HTTP ${reply.status}）；请先刷新，勿重复提交。")
+                        }
+                    }
+                }.getOrElse { Pair(null,"请求未获确认，请先刷新域名状态。") }
+                runOnUiThread {
+                    busy=false
+                    if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
+                        adminPane!="domains" || generation!=adminGeneration.get() || !opened) {
+                        result=null;notice="";return@runOnUiThread
+                    }
+                    result=outcome.first;notice=outcome.second
+                }
+            }
+        }
+        OutlinedButton(enabled=adminAuthenticated&&!adminBusy,
+            modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
+            onClick={input="";owns=false;result=null;notice="";opened=true}) {
+            Text("新增收件域名 · Forward Email")
+        }
+        if(opened) AlertDialog(
+            onDismissRequest={if(!busy){opened=false;result=null;notice="";input=""}},
+            title={Text("管理员收件域名接入")},
+            text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("仅登记管理员私有收件域名。须先完成 Forward Email 的 MX/TXT 及 webhook 配置；不会修改 DNS 或直接激活。")
+                OutlinedTextField(value=input,onValueChange={input=it.take(253);result=null;notice="";owns=false},
+                    enabled=!busy,label={Text("域名（不含 @）")},singleLine=true,
+                    modifier=Modifier.fillMaxWidth())
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=owns,onCheckedChange={owns=it},enabled=!busy)
+                    Text("确认我拥有此域名，并可管理 Forward Email 路由。")
+                }
+                TextButton(enabled=normalized!=null&&!busy&&!adminBusy,onClick={request("status")}){Text("刷新服务器状态")}
+                if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
+                result?.let { state ->
+                    Text(when(state.state) {
+                        "active" -> "服务器已确认启用"
+                        "pending" -> "待验证邮件 · 暂不可创建邮箱"
+                        "disabled" -> "域名已停用；需要重新验证"
+                        else -> "尚未登记"
+                    })
+                    state.probe?.let { probe ->
+                        Text("从外部邮箱发送一封普通验证邮件到：")
+                        SelectionContainer { Text(probe) }
+                        TextButton(onClick={
+                            val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip=ClipData.newPlainText("验证地址",probe)
+                            if(android.os.Build.VERSION.SDK_INT>=33) {
+                                clip.description.extras=android.os.PersistableBundle().apply{
+                                    putBoolean("android.content.extra.IS_SENSITIVE",true)
+                                }
+                            }
+                            clipboard.setPrimaryClip(clip)
+                        }) { Text("复制验证地址") }
+                        TextButton(enabled=!busy,onClick={
+                            if(unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && adminPane=="domains") {
+                                val uri=Uri.parse("mailto:"+probe+"?subject="+Uri.encode("Orbit domain verification")+"&body="+Uri.encode("Domain verification"))
+                                runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SENDTO,uri),"选择外部邮箱")) }
+                                    .onFailure { notice="未找到邮件应用，请复制验证地址后使用外部邮箱。"}
+                            }
+                        }) { Text("编写验证邮件") }
+                        Text("发送后刷新状态；仅服务器确认 active 后才允许创建管理员邮箱。")
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("disable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="disable"}){Text("停用该域名")}
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("reenable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="reenable"}){Text("重新验证域名")}
+                    }
+                }
+            }},
+            confirmButton={Button(enabled=normalized!=null&&owns&&!busy&&!adminBusy&&result?.state=="absent",
+                onClick={request("register")}){Text("登记域名")}},
+            dismissButton={TextButton(enabled=!busy,onClick={
+                opened=false;result=null;notice="";input="";openAdminNativePane("domains",force=true)
+            }){Text("关闭")}}
+        )
+        if(opened && confirmAction.isNotEmpty()) AlertDialog(
+            onDismissRequest={confirmAction=""},
+            title={Text(if(confirmAction=="disable")"确认停用域名？" else "重新验证域名？")},
+            text={Text(if(confirmAction=="disable")"停用后该域名不再允许创建管理员邮箱或接收新邮件。不会删除现有邮件。" else "服务器将生成新的随机验证地址；必须重新完成真实邮件投递。")},
+            confirmButton={Button(onClick={val action=confirmAction;confirmAction="";request(action)}){Text("确认")}},
+            dismissButton={TextButton(onClick={confirmAction=""}){Text("取消")}}
         )
     }
 
@@ -6061,7 +6787,9 @@ class MainActivity : FragmentActivity() {
             if(adminPane=="security" && adminPasskeyReauthAction.isNotBlank())
                 NativePasskeyReauthDialog()
             when (adminPane) {
-                "domains" -> AdminDomainManagement(
+                "domains" -> Column(modifier=Modifier.fillMaxSize()) {
+                    ForwardEmailDomainEntry()
+                    AdminDomainManagement(
                     rows=AdminDomainInventoryModels.combine(
                         adminManagedDomains,adminInventoryDomains),
                     inventoryStatus=adminInventoryStatus,
@@ -6073,7 +6801,8 @@ class MainActivity : FragmentActivity() {
                     expanded=adminDomainFiltersExpanded,
                     onExpand={adminDomainFiltersExpanded=!adminDomainFiltersExpanded},
                     busy=adminBusy
-                )
+                    )
+                }
                 "activation" -> Column(modifier=Modifier.fillMaxSize()) {
                     // An expired but revivable mailbox may have no recorded-address
                     // entry. Preserve that legitimate server-owned recovery path.
@@ -6462,36 +7191,86 @@ class MainActivity : FragmentActivity() {
                 val triageScope=rememberCoroutineScope()
                 fun stillTriageOwner()=triageOwner!=null&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&
                     activeSection==MailSection.ADMIN&&adminUsername==triageOwner&&adminTriageStore.epoch()==triageEpoch
-                LaunchedEffect(triageOwner,triageEpoch){
-                    triage=if(triageOwner!=null)withContext(Dispatchers.IO){adminTriageStore.load(triageOwner,triageEpoch)} else null
-                    if(!stillTriageOwner())triage=null
-                    else if(triage==null){spamFolder=false;triageNotice="本机邮件规则暂不可读取；所有服务器邮件仍可查看。"}
+                var triageRevision by remember(triageOwner,triageEpoch){mutableStateOf<Long?>(null)}
+                var triageMode by remember(triageOwner,triageEpoch){mutableStateOf("readonly")}
+                var triageReload by remember(triageOwner,triageEpoch){mutableStateOf(0)}
+                var importRules by remember(triageOwner,triageEpoch){mutableStateOf<AdminMailTriage?>(null)}
+                var confirmImportRules by remember(triageOwner,triageEpoch){mutableStateOf(false)}
+                LaunchedEffect(triageOwner,triageEpoch,selected.id,triageReload){
+                    triageBusy=true;triageMode="readonly";triageRevision=null;importRules=null
+                    val owner=triageOwner
+                    if(owner==null){triage=null;triageBusy=false;return@LaunchedEffect}
+                    val epoch=nativeAdminClient.requestEpoch()
+                    val pair=withContext(Dispatchers.IO){
+                        adminTriageStore.load(owner,triageEpoch) to nativeAdminClient.get(AdminMailTriageRemote.PATH,epoch)
+                    }
+                    if(!stillTriageOwner()||epoch!=nativeAdminClient.requestEpoch()){triage=null;triageBusy=false;return@LaunchedEffect}
+                    val remote=AdminMailTriageRemote.parse(pair.second,owner)
+                    if(remote!=null){
+                        triage=remote.rules;triageRevision=remote.revision;triageMode="remote"
+                        importRules=pair.first?.takeIf{remote.revision==0L&&it!=AdminMailTriage()}
+                        triageNotice=if(importRules!=null)"服务器暂无规则。旧本机规则仍保留，可在黑名单中确认导入。" else "已读取服务器邮件规则。"
+                    }else{
+                        triage=pair.first
+                        triageMode=if(pair.second.status==404&&pair.first!=null)"local" else "readonly"
+                        triageNotice=if(triageMode=="local")"后端尚不支持同步；当前规则仅保存于本机。" else "服务器规则未核验；暂显示本机历史规则（只读），请重试。"
+                        if(triage==null)spamFolder=false
+                    }
+                    triageBusy=false
                 }
                 fun changeTriage(next:AdminMailTriage?) {
                     val owner=triageOwner?:return
                     val before=triage?:return
-                    if(next==null){triageNotice="规则无效或已达到本机上限。";return}
+                    if(next==null){triageNotice="规则无效或已达到上限。";return}
                     if(triageBusy||!stillTriageOwner())return
+                    val mode=triageMode
+                    val revision=triageRevision
+                    if(mode=="readonly"){triageNotice="未核验服务器规则，暂不允许修改。";return}
+                    val epoch=nativeAdminClient.requestEpoch()
                     triageBusy=true
                     triageScope.launch{
-                        val saved=withContext(Dispatchers.IO){adminTriageStore.save(owner,triageEpoch,next,before)}
-                        if(stillTriageOwner()){
-                            if(saved){triage=next;triageNotice="已保存本机邮件规则。"}
-                            else triageNotice="未能保存本机规则；请重新进入邮箱核验。"
-                            triageBusy=false
-                        }
+                        if(mode=="remote"&&revision!=null){
+                            val reply=withContext(Dispatchers.IO){
+                                nativeAdminClient.post(AdminMailTriageRemote.PATH,AdminMailTriageRemote.payload(owner,revision,next),epoch)
+                            }
+                            if(stillTriageOwner()&&epoch==nativeAdminClient.requestEpoch()){
+                                val result=AdminMailTriageRemote.parse(reply,owner)
+                                if(result!=null&&result.revision==revision+1&&result.rules==next){
+                                    triage=result.rules;triageRevision=result.revision;importRules=null
+                                    triageNotice="服务器已确认保存规则，可在其他已同步设备读取。"
+                                }else{
+                                    triageMode="readonly";triageRevision=null
+                                    triageNotice=if(reply.status==409)"服务器规则版本或账号已变化；请刷新后重新修改。" else "服务器未确认保存；请刷新核对，不自动覆盖。"
+                                }
+                                triageBusy=false
+                            }
+                        }else if(mode=="local"){
+                            val saved=withContext(Dispatchers.IO){adminTriageStore.save(owner,triageEpoch,next,before)}
+                            if(stillTriageOwner()){
+                                if(saved){triage=next;triageNotice="已保存本机规则，尚未同步服务器。"}
+                                else triageNotice="本机保存失败；请重新进入邮箱核验。"
+                                triageBusy=false
+                            }
+                        }else triageBusy=false
                     }
                 }
+                if(confirmImportRules&&importRules!=null&&triageRevision==0L&&stillTriageOwner())AlertDialog(
+                    onDismissRequest={confirmImportRules=false},title={Text("导入旧本机邮件规则？")},
+                    text={Text("仅在服务器尚未建立规则时导入。会保存发件人黑名单及垃圾邮件标记；不删除邮件。旧本机记录保留。")},
+                    confirmButton={TextButton(enabled=!triageBusy,onClick={confirmImportRules=false;changeTriage(importRules)}){Text("确认导入")}},
+                    dismissButton={TextButton(onClick={confirmImportRules=false}){Text("取消")}})
                 if(showBlocked&&stillTriageOwner()) AlertDialog(onDismissRequest={showBlocked=false},
                     title={Text("已拉黑发件人")},
                     text={Column(Modifier.heightIn(max=340.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text("仅本设备分类；服务器仍然正常收信。",style=MaterialTheme.typography.bodySmall)
+                        Text(if(triageMode=="remote")"服务器保存的分类规则；不拒收、不删除邮件。" else "本机规则或历史快照；尚未确认服务端同步。",style=MaterialTheme.typography.bodySmall)
+                        TextButton(enabled=!triageBusy,onClick={triageReload++}){Text("刷新服务器规则")}
+                        if(importRules!=null&&triageRevision==0L)TextButton(enabled=!triageBusy,onClick={confirmImportRules=true;showBlocked=false}){Text("导入旧本机规则")}
                         val blocked=triage?.blocked.orEmpty()
                         if(blocked.isEmpty())Text("暂无已拉黑发件人")
                         blocked.sorted().forEach{address->
                             Row(verticalAlignment=Alignment.CenterVertically){
                                 Text(address,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                                TextButton(enabled=!triageBusy,onClick={changeTriage(triage?.block(address,false))}){Text("解除")}
+                                TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={changeTriage(triage?.block(address,false))}){Text("解除")}
                             }
                         }
                     }},
@@ -6576,16 +7355,16 @@ class MainActivity : FragmentActivity() {
                             val blockedSender=senderContact?.email?.let{it in rules.blocked}==true
                             var confirmBlock by remember(detail.id){mutableStateOf(false)}
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-                                TextButton(enabled=!triageBusy,onClick={changeTriage(rules.mark(selected.id,detail.id,!manualSpam))}){
+                                TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={changeTriage(rules.mark(selected.id,detail.id,!manualSpam))}){
                                     Text(if(manualSpam)"移除垃圾标记" else "标记垃圾邮件")
                                 }
-                                if(senderContact!=null)TextButton(enabled=!triageBusy,onClick={if(blockedSender)changeTriage(rules.block(detail.sender,false))else confirmBlock=true}){
+                                if(senderContact!=null)TextButton(enabled=!triageBusy&&triageMode!="readonly",onClick={if(blockedSender)changeTriage(rules.block(detail.sender,false))else confirmBlock=true}){
                                     Text(if(blockedSender)"解除拉黑" else "拉黑发件人")
                                 }
                             }
-                            if(blockedSender)Text("该发件人已拉黑，邮件归入本机垃圾邮件。",style=MaterialTheme.typography.labelSmall)
+                            if(blockedSender)Text("该发件人已拉黑，邮件归入垃圾邮件分类。",style=MaterialTheme.typography.labelSmall)
                             if(confirmBlock)AlertDialog(onDismissRequest={confirmBlock=false},title={Text("拉黑此发件人？")},
-                                text={Text("仅将该地址的邮件移至本机垃圾分类，不删除邮件或阻断收信。可以随时解除。")},
+                                text={Text("仅将该地址的邮件移至垃圾分类，不删除邮件或阻断收信。可以随时解除。")},
                                 confirmButton={TextButton(onClick={confirmBlock=false;changeTriage(rules.block(detail.sender,true))}){Text("拉黑")}},
                                 dismissButton={TextButton(onClick={confirmBlock=false}){Text("取消")}})
                         }
@@ -6659,15 +7438,35 @@ class MainActivity : FragmentActivity() {
                     }
                 } else {
                     val query=adminSearchQuery.trim()
+                    var adminSearchExpanded by remember(selected.id,selected.privateMailbox) { mutableStateOf(false) }
                     var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
                     var platform by remember(selected.id) { mutableStateOf("") }
                     val platforms=remember(adminMessages) { adminMessages.mapNotNull { it.intent?.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
                     val spamCount=adminMessages.count{triage?.isSpam(selected.id,it.id,it.sender)==true}
                     val messages=androidx.compose.runtime.remember(adminMessages,query,unreadOnly,platform,triage,spamFolder,selected.id) {
                         adminMessages.filter { ((triage?.isSpam(selected.id,it.id,it.sender)==true)==spamFolder) && (platform.isBlank() || it.intent?.platform==platform) && (!unreadOnly || !it.read) &&
-                            (query.isBlank() || it.subject.contains(query,ignoreCase=true) ||
-                                it.sender.contains(query,ignoreCase=true) || it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true) }
+                            (NativeInboxFilter.matches(it.sender,it.subject,query,false) ||
+                                (!query.startsWith("from:",true) && !query.startsWith("subject:",true) && (it.intent?.platform?.contains(query,ignoreCase=true)==true || it.intent?.purpose?.contains(query,ignoreCase=true)==true))) }
                     }
+                    var picked by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(emptySet<String>())}
+                    var confirmBatch by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(false)}
+                    val visibleIds=messages.map{it.id}.toSet()
+                    val currentPicked=picked.intersect(visibleIds)
+                    val canSelect=adminAuthenticated&&adminMessagesLoaded&&!adminInboxLoading&&!adminBusy
+                    if(currentPicked.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text("已选 ${currentPicked.size} 封")
+                            TextButton(enabled=canSelect,onClick={picked=visibleIds}){Text("全选")}
+                            TextButton(enabled=canSelect,onClick={picked=visibleIds-currentPicked}){Text("反选")}
+                            TextButton(onClick={picked=emptySet()}){Text("取消")}
+                            TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={confirmBatch=true}){Text("删除",color=MaterialTheme.colorScheme.error)}
+                        }
+                        if(currentPicked.size>50)Text("单次最多删除50封，请缩小选择。",Modifier.padding(horizontal=12.dp))
+                    } else Text("长按邮件进入多选；全选仅限当前筛选列表。",Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                    if(confirmBatch&&currentPicked.isNotEmpty())AlertDialog(onDismissRequest={confirmBatch=false},title={Text("永久删除所选邮件？")},
+                        text={Text("仅删除当前邮箱内选中的 ${currentPicked.size} 封邮件，不删除邮箱。不可撤销；失败即停止。")},
+                        confirmButton={TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={val target=currentPicked;confirmBatch=false;picked=emptySet();deleteNativeAdminBatch(selected,target)}){Text("确认删除")}},
+                        dismissButton={TextButton(onClick={confirmBatch=false}){Text("取消")}})
                     if(triage!=null&&stillTriageOwner()){
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),
                             horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
@@ -6677,11 +7476,24 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                     if(triageNotice.isNotBlank())Text(triageNotice,Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(onClick={adminSearchExpanded=!adminSearchExpanded},modifier=Modifier.weight(1f)){
+                            Text(if(adminSearchExpanded) "收起搜索" else if(query.isBlank()) "搜索邮件" else "搜索 · $query",maxLines=1)
+                        }
+                        if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
+                    }
+                    if(adminSearchExpanded || query.isNotBlank()){
                     OutlinedTextField(value=adminSearchQuery,
                         onValueChange={adminSearchQuery=it.take(70)},
                         label={Text("搜索发件人或主题")},
                         singleLine=true,
                         modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=7.dp))
+                        Row(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            FilterChip(selected=query.startsWith("from:",true),onClick={adminSearchQuery="from:"},label={Text("发件人")})
+                            FilterChip(selected=query.startsWith("subject:",true),onClick={adminSearchQuery="subject:"},label={Text("主题")})
+                        }
+                        Text("仅搜索当前加载的邮件元数据及已归纳来源。",Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.labelSmall)
+                    }
                     Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Column(modifier=Modifier.weight(1f)) {
@@ -6709,8 +7521,8 @@ class MainActivity : FragmentActivity() {
                     if(messages.isEmpty() && !adminBusy) {
                         Text(when {
                             !adminMessagesLoaded -> "邮件列表尚未验证，不能判定为空邮箱。"
-                            spamFolder && spamCount==0 -> "暂无垃圾邮件（本机分类）。"
-                            !spamFolder && spamCount==adminMessages.size && spamCount>0 -> "邮件均在本机垃圾邮件分类中。"
+                            spamFolder && spamCount==0 -> "暂无垃圾邮件（当前规则分类）。"
+                            !spamFolder && spamCount==adminMessages.size && spamCount>0 -> "邮件均在垃圾邮件分类中。"
                             unreadOnly && adminMessages.isNotEmpty() -> "没有匹配的未读邮件，可关闭未读筛选。"
                             adminMessages.isNotEmpty() -> "搜索过滤了当前邮件，请清除搜索词。"
                             selected.messageCount>0 ->
@@ -6730,8 +7542,10 @@ class MainActivity : FragmentActivity() {
                                 receivedAt=formatNativeMessageTime(item.time),unread=!item.read,
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
                                 historical=!adminMessagesLoaded,
-                                enabled=adminAuthenticated && adminMessagesLoaded && !adminInboxLoading,
-                                onOpen={openNativeAdminMessage(item.id)},
+                                enabled=canSelect,
+                                selected=item.id in currentPicked,selectionMode=currentPicked.isNotEmpty(),
+                                onLongPress={picked=currentPicked+item.id},
+                                onOpen={if(currentPicked.isEmpty())openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
                                 sourceLabel=item.intent?.label().orEmpty(),
                                 manualLabel=if(item.categoryOverride.isNotBlank())"人工分类："+AdminNativeModels.categories[item.categoryOverride].orEmpty() else "",
                                 avatar={MailAvatar(item.sender,38)})
@@ -7218,11 +8032,15 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun AdminScreen() {
+        val composeFocus=workspace==MailWorkspace.ADMIN && activeSection==MailSection.PRIVATE &&
+            showNativeToolsPanel && privateMailReady
         BackHandler {
+
             when {
                 showTools -> showTools = false
                 workspaceSwitcherExpanded -> workspaceSwitcherExpanded = false
                 activeSection == MailSection.SETTINGS -> openSection(previousWebSection)
+                composeFocus -> { if(!privateMailBusy) selectAdminNavigation(AdminDestinationTab.MAILBOXES) }
                 (activeSection == MailSection.INBOX || activeSection == MailSection.MAILBOXES) && showNativeMail -> {
                     if (pendingNativeMessageId != null || nativeMailDetail != null) {
                         invalidateAttachmentSave()
@@ -7374,7 +8192,14 @@ class MainActivity : FragmentActivity() {
             topBar = {
                 // Single non-overlapping toolbar; account choice lives in a popup,
                 // not a second permanent row. Scaffold reserves its measured height.
-                Surface(shadowElevation=1.dp) {
+                if(composeFocus) Surface(shadowElevation=1.dp) {
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(enabled=!privateMailBusy,onClick={selectAdminNavigation(AdminDestinationTab.MAILBOXES)}){Text("返回")}
+                        Text("新邮件",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        TextButton(enabled=!privateMailBusy,onClick={launchNativeDocumentPicker(true)}){Text("附件")}
+                        TextButton(onClick=::lock){Text("锁定")}
+                    }
+                } else Surface(shadowElevation=1.dp) {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=8.dp),
                         verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
@@ -7399,7 +8224,7 @@ class MainActivity : FragmentActivity() {
                 }
             },
             bottomBar = {
-                NavigationBar {
+                if(!composeFocus) NavigationBar {
                     if(workspace==MailWorkspace.ORDINARY) {
                         WorkspaceNavigation.ordinaryTabs.forEach { section ->
                             NavigationBarItem(
@@ -7597,6 +8422,7 @@ class MainActivity : FragmentActivity() {
 
     private fun lock() {
         clearAdminBriefAway()
+        closeRepi()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
         invalidateTransferReceive()
         invalidateAttachmentSave()
@@ -8129,8 +8955,15 @@ class MainActivity : FragmentActivity() {
         if (initialUnlockPending && !unlocked) requestUnlock()
     }
 
+    override fun onPause() {
+        repiForeground=false
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        repiForeground=true
         val away = adminBriefAwayAtMs
         if (away != 0L) {
             clearAdminBriefAway()
@@ -8148,6 +8981,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         if (pickerPending && !pickerReturnAllowed()) lock()
+        if(repiVaultBusy && !hasRepiVaultSheet()) lock()
         if(adminSystemCredentialBusy && !hasActiveCredentialSheet()) lock()
         if(adminPasskeySheetAtMs>0L && !hasPasskeySheet()) lock()
         refreshAvenqirPublicStatus()
@@ -8174,11 +9008,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        updateRepiCapture()
         if (hasFocus) SensitiveMailClipboard.clearExpired(this)
     }
 
     override fun onStop() {
-        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() ||
+        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() || hasRepiVaultSheet() ||
             hasPasskeySheet()) {
             browser?.onPause()
             browser?.pauseTimers()
@@ -8279,6 +9114,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         clearAdminBriefAway()
+        closeRepi()
+        repiIo.shutdownNow()
+        repiNetworkIo.shutdownNow()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()

@@ -1,4 +1,4 @@
-name: Orbit v0.9.42 stable candidate (UNSIGNED preflight)
+name: Orbit v0.9.43 stable candidate (UNSIGNED preflight)
 on:
   push:
     branches: ["fix/avenqir-native-passkey-v0933-20261124"]
@@ -42,8 +42,8 @@ jobs:
         run: |
           set -euo pipefail
           grep -F 'applicationId = "de.kango99w.orbitadmin"' app/build.gradle.kts
-          grep -F 'versionCode = 59' app/build.gradle.kts
-          grep -F 'versionName = "0.9.42"' app/build.gradle.kts
+          grep -F 'versionCode = 60' app/build.gradle.kts
+          grep -F 'versionName = "0.9.43"' app/build.gradle.kts
           grep -F 'isMinifyEnabled = true' app/build.gradle.kts
           grep -F 'isShrinkResources = true' app/build.gradle.kts
           test -z "${ORBIT_RELEASE_KEYSTORE_FILE:-}"
@@ -83,15 +83,15 @@ jobs:
           test -s "$DEBUG"
           test -n "$RELEASE" && test -s "$RELEASE"
           "$AAPT" dump badging "$RELEASE" | grep -F "package: name='de.kango99w.orbitadmin'"
-          "$AAPT" dump badging "$RELEASE" | grep -F "versionCode='59' versionName='0.9.42'"
+          "$AAPT" dump badging "$RELEASE" | grep -F "versionCode='60' versionName='0.9.43'"
           DEBUG_SIZE="$(wc -c < "$DEBUG")"
           RELEASE_SIZE="$(wc -c < "$RELEASE")"
           test "$RELEASE_SIZE" -lt "$((DEBUG_SIZE * 80 / 100))"
           {
-            echo "## Orbit Mail + AVENQIR stable 0.9.42 candidate"
+            echo "## Orbit Mail + AVENQIR stable 0.9.43 candidate"
             echo "Commit: $GITHUB_SHA"
             echo "Original package: de.kango99w.orbitadmin"
-            echo "versionCode: 59; versionName: 0.9.42"
+            echo "versionCode: 60; versionName: 0.9.43"
             echo "Debug bytes: $DEBUG_SIZE; R8 unsigned release bytes: $RELEASE_SIZE"
             echo "Unit tests and release variant compiles: PASS"
             echo "Signing: NOT PERFORMED. DO NOT DISTRIBUTE UNSIGNED APK."
@@ -102,7 +102,7 @@ jobs:
       - name: Publish preflight text evidence only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: orbit-v0941-unsigned-preflight-evidence
+          name: orbit-v0943-unsigned-preflight-evidence
           path: stable-candidate-evidence.txt
           retention-days: 14
           if-no-files-found: error
