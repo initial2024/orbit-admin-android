@@ -16,7 +16,7 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null)
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** Fixed first-party HTTPS origin, in-memory independent session; no browser cookies, redirects,
@@ -45,7 +45,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null):Response{
         require(raw==null||(body==null&&path=="/api/cpu-datasets"&&raw.size in 1..384*1024))
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign"))
+        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -168,6 +168,10 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){String.format(java.util.Locale.ROOT,"%02x",it.toInt() and 255)}
         return RepiDatasetReceipt.parse(call("/api/cpu-datasets",null,t,g,raw).json,digest)
+    }
+    fun historyBudget(expected:Long=epoch()):RepiHistoryBudget{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        return RepiHistoryBudget.parse(call("/api/research/history-budget",null,t,g).json)
     }
     fun campaign(expected:Long=epoch()):RepiCampaign{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
