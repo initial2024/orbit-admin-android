@@ -44,7 +44,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     @Synchronized private fun reject(expected:Long){if(generation==expected){generation++;cookie=null}}
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec"))
+        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -135,6 +135,11 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val report=RepiNativeParser.parse(r.json.toString())
         if(report.mode!="SEC_ONLY")throw RepiApiFailure("SEC_SOURCE_MISMATCH")
         return report to null
+    }
+    fun cpuResults(expected:Long=epoch()):Pair<RepiReport,RepiQuota?>{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val r=call("/api/cpu-results",null,t,g)
+        return RepiCpuResultParser.parse(r.json) to null
     }
     fun logout(expected:Long=epoch()){
         val (next,t)=synchronized(this){

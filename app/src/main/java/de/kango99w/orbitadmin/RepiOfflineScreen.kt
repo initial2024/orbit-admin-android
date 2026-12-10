@@ -33,7 +33,7 @@ internal data class RepiSecFiling(val form:String,val accepted:String,val period
 internal data class RepiReport(val mode:String,val source:String,val asOf:String,
     val status:String,val regime:String,val score:String,val coverage:String,
     val rows:List<RepiRow>,val pool:List<String>,val sectors:List<Pair<String,String>>,
-    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>,val filings:List<RepiSecFiling> = emptyList(),val correlationPairs:List<RepiCorrelation> = emptyList())
+    val diagnostics:List<String>,val changes:List<String>,val correlations:List<String>,val filings:List<RepiSecFiling> = emptyList(),val correlationPairs:List<RepiCorrelation> = emptyList(),val cpuResult:RepiCpuResult?=null)
 
 /** Parse bounded, execution-disabled reports only; no WebView, storage or network. */
 internal object RepiNativeParser {
@@ -68,6 +68,7 @@ internal object RepiNativeParser {
     fun parse(text:String):RepiReport {
         require(text.length<=384*1024)
         val root=JSONObject(text)
+        if(root.optString("schema")=="repi.cpu.result-summary.v1")return RepiCpuResultParser.parse(root)
         if(root.optString("mode")=="HISTORICAL"&&root.has("bars")&&!root.has("market"))return RepiHistoricalTape.standalone(root)
         val nested=root.optJSONObject("market")
         val m=if(nested?.optJSONObject("market")!=null)nested else root
@@ -209,7 +210,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     val report=reports.getOrNull(reportIndex)
     var selected by remember(report){mutableStateOf(report?.rows?.firstOrNull()?.symbol)}
     var filter by remember(report){mutableStateOf("全部")}
-    var tab by remember(report){mutableStateOf(if(report?.mode=="SEC_ONLY")"诊断" else "概览")}
+    var tab by remember(report){mutableStateOf(if(report?.mode=="SEC_ONLY"||report?.mode=="CPU_ONLY")"诊断" else "概览")}
     val uriHandler=LocalUriHandler.current
     var selectedFiling by remember{mutableStateOf<RepiSecFiling?>(null)}
     var secOpenError by remember{mutableStateOf(false)}
@@ -314,6 +315,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                     "相关性"->item{RepiBlock("相关性矩阵"){RepiCorrelationPanel(report)}}
                     else->item{RepiBlock("数据与公告诊断"){
                         report.diagnostics.forEach{Text(it)}
+                        report.cpuResult?.let{RepiCpuResultPanel(it)}
                         if(secOpenError)Text("无法打开浏览器",color=MaterialTheme.colorScheme.error)
                         report.filings.forEach{filing->
                             Text(filing.form+" · "+filing.accepted)
