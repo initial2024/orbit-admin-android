@@ -47,7 +47,7 @@ internal data class RepiCpuJobSummary(val id:String,val mode:String,val state:St
                 val j=rows.getJSONObject(i)
                 val id=j.getString("id");val mode=j.getString("mode");val state=j.getString("state");val at=j.getLong("created_at")
                 require(j.getString("execution")=="DISABLED"&&!j.has("result")&&id.matches(Regex("[a-f0-9]{32}"))&&seen.add(id))
-                require(mode in setOf("SMOKE","HISTORY")&&state in setOf("QUEUED","RUNNING","CANCELLING","CANCELLED","FAILED","SUCCEEDED")&&at>=0)
+                require(mode in setOf("SMOKE","HISTORY")&&state in setOf("QUEUED","RUNNING","CANCELLING","CANCELLED","FAILED","SUCCEEDED")&&at in 0L..4102444800L)
                 RepiCpuJobSummary(id,mode,state,at)
             }
         }
