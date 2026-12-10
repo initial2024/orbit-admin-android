@@ -3660,6 +3660,7 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
         var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
+        BackHandler(enabled=searchExpanded){searchExpanded=false;nativeSearchQuery=""}
         val query = nativeSearchQuery.trim()
         val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
             val rows=snapshot.mailboxes.distinctBy { it.id }
@@ -3673,7 +3674,7 @@ class MainActivity : FragmentActivity() {
         Column(modifier=Modifier.fillMaxSize()) {
             // Standard inbox layout: active account, search, summary, and
             // full-width tappable rows rather than multiple web-like panels.
-            Surface(
+            if(!searchExpanded) Surface(
                 modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),
                 shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.45f)
             ) {
@@ -3710,8 +3711,8 @@ class MainActivity : FragmentActivity() {
                 TextButton(onClick={nativeMutationNotice=""}){Text("关闭")}
             }
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                TextButton(onClick={searchExpanded=!searchExpanded},modifier=Modifier.weight(1f)) {
-                    Text(if(searchExpanded) "收起搜索" else if(query.isNotBlank()) "搜索 · $query" else if(showMailboxes) "搜索邮箱" else "搜索邮件",maxLines=1)
+                TextButton(onClick={if(searchExpanded){searchExpanded=false;nativeSearchQuery=""}else searchExpanded=true},modifier=Modifier.weight(1f)) {
+                    Text(if(searchExpanded) "返回列表" else if(query.isNotBlank()) "搜索 · $query" else if(showMailboxes) "搜索邮箱" else "搜索邮件",maxLines=1)
                 }
                 if(query.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}){Text("清除")}
                 if(!showMailboxes&&!snapshot.locked) FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},label={Text(if(MailCodeCandidate.isTraditionalChinese())"疑似驗證" else "疑似验证")})
@@ -7477,6 +7478,10 @@ class MainActivity : FragmentActivity() {
                     val currentPicked=picked.intersect(visibleIds)
                     val canSelect=adminAuthenticated&&adminMessagesLoaded&&!adminInboxLoading&&!adminBusy
                     val selectionActive=selecting||currentPicked.isNotEmpty()
+                    BackHandler(enabled=selectionActive||adminSearchExpanded){
+                        if(selectionActive){picked=emptySet();selecting=false;confirmBatch=false}
+                        else{adminSearchExpanded=false;adminSearchQuery=""}
+                    }
                     if(selectionActive) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                             Text("已选 ${currentPicked.size} 封")
@@ -7501,8 +7506,8 @@ class MainActivity : FragmentActivity() {
                     }
                     if(triageNotice.isNotBlank())Text(triageNotice,Modifier.padding(horizontal=12.dp),style=MaterialTheme.typography.labelSmall)
                     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        TextButton(onClick={adminSearchExpanded=!adminSearchExpanded},modifier=Modifier.weight(1f)){
-                            Text(if(adminSearchExpanded) "收起搜索" else if(query.isBlank()) "搜索邮件" else "搜索 · $query",maxLines=1)
+                        TextButton(onClick={if(adminSearchExpanded){adminSearchExpanded=false;adminSearchQuery=""}else adminSearchExpanded=true},modifier=Modifier.weight(1f)){
+                            Text(if(adminSearchExpanded) "返回列表" else if(query.isBlank()) "搜索邮件" else "搜索 · $query",maxLines=1)
                         }
                         if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
                         FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("未读")})
