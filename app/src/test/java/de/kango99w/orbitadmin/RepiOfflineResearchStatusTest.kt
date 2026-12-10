@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 class RepiOfflineResearchStatusTest{
     private fun fixture()=JSONObject("""{"schema":"repi.offline.research.status.v1","execution":"DISABLED","scope":"LOCAL_HISTORICAL_EXPLORATION","worker_state":"UNKNOWN","adjustment_verified":false,"point_in_time_verified":false,"independent_validation_windows":0,"observed_unix":1796900238,"planned":1,"completed":1,"pending":0,"completed_asset_folds":1,"distinct_completed_test_date_blocks":1,"inventory_verified_windows":1,"inventory_review_required":0,"inventory_verified_bars":252,"items":[{"experiment_id":"6741ee7ad5f5730308da9d581edc3311dbeeb33924eaad06c498f31d28f587bb","symbol":"AAPL","bars":252,"folds":1,"mean_net_return_pct":18.48,"mean_ema_control_return_pct":21.48,"mean_buy_hold_return_pct":21.48,"worst_drawdown_pct":3.78,"positive_folds":1}]}""")
+    @Test fun overviewComparesEachExperimentNotPortfolioReturn(){
+        val base=RepiOfflineResearchStatus.parse(fixture()).items.single()
+        val rows=listOf(base,base.copy(net=-1.73,ema=-3.86,hold=8.56,drawdown=9.08),base.copy(net=1.09,ema=-.86,hold=10.49,drawdown=10.51))
+        val v=offlineResearchOverview(rows)
+        assertEquals(2,v.positive);assertEquals(2,v.beatsEma);assertEquals(0,v.beatsHold)
+        assertEquals(10.51,v.worstDrawdown,0.0)
+        assertEquals(0,offlineResearchOverview(emptyList()).positive)
+    }
     @Test fun parseReadOnlyReceipt(){
         val s=RepiOfflineResearchStatus.parse(fixture())
         assertEquals(1,s.completed);assertEquals(18.48,s.items.single().net,0.0)

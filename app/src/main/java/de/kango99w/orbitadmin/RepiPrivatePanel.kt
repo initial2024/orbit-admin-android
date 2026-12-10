@@ -87,8 +87,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
-                RepiCampaignPanel(state.campaign,busy,onCampaign)
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus)
+                RepiCampaignPanel(state.campaign,busy,onCampaign)
             }
             if(selectedTab==1){
             val automation=state.automation

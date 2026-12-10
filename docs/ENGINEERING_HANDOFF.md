@@ -33,3 +33,6 @@ The native task tab now parses the optional server auto-research queue and shows
 
 ## Offline research receipt client
 Authenticated GET-only planned path `/api/research/offline-status`, strict v1 schema parser, separate paginated status card in long-term research. The existing origin, session cancellation, lock and no-redirect protections are retained. 404 clearly indicates unimplemented server endpoint; no fake data, no provider request or trade execution. Backend HTTP route is not yet deployed or implemented by this client change. New CI required.
+
+## Chat-style research report and App-first migration
+User clarified results should match the ChatGPT report (KPI cards, three-series return chart, numeric results table and evidence-based conclusions), not the prior plain native list. Compose implementation uses actual authenticated receipts only, common zero axis and global scale, sortable paginated results, no fabricated charts, no aggregate portfolio return or execution. Report is first in the long-term research tab. Retire only the REPI research web UI after native functional parity, authenticated end-to-end and device acceptance; keep backend API, existing web authentication fallback and unrelated Orbit/AVE services until verified. No web removal or production change in this candidate.
