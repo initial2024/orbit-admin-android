@@ -200,7 +200,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                         OutlinedButton(enabled=!busy&&active!=null,onClick={refreshFeed()},modifier=Modifier.fillMaxWidth()){Text("刷新"+if(tab==0)"内部收件" else "内部发件")}
                         if(rows.isEmpty())Text("请刷新；仅显示服务器确认的内部记录。",style=MaterialTheme.typography.bodySmall)
                         for(v in rows){
-                            Card(Modifier.fillMaxWidth(),onClick={
+                            Card(modifier=Modifier.fillMaxWidth(),onClick={
                                 val b=active
                                 if(b!=null)request("read",JSONObject().put("mailbox_id",b.id).put("direction",direction).put("id",v.id)){r->
                                     detail=if(r.status==200)InternalMailProtocol.item(r.value,true)?.takeIf{it.id==v.id&&it.from==v.from&&it.to==v.to}else null
