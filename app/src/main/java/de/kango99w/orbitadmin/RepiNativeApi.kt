@@ -104,8 +104,8 @@ internal class RepiNativeApi(configuredOrigin:String) {
 
     fun login(password:String,totp:String,expected:Long=epoch()){
         require(password.length in 1..1024&&totp.matches(Regex("[0-9]{6}")))
-        val (g,_)=ticket(expected)
-        val r=call("/auth/password",JSONObject().put("password",password).put("totp",totp),null,g)
+        val (g,existing)=ticket(expected)
+        val r=call("/auth/password",JSONObject().put("password",password).put("totp",totp),existing,g)
         if(!r.json.optBoolean("ok")||r.session==null)throw RepiApiFailure("AUTH_RESPONSE_INVALID")
         install(g,r.session)
     }
