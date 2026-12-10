@@ -20,3 +20,6 @@ Read this file, the live Draft PR #27 and its current CI. Continue from the late
 
 ## Direct host update (2026-12-10)
 Project index: https://github.com/initial2024/supabse. App ordinary research already uses private HTTPS, not Actions. This update distinguishes host observation time from inventory summary update and provider balance; unknown remains unknown. Prior candidate 9b6959a4 passed Debug, unsigned preflight and Keystore CI. This new revision needs its own CI and signed-device validation. AI direct API is a separate backend candidate, not an owner session or an app credential. No production mutation.
+
+## Inventory queue UI
+The native task tab now parses the optional server auto-research queue and shows real stored dataset count, pending work, completed/failed/cancelled counts and next eligibility (not a guaranteed start time). Missing queue remains unknown; no additional API call, schedule activation or quota consumption. Older servers remain supported. Requires CI and production/device validation.

@@ -71,7 +71,26 @@ internal data class RepiSimulationCosts(val feeBps:Int=20,val slippageBps:Int=10
 }
 
 /** Owner-controlled automatic research policy; never a live trading mode. */
-internal data class RepiAutoStatus(val available:Boolean,val enabled:Boolean,val lastStartedAt:Long?,val costs:RepiSimulationCosts,val intervalSeconds:Int,val dailyLimit:Int,val startedLast24h:Int){
+internal data class RepiAutoQueue(val state:String,val datasets:Int,val pending:Int,val succeeded:Int,val failed:Int,val cancelled:Int,val nextEligibleAt:Long?){
+    companion object{
+        fun parse(j:JSONObject):RepiAutoQueue{
+            val state=j.getString("state")
+            require(state in setOf("UNAVAILABLE","PAUSED","COLLECTING","BUSY","HISTORY_FULL","WAITING_DATA","COOLDOWN","READY"))
+            fun count(key:String,max:Int):Int{
+                val raw=j.get(key);require(raw is Int||raw is Long)
+                val n=(raw as Number).toLong();require(n in 0L..max.toLong());return n.toInt()
+            }
+            val datasets=count("datasets",128);val pending=count("pending",datasets)
+            val ok=count("auto_succeeded",512);val failed=count("auto_failed",512);val cancelled=count("auto_cancelled",512)
+            require(ok+failed+cancelled<=512)
+            require(j.has("next_eligible_at"))
+            val at=if(j.isNull("next_eligible_at"))null else j.getLong("next_eligible_at").also{require(it in 0L..4102444800L)}
+            require((state in setOf("READY","COOLDOWN"))==(at!=null))
+            return RepiAutoQueue(state,datasets,pending,ok,failed,cancelled,at)
+        }
+    }
+}
+internal data class RepiAutoStatus(val available:Boolean,val enabled:Boolean,val lastStartedAt:Long?,val costs:RepiSimulationCosts,val intervalSeconds:Int,val dailyLimit:Int,val startedLast24h:Int,val queue:RepiAutoQueue?=null){
     companion object{
         fun parse(j:JSONObject):RepiAutoStatus{
             require(j.getString("execution")=="DISABLED")
@@ -84,7 +103,8 @@ internal data class RepiAutoStatus(val available:Boolean,val enabled:Boolean,val
             require(available is Boolean&&enabled is Boolean&&(!enabled||available))
             require(j.has("last_started_at"))
             val at=if(j.isNull("last_started_at"))null else j.getLong("last_started_at").also{require(it in 0L..4102444800L)}
-            return RepiAutoStatus(available,enabled,at,RepiSimulationCosts.parse(j.getJSONObject("costs")),interval,limit,count)
+            val queue=if(j.has("queue")&&!j.isNull("queue"))RepiAutoQueue.parse(j.getJSONObject("queue")) else null
+            return RepiAutoStatus(available,enabled,at,RepiSimulationCosts.parse(j.getJSONObject("costs")),interval,limit,count,queue)
         }
     }
 }

@@ -97,6 +97,16 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 Text(it.costs.display(),style=MaterialTheme.typography.bodySmall)
                 Text("最短间隔 ${it.intervalSeconds/3600} 小时 · 近24小时 ${it.startedLast24h}/${it.dailyLimit} 次",style=MaterialTheme.typography.bodySmall)
                 it.lastStartedAt?.let{at->Text("上次自动任务："+java.time.Instant.ofEpochSecond(at),style=MaterialTheme.typography.bodySmall)}
+                val q=it.queue
+                if(q==null)Text("库存与待训练队列：主机尚未提供回执",style=MaterialTheme.typography.bodySmall)
+                else{
+                    val label=when(q.state){
+                        "UNAVAILABLE"->"不可用";"PAUSED"->"已暂停";"COLLECTING"->"采集中";"BUSY"->"训练执行中";"HISTORY_FULL"->"历史任务容量已满";"WAITING_DATA"->"等待新数据";"COOLDOWN"->"等待调度间隔";else->"可调度"
+                    }
+                    Text("库存 ${q.datasets} · 待训练 ${q.pending} · $label",style=MaterialTheme.typography.titleSmall)
+                    Text("自动训练累计：成功 ${q.succeeded} · 失败 ${q.failed} · 取消 ${q.cancelled}",style=MaterialTheme.typography.bodySmall)
+                    q.nextEligibleAt?.let{at->Text("下一次可调度（非保证启动）："+java.time.Instant.ofEpochSecond(at).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")),style=MaterialTheme.typography.bodySmall)}
+                }
             }
             OutlinedButton(enabled=!busy,onClick={onAuto(null)},modifier=Modifier.fillMaxWidth()){Text("查询自动研究状态")}
             if(automation?.available==true){

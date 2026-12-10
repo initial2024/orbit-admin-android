@@ -30,6 +30,17 @@ class RepiCpuJobTest{
         assertTrue(runCatching{RepiSimulationCosts.parse(c.json().put("fee_bps",true))}.isFailure)
         assertTrue(runCatching{RepiSimulationCosts(1001,0,0)}.isFailure)
     }
+    @Test fun inventoryQueueIsBoundedAndOptional(){
+        val j=JSONObject().put("state","READY").put("datasets",12).put("pending",4).put("auto_succeeded",8).put("auto_failed",0).put("auto_cancelled",0).put("next_eligible_at",1796860800L)
+        assertEquals(4,RepiAutoQueue.parse(j).pending)
+        assertTrue(runCatching{RepiAutoQueue.parse(JSONObject(j.toString()).put("pending",13))}.isFailure)
+        assertTrue(runCatching{RepiAutoQueue.parse(JSONObject(j.toString()).put("datasets",129))}.isFailure)
+        assertTrue(runCatching{RepiAutoQueue.parse(JSONObject(j.toString()).put("pending","4"))}.isFailure)
+        assertTrue(runCatching{RepiAutoQueue.parse(JSONObject(j.toString()).put("next_eligible_at",JSONObject.NULL))}.isFailure)
+        val legacy=JSONObject().put("execution","DISABLED").put("available",true).put("enabled",true).put("interval_seconds",86400).put("last_started_at",JSONObject.NULL).put("costs",RepiSimulationCosts().json())
+        assertNull(RepiAutoStatus.parse(legacy).queue)
+        assertEquals(12,RepiAutoStatus.parse(legacy.put("queue",j)).queue?.datasets)
+    }
     @Test fun automaticResearchStatus(){
         val j=JSONObject().put("execution","DISABLED").put("available",true).put("enabled",true).put("interval_seconds",86400).put("last_started_at",JSONObject.NULL).put("costs",RepiSimulationCosts().json())
         assertTrue(RepiAutoStatus.parse(j).enabled)
