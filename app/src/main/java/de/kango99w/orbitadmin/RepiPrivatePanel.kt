@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
@@ -193,6 +193,19 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("仅读取已完成的 CPU 滚动验证结果，不启动训练、不调用行情API。",style=MaterialTheme.typography.bodySmall)
             }
             if(selectedTab==3){
+                Text("历史数据额度 · Market History",style=MaterialTheme.typography.titleMedium)
+                OutlinedButton(enabled=!busy,onClick=onHistoryBudget,modifier=Modifier.fillMaxWidth()){Text("刷新月度额度与数据库存")}
+                state.historyBudget?.let{ h->
+                    Text(h.month+" UTC · "+h.state,style=MaterialTheme.typography.bodySmall)
+                    Text("月度预扣："+(h.reserved?.toString()?:"—")+" / 200000")
+                    if(h.reserved!=null)LinearProgressIndicator(progress={h.reserved/200000f},modifier=Modifier.fillMaxWidth())
+                    Text("今日预扣："+(h.daily?.toString()?:"—")+" / 16000")
+                    Text("上次免费余额："+(h.free?.toString()?:"—")+" · 保留50000")
+                    Text("历史窗口："+(h.completed?.toString()?:"—")+" / 159 · "+(h.bars?.toString()?:"—")+" 根")
+                    Text("剩余计划最大预扣："+(h.pendingBudget?.toString()?:"—"))
+                    Text("供应商余额回执："+(h.receipt?.let{java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss"))}?:"—"),style=MaterialTheme.typography.bodySmall)
+                } ?: Text("尚未取得有效主机回执；需部署支持此接口的后端。",style=MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
                 Text("行情请求额度",style=MaterialTheme.typography.titleMedium)
                 Text(state.quota?.display()?:"尚未查询行情请求额度")
                 Text("此处为原行情服务请求数估计，不是 Market History 每月 K 线用量。",style=MaterialTheme.typography.bodySmall)
