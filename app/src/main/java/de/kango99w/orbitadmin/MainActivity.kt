@@ -798,6 +798,7 @@ class MainActivity : FragmentActivity() {
     private var adminSignInUsername by mutableStateOf("")
     private var adminSignInPassword by mutableStateOf("")
     private var adminTrustThisDevice by mutableStateOf(false)
+    private var adminTrustDays by mutableStateOf(7)
     private var adminRememberSystemPassword by mutableStateOf(false)
     private var adminLoginVerificationPending by mutableStateOf(false)
     private var adminSystemCredentialBusy by mutableStateOf(false)
@@ -5167,11 +5168,12 @@ class MainActivity : FragmentActivity() {
         val requestEpoch = nativeAdminClient.requestEpoch()
         adminBusy = true
         adminError = ""
+        val wantsTrust=adminTrustThisDevice
+        val trustDays=if(adminTrustDays==30)30 else 7
         adminIo.execute {
-            val wantsTrust=adminTrustThisDevice
             val payload=JSONObject().put("code",code).put("trust_device",wantsTrust)
             if(wantsTrust)payload.put("device_label","Orbit Mail Android")
-                .put("trust_days",30)
+                .put("trust_days",trustDays)
             val result = nativeAdminClient.post("/api/admin/login/totp",
                 payload, requestEpoch)
             runOnUiThread {
@@ -5183,7 +5185,7 @@ class MainActivity : FragmentActivity() {
                     adminTotpRequired = false
                     if(wantsTrust)adminCredentialNotice=
                         if(result.value?.optBoolean("trusted_device_created")==true)
-                            "本机可信设备登记成功（最长30天）；当前会话最长7天。"
+                            "服务器已确认可信设备登记；有效期："+formatNativeMessageTime(result.value.optLong("trusted_device_expires_at"))+"。当前会话最长7天。"
                         else "已登录，但服务器未确认可信设备登记；继续使用普通会话。"
                     adminLoginVerificationPending=true
                     refreshNativeAdmin()
@@ -5485,6 +5487,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun logoutNativeAdmin() {
+        adminTrustThisDevice=false;adminTrustDays=7
         showAdminMailSearch=false
         showAdminVerificationCenter=false
         if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
@@ -7144,8 +7147,13 @@ class MainActivity : FragmentActivity() {
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             Checkbox(checked=adminTrustThisDevice,
                                 onCheckedChange={adminTrustThisDevice=it},enabled=!adminBusy)
-                            Text("信任此私人设备（服务端最长30天）",
-                                style=MaterialTheme.typography.bodySmall)
+                            Text("信任此私人设备（可选）",style=MaterialTheme.typography.bodySmall)
+                        }
+                        if(adminTrustThisDevice){
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                listOf(7,30).forEach{days->FilterChip(selected=adminTrustDays==days,onClick={adminTrustDays=days},enabled=!adminBusy,label={Text("${days}天")})}
+                            }
+                            Text("下次密码登录可在有效期内免输动态码；敏感操作仍需原有验证。",style=MaterialTheme.typography.labelSmall)
                         }
                         Button(
                             enabled=!adminBusy && adminTotpCode.length==6,
@@ -7155,6 +7163,7 @@ class MainActivity : FragmentActivity() {
                         TextButton(onClick={
                             adminTotpRequired=false
                             adminTotpCode=""
+                            adminTrustThisDevice=false;adminTrustDays=7
                             adminError=""
                         }) { Text("返回管理员密码登录") }
                     } else {
@@ -8508,6 +8517,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun lock() {
+        adminTrustThisDevice=false;adminTrustDays=7
         clearAdminBriefAway()
         closeRepi()
         nativeMutationGeneration.incrementAndGet();nativeMutationBusy=false;nativeMutationNotice="";nativeMutationDevice=null
