@@ -13,8 +13,8 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit){
-    var expanded by remember{mutableStateOf(true)}
+internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true){
+    var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
     var showResults by remember{mutableStateOf(true)}
@@ -25,14 +25,14 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     LaunchedEffect(expanded){
         while(expanded){now=Instant.now().epochSecond;delay(15000)}
     }
-    LaunchedEffect(auto,expanded,busy){
-        while(auto&&expanded&&!busy){delay(30000);refresh()}
+    LaunchedEffect(auto,expanded,busy,foreground){
+        if(auto&&expanded&&!busy&&foreground){delay(30000);refresh()}
     }
     val formatter=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())}
     fun at(t:Long?)=t?.let{formatter.format(Instant.ofEpochSecond(it))}?:"—"
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            TextButton(onClick={expanded=!expanded}){Text(if(expanded)"长期研究监控 · 收起" else "长期研究监控 · 展开")}
+            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{"${it.completed}/112 · "+it.statusLabel(now)}?:"尚无主机回执")
             if(expanded){
                 Text("独立美股及ETF研究 · 不执行交易",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("刷新长期训练结果")}
@@ -68,9 +68,11 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                         HorizontalDivider()
                         Text("${r.symbol} · ${r.bars}根 · ${r.folds}折",style=MaterialTheme.typography.titleSmall)
                         if(r.warning)Text("大幅价格跳变：须核对公司行动")
-                        for((name,value) in r.returns)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                            Text(when(name){"CASH"->"现金基准";"EMA7_14"->"EMA 7/14";"EMA_HYSTERESIS"->"EMA 滞回";"TREND_FILTER"->"趋势过滤";"TREND_VOL_FILTER"->"趋势及波动率过滤";else->name},style=MaterialTheme.typography.bodySmall)
-                            Text(String.format(Locale.ROOT,"%+.2f%%",value),style=MaterialTheme.typography.bodyMedium,color=if(value<0)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        val scale=s.results.flatMap{it.returns.values}.maxOfOrNull{kotlin.math.abs(it)}?.coerceAtLeast(1.0)?:1.0
+                        for((name,value) in r.returns){
+                            val label=when(name){"CASH"->"现金";"EMA7_14"->"EMA 7/14";"EMA_HYSTERESIS"->"EMA 滞回";"TREND_FILTER"->"趋势过滤";"TREND_VOL_FILTER"->"趋势波动";else->name}
+                            val color=when(name){"CASH"->MaterialTheme.colorScheme.onSurfaceVariant;"EMA7_14"->MaterialTheme.colorScheme.tertiary;else->MaterialTheme.colorScheme.primary}
+                            ResearchReturnBar(label,value,scale,color)
                         }
                     }
                       RepiPageControls(index,pages.size){resultPage=it}

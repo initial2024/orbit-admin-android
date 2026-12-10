@@ -26,8 +26,8 @@ android {
         applicationId = "de.kango99w.orbitadmin"
         minSdk = 30
         targetSdk = 35
-        versionCode = 61
-        versionName = "0.9.44"
+        versionCode = 62
+        versionName = "0.9.45"
         // Owner-selected dedicated first-party origin; explicit empty property disables networking.
         // Reject arbitrary build-time destinations for independent REPI owner credentials.
         val approvedRepiOrigin = "https://repi.kango99w.de"
@@ -136,4 +136,7 @@ dependencies {
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

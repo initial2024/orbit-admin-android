@@ -34,7 +34,7 @@ private val daylight = lightColorScheme(
     secondaryContainer=Color(0xFFECE3FA), onSecondaryContainer=Color(0xFF443368),
     tertiary=Color(0xFF8D4F60), onTertiary=Color.White,
     tertiaryContainer=Color(0xFFFFE3E9), onTertiaryContainer=Color(0xFF693745),
-    background=Color(0xFFF5F8F6), surface=Color(0xFFFFFFFF),
+    background=Color(0xFFF5F8F6), onBackground=Color(0xFF24352F), surface=Color(0xFFFFFFFF),
     surfaceVariant=Color(0xFFE8EFEA), onSurface=Color(0xFF24352F),
     onSurfaceVariant=Color(0xFF4E655C),
     outline=Color(0xFF74897E), error=Color(0xFFB3261E)
@@ -42,10 +42,11 @@ private val daylight = lightColorScheme(
 private val midnight = darkColorScheme(
     primary=Color(0xFFA8C8FA), onPrimary=Color(0xFF123458),
     primaryContainer=Color(0xFF24476C), onPrimaryContainer=Color(0xFFD2E5FF),
-    secondary=Color(0xFFB2C7DC),
+    secondary=Color(0xFFB2C7DC), onSecondary=Color(0xFF20364A),
+    tertiary=Color(0xFFF3B6D3), onTertiary=Color(0xFF51283F),
     secondaryContainer=Color(0xFF344B60), onSecondaryContainer=Color(0xFFDAE9FA),
     tertiaryContainer=Color(0xFF563B52), onTertiaryContainer=Color(0xFFFFD9EE),
-    background=Color(0xFF101923), surface=Color(0xFF18232F),
+    background=Color(0xFF101923), onBackground=Color(0xFFE7EEF6), surface=Color(0xFF18232F),
     surfaceVariant=Color(0xFF243342), onSurface=Color(0xFFE7EEF6),
     onSurfaceVariant=Color(0xFFC4D0DD),
     outline=Color(0xFF8898AA), error=Color(0xFFFFB4A9)
@@ -53,10 +54,11 @@ private val midnight = darkColorScheme(
 private val soft = lightColorScheme(
     primary=Color(0xFF77613F), onPrimary=Color(0xFFFFFEFA),
     primaryContainer=Color(0xFFEDE1C9), onPrimaryContainer=Color(0xFF44361F),
-    secondary=Color(0xFF6A7160),
+    secondary=Color(0xFF6A7160), onSecondary=Color(0xFFFFFEFA),
+    tertiary=Color(0xFF8E544C), onTertiary=Color(0xFFFFFEFA),
     secondaryContainer=Color(0xFFE1E6D4), onSecondaryContainer=Color(0xFF3B4934),
     tertiaryContainer=Color(0xFFF7DDD9), onTertiaryContainer=Color(0xFF6C4540),
-    background=Color(0xFFF8F5EC), surface=Color(0xFFFFFBF2),
+    background=Color(0xFFF8F5EC), onBackground=Color(0xFF302E29), surface=Color(0xFFFFFBF2),
     surfaceVariant=Color(0xFFF0EADB), onSurface=Color(0xFF302E29),
     onSurfaceVariant=Color(0xFF59574F),
     outline=Color(0xFF928C7D), error=Color(0xFFAD433D)

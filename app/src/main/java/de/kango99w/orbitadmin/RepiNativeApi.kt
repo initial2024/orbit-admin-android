@@ -16,12 +16,12 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null,val costStress:RepiStressStatus?=null)
 internal fun RepiApiUi.withOfflineRead(value:RepiOfflineResearchStatus?,reason:String,signed:Boolean,now:Long):RepiApiUi{
     if(!signed)return RepiApiUi(configured,message="会话已失效，请重新认证")
     val accepted=value!=null&&(offlineStatus==null||value.observed>=offlineStatus.observed)
     val failure=if(value!=null)"STALE_RESPONSE" else reason
-    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,message="已读取离线研究回执")
+    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,costStress=costStress?.takeIf{value!=null&&it.matches(value)},message="已读取离线研究回执")
     else copy(busy=false,offlineError=failure,message=if(failure=="HTTP_404")"主机尚未提供成果接口或快照" else "成果读取失败：$failure")
 }
 internal class RepiApiFailure(val reason:String):Exception(reason)
@@ -29,6 +29,7 @@ internal class RepiApiFailure(val reason:String):Exception(reason)
 /** A failed password step-up is not proof that the previously issued session was revoked. */
 internal fun repiUnauthorizedReason(path:String,recent:Boolean):String = when {
     path=="/auth/password" -> "REPI_LOGIN_REJECTED"
+    path.startsWith("/auth/android-passkey/") -> "REPI_PASSKEY_REJECTED"
     path.startsWith("/auth/native/") -> "REPI_NATIVE_TRUST_REJECTED"
     recent -> "RECENT_OWNER_VERIFICATION_REQUIRED"
     else -> "AUTH_REQUIRED"
@@ -58,15 +59,17 @@ internal class RepiNativeApi(configuredOrigin:String) {
         cookie=value
     }
     @Synchronized private fun reject(expected:Long){if(generation==expected){generation++;cookie=null}}
-    private data class Response(val json:JSONObject,val session:String?)
-    private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null):Response{
+    private data class Response(val json:JSONObject,val session:String?,val ceremony:String?)
+    private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null,ceremony:String?=null):Response{
+        require(ceremony==null||(path=="/auth/android-passkey/login/verify"&&token==null&&ceremony.matches(Regex("[A-Za-z0-9_-]{43}"))))
         require(raw==null||(body==null&&path=="/api/cpu-datasets"&&raw.size in 1..384*1024))
-        require(path in setOf("/auth/password","/auth/logout","/auth/native/enroll/options","/auth/native/enroll/verify","/auth/native/login/options","/auth/native/login/verify","/auth/native/revoke","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status"))
+        require(path in setOf("/auth/password","/auth/logout","/auth/android-passkey/capabilities","/auth/android-passkey/login/options","/auth/android-passkey/login/verify","/auth/android-passkey/register/options","/auth/android-passkey/register/verify","/auth/native/enroll/options","/auth/native/enroll/verify","/auth/native/login/options","/auth/native/login/verify","/auth/native/revoke","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status","/api/research/cost-stress"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
             .header("Cache-Control","no-store")
         if(token!=null)req.header("Cookie","__Host-repi_session=$token")
+        if(ceremony!=null)req.header("Cookie","__Host-repi_ceremony=$ceremony")
         if(raw!=null)req.header("Origin",endpoint).post(raw.toRequestBody("application/json".toMediaType()))
         else if(body!=null)req.header("Origin",endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
         else req.get()
@@ -100,17 +103,17 @@ internal class RepiNativeApi(configuredOrigin:String) {
                 }
                 out.toByteArray().toString(Charsets.UTF_8)
             }
-            val session=r.headers("Set-Cookie").mapNotNull{h->
+            fun cookieValue(name:String)=r.headers("Set-Cookie").mapNotNull{h->
                 val parts=h.split(';').map{it.trim()}
                 val first=parts.firstOrNull().orEmpty()
-                val value=first.removePrefix("__Host-repi_session=")
-                if(first.startsWith("__Host-repi_session=")&&value.matches(Regex("[A-Za-z0-9_-]{43}"))&&
+                val value=first.removePrefix("$name=")
+                if(first.startsWith("$name=")&&value.matches(Regex("[A-Za-z0-9_-]{43}"))&&
                     parts.any{it.equals("Secure",true)}&&parts.any{it.equals("HttpOnly",true)}&&
                     parts.any{it.equals("Path=/",true)}&&parts.any{it.equals("SameSite=Strict",true)}&&
                     parts.none{it.startsWith("Domain=",true)})value else null
             }.singleOrNull()
             ticket(expected)
-            return Response(JSONObject(text),session)
+            return Response(JSONObject(text),cookieValue("__Host-repi_session"),cookieValue("__Host-repi_ceremony"))
         }}finally{synchronized(this){activeCalls.remove(networkCall)}}
     }
     private val client=OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
@@ -124,6 +127,34 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val r=call("/auth/password",JSONObject().put("password",password).put("totp",totp),existing,g)
         if(!r.json.optBoolean("ok")||r.session==null)throw RepiApiFailure("AUTH_RESPONSE_INVALID")
         install(g,r.session)
+    }
+    data class PasskeyRequest(val challenge:NativeAdminPasskeyGateway.Challenge,val ceremony:String?,val registration:Boolean,val epoch:Long)
+    fun passkeyOptions(registration:Boolean,installedCert:(JSONObject)->Boolean,expected:Long=epoch()):PasskeyRequest{
+        val (g,t)=ticket(expected)
+        require(registration==(t!=null))
+        val cap=call("/auth/android-passkey/capabilities",null,null,g).json
+        if(cap.opt("enabled")!=true||cap.optString("protocol")!="webauthn-v1"||cap.optString("rp_id")!="repi.kango99w.de"||cap.optString("android_package")!="de.kango99w.orbitadmin"||cap.optString("release_cert_sha256")!="6e3e5b0837be9708238fec5b20bd80cf51a2aa63b244f1946257401f3aee0491"||!installedCert(cap))
+            throw RepiApiFailure("PASSKEY_CAPABILITY_UNCONFIRMED")
+        val path=if(registration)"register" else "login"
+        val response=call("/auth/android-passkey/$path/options",JSONObject(),t,g)
+        val j=response.json;val id=j.getString("challenge_id");val options=j.getJSONObject("options")
+        require(id.matches(Regex("[A-Za-z0-9_-]{43}"))&&options.getString("challenge").matches(Regex("[A-Za-z0-9_-]{22,2048}")))
+        if(registration){
+            require(options.getJSONObject("rp").getString("id")=="repi.kango99w.de")
+            val selection=options.getJSONObject("authenticatorSelection")
+            require(selection.getString("userVerification")=="required"&&selection.getString("residentKey")=="required")
+        }else{
+            require(options.getString("rpId")=="repi.kango99w.de"&&options.getString("userVerification")=="required"&&response.ceremony!=null&&!options.has("rp")&&!options.has("user"))
+        }
+        return PasskeyRequest(NativeAdminPasskeyGateway.Challenge(id,options.toString()),response.ceremony,registration,g)
+    }
+    fun passkeyVerify(request:PasskeyRequest,proof:JSONObject){
+        val (g,t)=ticket(request.epoch)
+        require(request.registration==(t!=null)&&proof.getString("request_id")==request.challenge.id)
+        val path=if(request.registration)"register" else "login"
+        val response=call("/auth/android-passkey/$path/verify",JSONObject().put("challenge_id",request.challenge.id).put("credential",proof.getJSONObject("credential")),t,g,ceremony=if(request.registration)null else request.ceremony)
+        if(response.json.opt("ok")!=true)throw RepiApiFailure("PASSKEY_UNCONFIRMED")
+        if(!request.registration)install(g,response.session?:throw RepiApiFailure("AUTH_RESPONSE_INVALID"))
     }
     fun enrollTrust(store:RepiTrustedDeviceStore,expected:Long=epoch()):Long {
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
@@ -239,6 +270,10 @@ internal class RepiNativeApi(configuredOrigin:String) {
     fun offlineStatus(expected:Long=epoch()):RepiOfflineResearchStatus{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
         return RepiOfflineResearchStatus.parse(call("/api/research/offline-status",null,t,g).json)
+    }
+    fun stressStatus(expected:Long=epoch()):RepiStressStatus{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        return RepiStressStatus.parse(call("/api/research/cost-stress",null,t,g).json)
     }
     fun historyBudget(expected:Long=epoch()):RepiHistoryBudget{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
