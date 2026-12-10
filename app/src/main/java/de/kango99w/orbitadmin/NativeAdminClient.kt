@@ -78,6 +78,9 @@ class NativeAdminClient(context: Context) {
         )
         private val POST_PATHS = setOf(
             "/api/admin/mail-search",
+            "/api/admin/internal-mail/mailboxes", "/api/admin/internal-mail/quota",
+            "/api/admin/internal-mail/inbox", "/api/admin/internal-mail/sent",
+            "/api/admin/internal-mail/read", "/api/admin/internal-mail/send",
             "/api/admin/mail-triage",
             "/api/admin/login", "/api/admin/login/totp", "/api/admin/logout",
             "/api/admin/passkeys/authentication/options",
@@ -171,7 +174,7 @@ class NativeAdminClient(context: Context) {
             return Reply(499, null, "ADMIN_NATIVE_REQUEST_CANCELLED")
         if (!allows(method, path)) return Reply(400, null, "ADMIN_NATIVE_ROUTE_DENIED")
         val bytes = body?.toString()?.toByteArray(Charsets.UTF_8)
-        if (bytes != null && bytes.size > (if(path=="/api/admin/mail-triage")120_000 else 16_384))
+        if (bytes != null && bytes.size > (when(path){"/api/admin/mail-triage"->120_000;"/api/admin/internal-mail/send"->65_536;else->16_384}))
             return Reply(400, null, "ADMIN_NATIVE_PAYLOAD_TOO_LARGE")
         var connection: HttpsURLConnection? = null
         try {

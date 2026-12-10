@@ -783,6 +783,7 @@ class MainActivity : FragmentActivity() {
     private val adminTriageStore by lazy { AdminMailTriageStore(applicationContext) }
     private var showOrdinaryMailSearch by mutableStateOf(false)
     private var showAdminMailSearch by mutableStateOf(false)
+    private var showInternalMail by mutableStateOf(false)
     private var showAdminVerificationCenter by mutableStateOf(false)
     // Administrator authentication never consumes ordinary-account native grants.
     // The existing first-party admin session is read by a separate native client.
@@ -2259,6 +2260,7 @@ class MainActivity : FragmentActivity() {
         invalidateAttachmentSave()
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
+        showInternalMail=false
         showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
         // registration detail on an ordinary-account screen.
@@ -2374,6 +2376,7 @@ class MainActivity : FragmentActivity() {
         invalidateAttachmentSave()
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
+        showInternalMail=false
         showAdminVerificationCenter=false
         showTools = false
         if (section == MailSection.SETTINGS) {
@@ -3331,9 +3334,6 @@ class MainActivity : FragmentActivity() {
                 }) { Text("‹ 返回收件箱") }
                 TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页") }
             }
-            if(nativeApiActive&&nativeInbox?.nativeReadSupported==true)NativeMailDeleteConfirm(
-                enabled=!nativeApiLoading&&!nativeMutationBusy,label=detail.subject.ifBlank{"（无主题）"},mailbox=false,
-                onConfirm={p,t->deleteNativeOwnedMail(detail.mailboxId,detail.id,p,t)})
             if(nativeMutationDevice==nativeDeviceClient.currentId()&&nativeMutationNotice.isNotBlank())Text(nativeMutationNotice,style=MaterialTheme.typography.bodySmall)
             Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),
                 color=MaterialTheme.colorScheme.surface) {
@@ -3386,8 +3386,15 @@ class MainActivity : FragmentActivity() {
                 NativeMailQrPanel(detail)
                 NativeAttachmentPanel(detail)
             }
-            OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) {
-                Text("尚未原生支持的附件或高级内容（手动打开网站）")
+            var actionsExpanded by remember(detail.mailboxId,detail.id){mutableStateOf(false)}
+            OrbitSectionHeader("邮件管理与兼容功能",actionsExpanded,{actionsExpanded=!actionsExpanded})
+            if(actionsExpanded){
+                if(nativeApiActive&&nativeInbox?.nativeReadSupported==true)NativeMailDeleteConfirm(
+                    enabled=!nativeApiLoading&&!nativeMutationBusy,label=detail.subject.ifBlank{"（无主题）"},mailbox=false,
+                    onConfirm={p,t->deleteNativeOwnedMail(detail.mailboxId,detail.id,p,t)})
+                OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) {
+                    Text("手动打开网站查看原生尚不支持的内容")
+                }
             }
         }
     }
@@ -4597,7 +4604,7 @@ class MainActivity : FragmentActivity() {
                 OutlinedTextField(value=privateMailText,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
-                    label={Text("邮件正文")},minLines=9,maxLines=18,
+                    label={Text("邮件正文")},minLines=5,maxLines=12,
                     supportingText=if(privateMailText.length>=18000){{Text("${privateMailText.length}/20000")}} else null,
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
@@ -4622,10 +4629,8 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 var scheduleExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
-                TextButton(enabled=!privateMailBusy,onClick={scheduleExpanded=!scheduleExpanded}) {
-                    Text(if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) "定时发送 · ${privateMailScheduledAt.ifBlank { "未设置" }}" else "定时发送（可选）")
-                }
-                if(scheduleExpanded || privateMailScheduledAt.isNotBlank()){
+                OrbitSectionHeader("定时发送（可选）",scheduleExpanded,{scheduleExpanded=!scheduleExpanded},subtitle=if(privateMailScheduledAt.isBlank())"未设置" else runCatching{java.time.Instant.parse(privateMailScheduledAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm z"))}.getOrDefault("时间格式待核验"))
+                if(scheduleExpanded){
                     val zone=java.time.ZoneId.systemDefault()
                     val localScheduled=runCatching{java.time.Instant.parse(privateMailScheduledAt).atZone(zone)}.getOrNull()
                     if(localScheduled!=null)Text("本地时间："+localScheduled.format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm z")),style=MaterialTheme.typography.bodySmall)
@@ -5529,6 +5534,7 @@ class MainActivity : FragmentActivity() {
         adminTrustThisDevice=false;adminTrustDays=7
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
+        showInternalMail=false
         showAdminVerificationCenter=false
         if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
@@ -5815,6 +5821,7 @@ class MainActivity : FragmentActivity() {
     private fun openAdminNativePane(pane: String,force:Boolean=false) {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
+        showInternalMail=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
             pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
@@ -7053,6 +7060,13 @@ class MainActivity : FragmentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun NativeAdminContent() {
+        if(showInternalMail&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN){
+            val epoch=remember{nativeAdminClient.requestEpoch()}
+            val owner=remember{adminUsername}
+            InternalMailPanel(load={path,body->nativeAdminClient.post(path,body,epoch)},
+                stillAuthorized={showInternalMail&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&owner==adminUsername&&epoch==nativeAdminClient.requestEpoch()},
+                onDismiss={showInternalMail=false},onUnauthorized={showInternalMail=false;lock()})
+        }
         if(showAdminMailSearch && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN){
             val epoch=remember{nativeAdminClient.requestEpoch()}
             val owner=remember{adminUsername}
@@ -7111,6 +7125,7 @@ class MainActivity : FragmentActivity() {
                         DropdownMenu(expanded=adminQuickMenuOpen,
                             onDismissRequest={adminQuickMenuOpen=false}) {
                             DropdownMenuItem(text={Text("跨邮箱搜索")},onClick={adminQuickMenuOpen=false;showAdminMailSearch=true})
+                            DropdownMenuItem(text={Text("内部邮件 · 自有域名")},onClick={adminQuickMenuOpen=false;showInternalMail=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
                             DropdownMenuItem(text={Text("字符图鉴")},
@@ -7135,7 +7150,10 @@ class MainActivity : FragmentActivity() {
             }
             HorizontalDivider()
             if(adminAuthenticated && adminPane=="mailboxes" && adminSelectedMailbox==null) {
-                OrbitSectionHeader("管理快捷入口",adminQuickActionsExpanded,{adminQuickActionsExpanded=!adminQuickActionsExpanded},modifier=Modifier.padding(horizontal=12.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.weight(1f)){OrbitSectionHeader("管理快捷入口",adminQuickActionsExpanded,{adminQuickActionsExpanded=!adminQuickActionsExpanded})}
+                    TextButton(enabled=!adminBusy,onClick={showInternalMail=true}){Text("内部邮件")}
+                }
                 if(adminQuickActionsExpanded) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("security")},modifier=Modifier.weight(1f)) { Text("通行密钥") }
                     OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("registration")},modifier=Modifier.weight(1f)) { Text("注册控制") }
@@ -7432,14 +7450,18 @@ class MainActivity : FragmentActivity() {
                         .padding(18.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text(detail.subject.ifBlank{"（无主题）"},
                             style=MaterialTheme.typography.titleLarge)
+                        Text("发件人：${detail.sender}",
+                            style=MaterialTheme.typography.bodyMedium)
+                        val contactOwner=privateDraftScope()
+                        var detailActions by remember(selected.id,detail.id){mutableStateOf(false)}
+                        OrbitSectionHeader("邮件管理",detailActions,{detailActions=!detailActions},subtitle="分类、垃圾邮件、联系人、删除")
+                        if(detailActions){
                         var confirmDeleteMessage by remember(selected.id,detail.id){mutableStateOf(false)}
                         TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=true}){Text("删除此邮件",color=MaterialTheme.colorScheme.error)}
                         if(confirmDeleteMessage)AlertDialog(onDismissRequest={confirmDeleteMessage=false},title={Text("永久删除此邮件？")},
                             text={Text("仅删除当前邮箱内这封邮件及关联附件（如有），不会删除邮箱或账号。此操作不可撤销。")},
                             confirmButton={TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=false;deleteNativeAdminMessage(selected,detail)}){Text("确认删除")}},
                             dismissButton={TextButton(onClick={confirmDeleteMessage=false}){Text("取消")}})
-                        Text("发件人：${detail.sender}",
-                            style=MaterialTheme.typography.bodyMedium)
                         detail.intent?.let { Text("自动来源："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
                         if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
                         if(selected.privateMailbox) {
@@ -7476,13 +7498,13 @@ class MainActivity : FragmentActivity() {
                                 dismissButton={TextButton(onClick={confirmBlock=false}){Text("取消")}})
                         }
                         if(triageNotice.isNotBlank())Text(triageNotice,style=MaterialTheme.typography.labelSmall)
-                        val contactOwner=privateDraftScope()
                         var saveSender by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf(false)}
                         if(senderContact!=null && contactOwner!=null) {
                             TextButton(onClick={saveSender=true}){Text("添加发件人为联系人")}
                             if(saveSender)PrivateContactsDialog(contactOwner,privateContactsStore,
                                 stillAuthorized={privateDraftScope()==contactOwner},onDismiss={saveSender=false},
                                 onPick={},initialContact=senderContact,allowPick=false)
+                        }
                         }
                         var quickAction by androidx.compose.runtime.remember(detail.id,contactOwner){mutableStateOf("")}
                         val replySeed=PrivateMailQuickAction.reply(detail.sender,detail.subject)
@@ -8575,6 +8597,7 @@ class MainActivity : FragmentActivity() {
         clearNativeCreateDraft()
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
+        showInternalMail=false
         showAdminVerificationCenter=false
         nativeListValidator = null
         SensitiveMailClipboard.clearOwned(this)

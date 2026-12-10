@@ -5,6 +5,11 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.text.Html
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.text.style.BackgroundColorSpan
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import android.widget.TextView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
@@ -67,11 +72,14 @@ fun NativeMailReadingContent(
     // Reuse parsed Spanned formatting across checkbox, notice and link-dialog
     // recompositions; reparsing a large MIME body on every click caused jank.
     val styledBody=remember(messageKey,html,text) {
-        try { Html.fromHtml(html,Html.FROM_HTML_MODE_COMPACT) }
+        try { SpannableString(Html.fromHtml(html,Html.FROM_HTML_MODE_COMPACT)).apply {
+            getSpans(0,length,ForegroundColorSpan::class.java).forEach{removeSpan(it)}
+            getSpans(0,length,BackgroundColorSpan::class.java).forEach{removeSpan(it)}
+        } }
         catch (_: Exception) { text }
     }
 
-    Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
         // When no OTP is detected, put the best extracted action where users
         // expect the code card. Never auto-open or treat the URL as verified.
         priorityLink?.let { link ->
@@ -182,7 +190,7 @@ fun NativeMailReadingContent(
         AlertDialog(
             onDismissRequest={confirmLink=null},
             title={Text(t("确认打开外部链接？","確認開啟外部連結？","Open external link?"))},
-            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(t("链接来自邮件，不代表发送方可信。请先核对域名：","連結來自郵件，不代表寄件者可信。請先核對網域：","A link in an email does not establish sender trust. Check the destination:"))
                 Text(target.host,style=MaterialTheme.typography.titleMedium)
                 SelectionContainer { Text(target.url,style=MaterialTheme.typography.bodySmall) }
