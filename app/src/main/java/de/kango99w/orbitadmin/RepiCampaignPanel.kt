@@ -13,11 +13,11 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit){
-    var expanded by remember{mutableStateOf(true)}
+internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true){
+    var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
-    var showResults by remember{mutableStateOf(true)}
+    var showResults by remember{mutableStateOf(false)}
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
@@ -25,14 +25,14 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     LaunchedEffect(expanded){
         while(expanded){now=Instant.now().epochSecond;delay(15000)}
     }
-    LaunchedEffect(auto,expanded,busy){
-        while(auto&&expanded&&!busy){delay(30000);refresh()}
+    LaunchedEffect(auto,expanded,busy,foreground){
+        if(auto&&expanded&&!busy&&foreground){delay(30000);refresh()}
     }
     val formatter=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())}
     fun at(t:Long?)=t?.let{formatter.format(Instant.ofEpochSecond(it))}?:"—"
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            TextButton(onClick={expanded=!expanded}){Text(if(expanded)"长期研究监控 · 收起" else "长期研究监控 · 展开")}
+            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{"${it.completed}/112 · "+it.statusLabel(now)}?:"尚无主机回执")
             if(expanded){
                 Text("独立美股及ETF研究 · 不执行交易",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("刷新长期训练结果")}

@@ -57,6 +57,8 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
     var showChart by remember{mutableStateOf(false)}
+    var metricsExpanded by remember{mutableStateOf(false)}
+    var comparisonExpanded by remember{mutableStateOf(false)}
     val modelColor=MaterialTheme.colorScheme.primary
     val emaColor=MaterialTheme.colorScheme.tertiary
     val holdColor=MaterialTheme.colorScheme.secondary
@@ -70,7 +72,12 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                 TextButton(onClick={expanded=!expanded}){Text(if(expanded)"收起" else "展开")}
             }
             if(expanded){
-                Text("历史模拟研究 · 不连接交易账户",style=MaterialTheme.typography.bodySmall)
+                Surface(color=MaterialTheme.colorScheme.errorContainer,shape=MaterialTheme.shapes.small){
+                    Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text("探索性结果 · 未通过独立验证",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onErrorContainer)
+                        Text("真实交易禁用；训练完成不等于策略有效。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     Text(if(local)"本地文件" else "主机成果",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
                     OutlinedButton(onClick={localSelected=false;onRefresh()},enabled=!busy){Text("刷新")}
@@ -95,17 +102,23 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                         ResearchMetric("已完成实验","${snapshot.completed}/${snapshot.planned}",Modifier.weight(1f))
                         ResearchMetric("已验历史行情",snapshot.bars.toString()+" 根",Modifier.weight(1f))
                     }
+                    OrbitSectionHeader("库存及验证详情",metricsExpanded,{metricsExpanded=!metricsExpanded})
+                    if(metricsExpanded){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         ResearchMetric("待研究",snapshot.pending.toString(),Modifier.weight(1f))
                         ResearchMetric("待复核窗口",snapshot.review.toString(),Modifier.weight(1f))
                     }
                     if(snapshot.planned>0)LinearProgressIndicator(progress={snapshot.completed.toFloat()/snapshot.planned},modifier=Modifier.fillMaxWidth())
                     Text("${snapshot.windows} 个库存窗口 · ${snapshot.assetFolds} 个测试折 · ${snapshot.distinctBlocks} 个不同日期块",style=MaterialTheme.typography.bodySmall)
-                    Text("当前训练进程状态未知；独立验证 0。复权及实际行情可用时刻未认证。",style=MaterialTheme.typography.bodySmall)
+                    }
+                    Text("进程状态未知 · 独立验证 0 · 复权与可用时刻未认证",style=MaterialTheme.typography.bodySmall)
                     if(snapshot.items.isNotEmpty()){
                         val overview=offlineResearchOverview(snapshot.items)
                         HorizontalDivider()
-                        Text("模型表现",style=MaterialTheme.typography.titleLarge)
+                        Text("模型表现",style=MaterialTheme.typography.titleMedium)
+                        OrbitSectionHeader("实验明细与对照图",comparisonExpanded,{comparisonExpanded=!comparisonExpanded},subtitle="超过持有 ${overview.beatsHold}/${snapshot.completed} · 最大回撤 ${magnitude(overview.worstDrawdown)}")
+                        if(overview.beatsHold==0)Text("目前没有实验超过买入持有基准。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                        if(comparisonExpanded){
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             ResearchMetric("正收益实验","${overview.positive}/${snapshot.completed}",Modifier.weight(1f))
                             ResearchMetric("超过 EMA","${overview.beatsEma}/${snapshot.completed}",Modifier.weight(1f))
@@ -114,7 +127,6 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                             ResearchMetric("超过持有","${overview.beatsHold}/${snapshot.completed}",Modifier.weight(1f))
                             ResearchMetric("最大回撤",magnitude(overview.worstDrawdown),Modifier.weight(1f))
                         }
-                        if(overview.beatsHold==0)Text("目前没有实验超过买入持有基准。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)
                         Text("按实验计数，不是独立样本胜率或组合收益。",style=MaterialTheme.typography.labelSmall)
                         Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
                             listOf("原始顺序","净收益","回撤").forEachIndexed{i,label->
@@ -154,6 +166,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                         }
                         }
                         RepiPageControls(index,pages.size){page=it}
+                        }
                     }
                 }
                 Text("模拟平均收益不等于实际成交收益；无自动交易能力。",style=MaterialTheme.typography.bodySmall)

@@ -7086,7 +7086,7 @@ class MainActivity : FragmentActivity() {
         }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 11.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -7135,7 +7135,7 @@ class MainActivity : FragmentActivity() {
             }
             HorizontalDivider()
             if(adminAuthenticated && adminPane=="mailboxes" && adminSelectedMailbox==null) {
-                TextButton(onClick={adminQuickActionsExpanded=!adminQuickActionsExpanded},modifier=Modifier.padding(horizontal=12.dp)) { Text(if(adminQuickActionsExpanded)"收起管理快捷入口 ▴" else "管理快捷入口 ▾") }
+                OrbitSectionHeader("管理快捷入口",adminQuickActionsExpanded,{adminQuickActionsExpanded=!adminQuickActionsExpanded},modifier=Modifier.padding(horizontal=12.dp))
                 if(adminQuickActionsExpanded) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("security")},modifier=Modifier.weight(1f)) { Text("通行密钥") }
                     OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("registration")},modifier=Modifier.weight(1f)) { Text("注册控制") }
@@ -7960,12 +7960,14 @@ class MainActivity : FragmentActivity() {
         var securityExpanded by remember{mutableStateOf(false)}
         var pushExpanded by remember{mutableStateOf(false)}
         var noticeExpanded by remember{mutableStateOf(false)}
+        var appearanceExpanded by remember{mutableStateOf(false)}
+        var accountExpanded by remember{mutableStateOf(false)}
         Column(
             modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Text("应用设置", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()){Text(if(toolsExpanded)"收起 AVENQIR 工具" else "AVENQIR 与浏览器工具 ▾")}
+            Text("应用设置", style = MaterialTheme.typography.titleLarge)
+            OrbitSectionHeader("AVENQIR 与浏览器",toolsExpanded,{toolsExpanded=!toolsExpanded})
             if(toolsExpanded){
             OutlinedButton(
                 onClick = ::openAvenqirTools,
@@ -7987,18 +7989,22 @@ class MainActivity : FragmentActivity() {
             }
             }
             if(workspace==MailWorkspace.ORDINARY){
+                OrbitSectionHeader("账户与装扮",accountExpanded,{accountExpanded=!accountExpanded})
+                if(accountExpanded){
                 OutlinedButton(onClick={openSection(MailSection.DECOR)},modifier=Modifier.fillMaxWidth()){Text("装扮与幸运字形")}
                 OutlinedButton(onClick=::openAccountOverview,
                     modifier=Modifier.fillMaxWidth()) {
                     Text("账号详情 · 会员额度 · 注销")
                 }
+                }
             }
             Card(modifier=Modifier.fillMaxWidth(),
                 colors=CardDefaults.cardColors(
                     containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.54f))) {
-                Column(modifier=Modifier.padding(16.dp),
+                Column(modifier=Modifier.padding(horizontal=12.dp,vertical=4.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                    Text("外观与阅读",style=MaterialTheme.typography.titleMedium)
+                    OrbitSectionHeader("外观与阅读",appearanceExpanded,{appearanceExpanded=!appearanceExpanded},subtitle=appearanceMode.title)
+                    if(appearanceExpanded){
                     Text("主题仅影响 Orbit Mail 原生界面；随时切换，重新打开也会保留。",
                         style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -8021,12 +8027,13 @@ class MainActivity : FragmentActivity() {
                     Text(appearanceMode.description,
                         style=MaterialTheme.typography.labelMedium,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp),
+                Column(modifier = Modifier.padding(horizontal=12.dp,vertical=2.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick={aboutExpanded=!aboutExpanded},modifier=Modifier.fillMaxWidth()){Text(if(aboutExpanded)"收起版本与说明" else "关于 Orbit · "+BuildConfig.VERSION_NAME+" ▾")}
+                    OrbitSectionHeader("关于 Orbit · "+BuildConfig.VERSION_NAME,aboutExpanded,{aboutExpanded=!aboutExpanded})
                     if(aboutExpanded){
                     SelectionContainer {
                         Text("Orbit Mail " + BuildConfig.VERSION_NAME +
@@ -8047,8 +8054,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick={noticeExpanded=!noticeExpanded},modifier=Modifier.fillMaxWidth()){Text(if(noticeExpanded)"收起邮件提醒" else "邮件提醒 ▾")}
+                Column(modifier = Modifier.padding(horizontal=12.dp,vertical=4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrbitSectionHeader("邮件提醒",noticeExpanded,{noticeExpanded=!noticeExpanded})
                     if(noticeExpanded){
                     Text("当前只支持应用使用期间的提醒；应用完全关闭后不保证送达。通知不包含邮箱、验证码或正文。",
                         style = MaterialTheme.typography.bodySmall)
@@ -8061,8 +8068,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick={securityExpanded=!securityExpanded},modifier=Modifier.fillMaxWidth()){Text(if(securityExpanded)"收起账户与安全" else "账户与安全 ▾")}
+                Column(modifier = Modifier.padding(horizontal=12.dp,vertical=4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrbitSectionHeader("账户与安全",securityExpanded,{securityExpanded=!securityExpanded})
                     Text(if (nativeDeviceClient.isBound())
                         "本机已绑定原生 API · 有效期至 " +
                         java.text.DateFormat.getDateInstance().format(
@@ -8098,8 +8105,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick={pushExpanded=!pushExpanded},modifier=Modifier.fillMaxWidth()){Text(if(pushExpanded)"收起后台推送" else "后台邮件推送（可选） ▾")}
+                Column(modifier = Modifier.padding(horizontal=12.dp,vertical=4.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrbitSectionHeader("后台邮件推送（可选）",pushExpanded,{pushExpanded=!pushExpanded})
                     Text(backgroundPushStatus,style = MaterialTheme.typography.bodySmall)
                     if(pushExpanded || backgroundPushRevokePending){
                     Text("仅限绑定登录账号的邮箱，需 Firebase、服务器和通知权限。",style=MaterialTheme.typography.bodySmall)
@@ -8341,7 +8348,7 @@ class MainActivity : FragmentActivity() {
                         verticalAlignment=Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             TextButton(onClick={workspaceSwitcherExpanded = !workspaceSwitcherExpanded}) {
-                                Text(if(workspace==MailWorkspace.ADMIN) "Orbit Mail · 管理员 ▾" else "Orbit Mail · 普通 ▾",
+                                Text(if(workspace==MailWorkspace.ADMIN) "管理员邮箱 ▾" else "普通邮箱 ▾",
                                     maxLines=1,style=MaterialTheme.typography.labelLarge)
                             }
                             DropdownMenu(expanded=workspaceSwitcherExpanded,
@@ -8350,9 +8357,10 @@ class MainActivity : FragmentActivity() {
                                     onClick={switchWorkspace(MailWorkspace.ORDINARY)})
                                 DropdownMenuItem(text={Text((if(workspace==MailWorkspace.ADMIN)"✓ " else "")+"管理员")},
                                     onClick={switchWorkspace(MailWorkspace.ADMIN)})
+                                HorizontalDivider()
+                                DropdownMenuItem(text={Text("返回应用入口")},onClick={workspaceSwitcherExpanded=false;updateResumeOrbitPreference(false);lock()})
                             }
                         }
-                        TextButton(onClick={updateResumeOrbitPreference(false);lock()}) { Text("入口") }
                         if(workspace==MailWorkspace.ADMIN) IconButton(onClick={openSection(MailSection.SETTINGS)}) {
                             Icon(painterResource(R.drawable.ic_settings),contentDescription="应用设置")
                         }

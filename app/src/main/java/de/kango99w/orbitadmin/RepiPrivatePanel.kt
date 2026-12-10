@@ -32,6 +32,11 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     var historyExpanded by remember{mutableStateOf(false)}
     var historyPage by remember{mutableStateOf(0)}
     var selectedTab by remember{mutableStateOf(0)}
+    var automationExpanded by remember{mutableStateOf(false)}
+    var datasetExpanded by remember{mutableStateOf(false)}
+    var securityExpanded by remember{mutableStateOf(false)}
+    var advancedMarket by remember{mutableStateOf(false)}
+    var syncExpanded by remember{mutableStateOf(false)}
     val scroll=rememberScrollState()
     val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
@@ -39,8 +44,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     var interval by remember{mutableStateOf(5)}
     var tokenSource by remember{mutableStateOf(false)}
     var tokenInterval by remember{mutableStateOf(15)}
-    LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh,selectedTab){
-        if(selectedTab==1&&autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
+    LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh,selectedTab,foreground,reauth){
+        if(selectedTab==1&&autoRefresh&&state.signedIn&&state.job?.active==true&&!busy&&foreground&&!reauth){
             kotlinx.coroutines.delay(3000)
             onJob(null,null,null)
         }
@@ -70,7 +75,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         }
         if(state.configured&&state.signedIn&&!reauth){
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("长期研究","任务管理","行情研究","额度","自动化交易").forEachIndexed{i,label->
+                listOf("成果","训练","行情","额度与安全","自动化（预留）").forEachIndexed{i,label->
                     FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
                 }
             }
@@ -108,15 +113,13 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             if(reauth&&state.signedIn)TextButton(enabled=!busy,onClick={reauth=false;onPassword("");totp="";savePassword=false}){Text("取消重新验证")}
         }else{
             val job=state.job
-            if(selectedTab==3){
-                if(trustExpiry==null)TextButton(enabled=!busy,onClick={trustConfirm=true}){Text("信任此私人设备 · 7天")}
-                else TextButton(enabled=!busy,onClick=onRevokeTrust){Text("撤销本机可信设备（需近期完整认证）")}
-            }
             if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")||state.message.contains("REPI_LOGIN_REJECTED")){
                 Text("敏感操作需要近期完整认证；普通研究会话仍需服务器核验。",style=MaterialTheme.typography.bodySmall)
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
+                OrbitSectionHeader("成果同步设置",syncExpanded,{syncExpanded=!syncExpanded},subtitle=if(refreshResults)"自动 · 前台" else "手动")
+                if(syncExpanded){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
                         Text("自动同步成果",style=MaterialTheme.typography.titleSmall)
@@ -124,45 +127,11 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                     }
                     Switch(checked=refreshResults,onCheckedChange={refreshResults=it})
                 }
+                }
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
-                RepiCampaignPanel(state.campaign,busy,onCampaign)
+                RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground)
             }
             if(selectedTab==1){
-            val automation=state.automation
-            Text("自动历史研究",style=MaterialTheme.typography.titleMedium)
-            Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，24小时最多 ${automation.dailyLimit} 次";else->"已暂停"})
-            automation?.let{
-                Text(it.costs.display(),style=MaterialTheme.typography.bodySmall)
-                Text("最短间隔 ${it.intervalSeconds/3600} 小时 · 近24小时 ${it.startedLast24h}/${it.dailyLimit} 次",style=MaterialTheme.typography.bodySmall)
-                it.lastStartedAt?.let{at->Text("上次自动任务："+java.time.Instant.ofEpochSecond(at),style=MaterialTheme.typography.bodySmall)}
-                val q=it.queue
-                if(q==null)Text("库存与待训练队列：主机尚未提供回执",style=MaterialTheme.typography.bodySmall)
-                else{
-                    val label=when(q.state){
-                        "UNAVAILABLE"->"不可用";"PAUSED"->"已暂停";"COLLECTING"->"采集中";"BUSY"->"训练执行中";"HISTORY_FULL"->"历史任务容量已满";"WAITING_DATA"->"等待新数据";"COOLDOWN"->"等待调度间隔";else->"可调度"
-                    }
-                    Text("库存 ${q.datasets} · 待训练 ${q.pending} · $label",style=MaterialTheme.typography.titleSmall)
-                    Text("自动训练累计：成功 ${q.succeeded} · 失败 ${q.failed} · 取消 ${q.cancelled}",style=MaterialTheme.typography.bodySmall)
-                    q.nextEligibleAt?.let{at->Text("下一次可调度（非保证启动）："+java.time.Instant.ofEpochSecond(at).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")),style=MaterialTheme.typography.bodySmall)}
-                }
-            }
-            OutlinedButton(enabled=!busy,onClick={onAuto(null)},modifier=Modifier.fillMaxWidth()){Text("查询自动研究状态")}
-            if(automation?.available==true){
-                Button(enabled=!busy,onClick={if(automation.enabled)onAuto(false) else confirmAuto=true},modifier=Modifier.fillMaxWidth()){
-                    Text(if(automation.enabled)"暂停自动研究" else "开启自动研究")
-                }
-            }
-            if(confirmAuto)AlertDialog(onDismissRequest={confirmAuto=false},title={Text("确认开启主机自动研究？")},
-                text={Text("主机按显示的频率上限训练未研究的数据集，使用固定模拟成本；无新数据时保持空闲。退出APP后仍可执行。不会自动抓取行情、交易或切换策略。暂停只阻止未来任务。")},
-                confirmButton={TextButton(enabled=!busy,onClick={confirmAuto=false;onAuto(true)}){Text("开启")}},
-                dismissButton={TextButton(onClick={confirmAuto=false}){Text("取消")}})
-            HorizontalDivider()
-            OutlinedButton(enabled=!busy,onClick={confirmUpload=true},modifier=Modifier.fillMaxWidth()){Text("导入历史数据集到主机")}
-            state.dataset?.let{d->
-                Text("已确认：NVDAXUSDT · ${d.bars} 根 · ${d.period/60}分钟")
-                Text("来源未独立验证 · SHA-256 "+d.id.take(16),style=MaterialTheme.typography.bodySmall)
-            }
-            if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，若已开启自动研究，后续可能由主机调度训练。不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
             Text("仅固定研究任务；使用已确认上传的数据集或管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                 Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
@@ -188,6 +157,46 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                     OutlinedButton(enabled=!busy,onClick={pendingJob="HISTORY"},modifier=Modifier.fillMaxWidth()){Text("启动历史数据训练")}
                 }
             }else Text("先查询主机状态，再提交新任务。")
+            HorizontalDivider()
+            val automation=state.automation
+            OrbitSectionHeader("自动历史研究",automationExpanded,{automationExpanded=!automationExpanded},subtitle=when{automation==null->"未查询";!automation.available->"不可用";automation.enabled->"已开启";else->"已暂停"})
+            if(automationExpanded){
+            Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，24小时最多 ${automation.dailyLimit} 次";else->"已暂停"})
+            automation?.let{
+                Text(it.costs.display(),style=MaterialTheme.typography.bodySmall)
+                Text("最短间隔 ${it.intervalSeconds/3600} 小时 · 近24小时 ${it.startedLast24h}/${it.dailyLimit} 次",style=MaterialTheme.typography.bodySmall)
+                it.lastStartedAt?.let{at->Text("上次自动任务："+java.time.Instant.ofEpochSecond(at),style=MaterialTheme.typography.bodySmall)}
+                val q=it.queue
+                if(q==null)Text("库存与待训练队列：主机尚未提供回执",style=MaterialTheme.typography.bodySmall)
+                else{
+                    val label=when(q.state){
+                        "UNAVAILABLE"->"不可用";"PAUSED"->"已暂停";"COLLECTING"->"采集中";"BUSY"->"训练执行中";"HISTORY_FULL"->"历史任务容量已满";"WAITING_DATA"->"等待新数据";"COOLDOWN"->"等待调度间隔";else->"可调度"
+                    }
+                    Text("库存 ${q.datasets} · 待训练 ${q.pending} · $label",style=MaterialTheme.typography.titleSmall)
+                    Text("自动训练累计：成功 ${q.succeeded} · 失败 ${q.failed} · 取消 ${q.cancelled}",style=MaterialTheme.typography.bodySmall)
+                    q.nextEligibleAt?.let{at->Text("下一次可调度（非保证启动）："+java.time.Instant.ofEpochSecond(at).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss")),style=MaterialTheme.typography.bodySmall)}
+                }
+            }
+            OutlinedButton(enabled=!busy,onClick={onAuto(null)},modifier=Modifier.fillMaxWidth()){Text("查询自动研究状态")}
+            if(automation?.available==true){
+                Button(enabled=!busy,onClick={if(automation.enabled)onAuto(false) else confirmAuto=true},modifier=Modifier.fillMaxWidth()){
+                    Text(if(automation.enabled)"暂停自动研究" else "开启自动研究")
+                }
+            }
+            }
+            if(confirmAuto)AlertDialog(onDismissRequest={confirmAuto=false},title={Text("确认开启主机自动研究？")},
+                text={Text("主机按显示的频率上限训练未研究的数据集，使用固定模拟成本；无新数据时保持空闲。退出APP后仍可执行。不会自动抓取行情、交易或切换策略。暂停只阻止未来任务。")},
+                confirmButton={TextButton(enabled=!busy,onClick={confirmAuto=false;onAuto(true)}){Text("开启")}},
+                dismissButton={TextButton(onClick={confirmAuto=false}){Text("取消")}})
+            OrbitSectionHeader("数据集与导入",datasetExpanded,{datasetExpanded=!datasetExpanded},subtitle=state.dataset?.let{"已确认 "+it.bars+" 根"}?:"按需导入")
+            if(datasetExpanded){
+            OutlinedButton(enabled=!busy,onClick={confirmUpload=true},modifier=Modifier.fillMaxWidth()){Text("导入历史数据集到主机")}
+            state.dataset?.let{d->
+                Text("已确认：NVDAXUSDT · ${d.bars} 根 · ${d.period/60}分钟")
+                Text("来源未独立验证 · SHA-256 "+d.id.take(16),style=MaterialTheme.typography.bodySmall)
+            }
+            }
+            if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，若已开启自动研究，后续可能由主机调度训练。不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
             OutlinedButton(enabled=!busy,onClick={historyExpanded=!historyExpanded;if(historyExpanded){historyPage=0;onJobHistory()}},modifier=Modifier.fillMaxWidth()){Text(if(historyExpanded)"收起历史任务" else "查看历史任务")}
             if(historyExpanded){
                 val history=state.jobHistory
@@ -251,10 +260,13 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
             }
             Text("原股查询先核查额度；代币查询使用独立公共接口。每次仅提交一次请求，不持续轮询。报告仅保存于本次解锁会话。",style=MaterialTheme.typography.bodySmall)
+            OrbitSectionHeader("公告与高级报告",advancedMarket,{advancedMarket=!advancedMarket})
+            if(advancedMarket){
             OutlinedButton(enabled=!busy,onClick=onSecResearch,modifier=Modifier.fillMaxWidth()){Text("查询 NVDA 官方 SEC 公告")}
             Text("独立查询公告元数据，不消耗原股行情额度；不等于公告内容审计。",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=!busy,onClick=onCpuResults,modifier=Modifier.fillMaxWidth()){Text("拉取主机最新训练结果")}
             Text("仅读取已完成的 CPU 滚动验证结果，不启动训练、不调用行情API。",style=MaterialTheme.typography.bodySmall)
+            }
             }
             if(selectedTab==4){
                 RepiAutomationReservedPanel()
@@ -280,10 +292,14 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 Text("此处为原行情服务请求数估计，不是 Market History 每月 K 线用量。",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onQuota,modifier=Modifier.fillMaxWidth()){Text("刷新行情请求额度")}
                 HorizontalDivider()
-                Text("账户与安全",style=MaterialTheme.typography.titleMedium)
+                OrbitSectionHeader("账户与安全",securityExpanded,{securityExpanded=!securityExpanded},subtitle=if(trustExpiry==null)"未登记可信设备" else "本机已有可信设备")
+                if(securityExpanded){
+                if(trustExpiry==null)TextButton(enabled=!busy,onClick={trustConfirm=true}){Text("信任此私人设备 · 7天")}
+                else TextButton(enabled=!busy,onClick=onRevokeTrust){Text("撤销本机可信设备（需近期完整认证）")}
                 Text("当前服务会话受服务器有效期和本机解锁控制；密码箱不等同于可信设备。",style=MaterialTheme.typography.bodySmall)
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新完整认证")}
                 TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
+                }
             }
         }
         }
