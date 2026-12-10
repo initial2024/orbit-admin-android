@@ -19,6 +19,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
     password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
+    var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
     var slip by remember{mutableStateOf("10")}
@@ -55,8 +56,9 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(!state.configured){
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
-        }else if(!state.signedIn){
-            OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
+        }else if(!state.signedIn||reauth){
+            if(reauth&&state.signedIn)Text("重新完整认证 · 保留现有普通会话直至提交",style=MaterialTheme.typography.titleMedium)
+            if(!state.signedIn)OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
             OutlinedTextField(value=password,onValueChange={onPassword(it.take(1024))},label={Text("REPI 独立密码")},
                 singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),modifier=Modifier.fillMaxWidth())
@@ -68,8 +70,9 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 Text("验证成功后保存密码到系统密码箱（不保存动态验证码）")
             }
             Button(enabled=!busy&&password.isNotBlank()&&totp.length==6,onClick={
-                onLogin(password,totp,savePassword);onPassword("");totp="";savePassword=false
-            }){Text("登录并检查额度")}
+                onLogin(password,totp,savePassword);onPassword("");totp="";savePassword=false;reauth=false
+            }){Text(if(reauth)"重新验证" else "登录并检查额度")}
+            if(reauth&&state.signedIn)TextButton(enabled=!busy,onClick={reauth=false;onPassword("");totp="";savePassword=false}){Text("取消重新验证")}
         }else{
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
@@ -77,6 +80,10 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 listOf("长期研究","任务管理","行情研究","额度").forEachIndexed{i,label->
                     FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
                 }
+            }
+            if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")){
+                Text("该操作需要近期完整认证；普通研究会话仍有效。",style=MaterialTheme.typography.bodySmall)
+                TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
                 RepiCampaignPanel(state.campaign,busy,onCampaign)
@@ -221,6 +228,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 HorizontalDivider()
                 Text("账户与安全",style=MaterialTheme.typography.titleMedium)
                 Text("当前服务会话受服务器有效期和本机解锁控制；密码箱不等同于可信设备。",style=MaterialTheme.typography.bodySmall)
+                TextButton(enabled=!busy,onClick={reauth=true}){Text("重新完整认证")}
                 TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
             }
         }
