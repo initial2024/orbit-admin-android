@@ -3586,6 +3586,7 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
+        var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
         val query = nativeSearchQuery.trim()
         val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
             val rows=snapshot.mailboxes.distinctBy { it.id }
@@ -3636,16 +3637,32 @@ class MainActivity : FragmentActivity() {
                 Text(nativeMutationNotice,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={nativeMutationNotice=""}){Text("关闭")}
             }
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={searchExpanded=!searchExpanded},modifier=Modifier.weight(1f)) {
+                    Text(if(searchExpanded) "收起搜索" else if(query.isNotBlank()) "搜索 · $query" else "搜索邮件",maxLines=1)
+                }
+                if(query.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}){Text("清除")}
+            }
+            if(searchExpanded || query.isNotEmpty()) {
             OutlinedTextField(
                 value=nativeSearchQuery,
                 onValueChange={nativeSearchQuery=it.take(80)},
-                label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索发件人或主题")},
+                label={Text(if(showMailboxes) "搜索邮箱地址" else "搜索当前邮箱元数据")},
                 leadingIcon={Icon(painterResource(R.drawable.ic_mail),contentDescription=null)},
                 trailingIcon={if (nativeSearchQuery.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}) { Text("×") }},
                 shape=RoundedCornerShape(24.dp),
                 singleLine=true,
                 modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)
             )
+
+                if(!showMailboxes) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected=query.startsWith("from:",true),onClick={nativeSearchQuery="from:"},label={Text("发件人")})
+                        FilterChip(selected=query.startsWith("subject:",true),onClick={nativeSearchQuery="subject:"},label={Text("主题")})
+                    }
+                    Text("仅搜索当前已加载邮件的发件人和主题",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall)
+                }
+            }
             if (!showMailboxes && !snapshot.locked) {
                 val traditional = MailCodeCandidate.isTraditionalChinese()
                 Column(modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
@@ -3759,8 +3776,8 @@ class MainActivity : FragmentActivity() {
             } else {
                 LazyColumn(
                     modifier=Modifier.fillMaxSize(),
-                    contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
-                    verticalArrangement=Arrangement.spacedBy(6.dp)
+                    contentPadding=PaddingValues(horizontal=6.dp,vertical=4.dp),
+                    verticalArrangement=Arrangement.spacedBy(1.dp)
                 ) {
                     items(mails,key={it.id},contentType={ "mail" }) { mail ->
                         OrbitInboxMailRow(sender=mail.sender,subject=mail.subject,
@@ -4307,8 +4324,8 @@ class MainActivity : FragmentActivity() {
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text("私人邮箱 · 写信",style=MaterialTheme.typography.headlineSmall)
-                    Text("私人发信 · 六种发件身份",
+                    Text("新邮件",style=MaterialTheme.typography.headlineSmall)
+                    Text("Orbit 私人发信 · 已授权身份",
                         style=MaterialTheme.typography.labelSmall)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -4355,15 +4372,6 @@ class MainActivity : FragmentActivity() {
                 var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
-                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
-                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
-                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
-                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
-                }
-                if(contactOwner!=null) {
-                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
-                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
-                        sendBusy=privateMailBusy)
                     if(showContacts) PrivateContactsDialog(owner=contactOwner,store=privateContactsStore,
                         stillAuthorized={privateDraftScope()==contactOwner},
                         onDismiss={showContacts=false},onPick={email->
@@ -4380,47 +4388,7 @@ class MainActivity : FragmentActivity() {
                 val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
                 val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
                 val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
-                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
-                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
-                        }
-                        if(draftExpanded) {
-                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
-                            style=MaterialTheme.typography.bodySmall)
-                        if(privateDraftScope()==null) {
-                            OutlinedButton(enabled=!privateMailBusy,onClick={
-                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
-                            }) { Text("核验草稿身份") }
-                        } else {
-                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
-                                TextButton(enabled=!privateMailBusy,
-                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
-                            }
-                        }
-                        }
-                    }
-                }
-                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
-                    onDismissRequest={privateDraftConfirm=""},
-                    title={Text("确认本地草稿操作？")},
-                    text={Text(when(privateDraftConfirm) {
-                        "save" -> "覆盖本管理员已保存的文字草稿。"
-                        "load" -> "用本地草稿替换当前输入的文字与附件。"
-                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
-                    })},
-                    confirmButton={TextButton(onClick={
-                        val action=privateDraftConfirm
-                        privateDraftConfirm=""
-                        privateDraftAction(action)
-                    }) { Text("确认") }},
-                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
+                HorizontalDivider()
                 Text("发件人",style=MaterialTheme.typography.labelLarge)
                 Box(modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(enabled=!privateMailBusy,
@@ -4442,7 +4410,7 @@ class MainActivity : FragmentActivity() {
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Text("收件人",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("＋ 联系人") }
+                    TextButton(enabled=!privateMailBusy && contactOwner!=null,onClick={contactTarget="to";showContacts=true}) { Text("联系人") }
                 }
                 OutlinedTextField(value=privateMailTo,
                     enabled=!privateMailBusy,
@@ -4458,7 +4426,7 @@ class MainActivity : FragmentActivity() {
                         PrivateContactPolicy.complete(privateMailTo,address)?.let{privateMailTo=it}
                     }})
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
-                    Text(if(privateMailExpandCc) "收起抄送与密送" else "展开 CC / BCC")
+                    Text(if(privateMailExpandCc) "收起 CC / BCC" else "CC / BCC")
                 }
                 if(privateMailExpandCc) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -4486,10 +4454,11 @@ class MainActivity : FragmentActivity() {
                     label={Text("主题")},singleLine=true,
                     supportingText={Text("${privateMailSubject.length}/200")},
                     modifier=Modifier.fillMaxWidth())
+                HorizontalDivider()
                 OutlinedTextField(value=privateMailText,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
-                    label={Text("邮件正文")},minLines=8,maxLines=18,
+                    label={Text("邮件正文")},minLines=9,maxLines=18,
                     supportingText={Text("${privateMailText.length}/20000")},
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
@@ -4554,6 +4523,65 @@ class MainActivity : FragmentActivity() {
                         onClick=::cancelNativePrivateScheduled) {
                         Text("取消上次定时发送")
                     }
+                var toolsExpanded by remember(contactOwner) { mutableStateOf(false) }
+                HorizontalDivider()
+                TextButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()) {
+                    Text(if(toolsExpanded) "收起发信管理 ▲" else "发信管理 · 额度 / 已提交 / 草稿 ▼")
+                }
+                if(toolsExpanded) {
+                if(contactOwner!=null) {
+                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
+                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
+                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
+                }
+                if(contactOwner!=null) {
+                    PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
+                        client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
+                        sendBusy=privateMailBusy)
+                }
+                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
+                        }
+                        if(draftExpanded) {
+                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
+                            style=MaterialTheme.typography.bodySmall)
+                        if(privateDraftScope()==null) {
+                            OutlinedButton(enabled=!privateMailBusy,onClick={
+                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
+                            }) { Text("核验草稿身份") }
+                        } else {
+                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
+                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
+                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
+                                TextButton(enabled=!privateMailBusy,
+                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
+                            }
+                        }
+                        }
+                    }
+                }
+                if(privateDraftConfirm.isNotEmpty()) AlertDialog(
+                    onDismissRequest={privateDraftConfirm=""},
+                    title={Text("确认本地草稿操作？")},
+                    text={Text(when(privateDraftConfirm) {
+                        "save" -> "覆盖本管理员已保存的文字草稿。"
+                        "load" -> "用本地草稿替换当前输入的文字与附件。"
+                        else -> "删除本管理员已保存的加密草稿；不删除服务器邮件。"
+                    })},
+                    confirmButton={TextButton(onClick={
+                        val action=privateDraftConfirm
+                        privateDraftConfirm=""
+                        privateDraftAction(action)
+                    }) { Text("确认") }},
+                    dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
+                }
                 Text("仅成功提交给发信服务才会显示已接受；最终送达仍以邮件服务商状态为准。",
                     style=MaterialTheme.typography.bodySmall)
             }
