@@ -3764,14 +3764,14 @@ class MainActivity : FragmentActivity() {
                             .clickable { openNativeMailbox(mailbox.id) },
                             shape=RoundedCornerShape(16.dp),
                             colors=CardDefaults.cardColors(
-                                containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))) {
+                                containerColor=if(mailbox.id==snapshot.currentId)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.46f))) {
                             Row(modifier=Modifier.fillMaxWidth().padding(12.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 MailAvatar(mailbox.address,38)
                                 Spacer(Modifier.padding(horizontal=6.dp))
                                 Column(modifier=Modifier.weight(1f),
                                     verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                    Text(mailbox.address,maxLines=1,
+                                    Text(mailbox.address,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         style=MaterialTheme.typography.titleSmall)
                                     Text(when {
                                         mailbox.id==snapshot.currentId -> "当前邮箱"
@@ -3783,7 +3783,7 @@ class MainActivity : FragmentActivity() {
                                 TextButton(onClick={copyMailboxAddress(mailbox.address)}) {
                                     Text("复制")
                                 }
-                                if(nativeApiActive&&!mailbox.isProtected)NativeMailDeleteConfirm(enabled=!nativeApiLoading&&!nativeMutationBusy,label=mailbox.address,mailbox=true,onConfirm={p,t->deleteNativeOwnedMail(mailbox.id,null,p,t)})
+                                if(nativeApiActive&&!mailbox.isProtected)NativeMailDeleteConfirm(enabled=!nativeApiLoading&&!nativeMutationBusy,label=mailbox.address,mailbox=true,compact=true,onConfirm={p,t->deleteNativeOwnedMail(mailbox.id,null,p,t)})
                             }
                         }
                     }
@@ -7652,20 +7652,18 @@ class MainActivity : FragmentActivity() {
                             MailAvatar(box.address)
                             Spacer(Modifier.padding(horizontal=8.dp))
                             Column(modifier=Modifier.weight(1f)) {
-                                Text(box.address,maxLines=1,
+                                Text(box.address,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     style=MaterialTheme.typography.titleSmall)
                                 Text((if(box.privateMailbox) "固定邮箱" else "临时邮箱") +
                                     " · " + (if(isActive) "已启用" else "已过期 / 离线"),
                                     style=MaterialTheme.typography.labelSmall)
+                                if(activation!=null) Text("可恢复 · 前往一键激活",style=MaterialTheme.typography.labelSmall)
+                                else if(box.unread>0) Text("${box.unread} 未读",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
                             }
                             TextButton(onClick={copyMailboxAddress(box.address)}) {
                                 Text("复制")
                             }
-                            if(activation!=null) Text("可恢复 · 前往一键激活",
-                                style=MaterialTheme.typography.labelSmall)
-                            else if(box.unread>0) Text("${box.unread} 未读",
-                                style=MaterialTheme.typography.labelMedium)
-                            else if(isActive) Text("  ›")
+                            if(isActive) Text(" ›",color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         HorizontalDivider()
                     }
@@ -8273,7 +8271,7 @@ class MainActivity : FragmentActivity() {
             bottomBar = {
                 if(!composeFocus) NavigationBar {
                     if(workspace==MailWorkspace.ORDINARY) {
-                        WorkspaceNavigation.ordinaryTabs.filterNot{it==MailSection.DECOR}.forEach { section ->
+                        WorkspaceNavigation.ordinaryBottomTabs.forEach { section ->
                             NavigationBarItem(
                                 selected=section==activeSection || (section==MailSection.SETTINGS && activeSection==MailSection.DECOR),
                                 onClick={openSection(section)},
