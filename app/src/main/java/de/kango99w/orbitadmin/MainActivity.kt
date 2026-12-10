@@ -83,6 +83,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -3658,10 +3660,16 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun NativeInboxContent(snapshot: NativeInboxSnapshot, showMailboxes: Boolean) {
         var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
         BackHandler(enabled=searchExpanded){searchExpanded=false;nativeSearchQuery=""}
         val query = nativeSearchQuery.trim()
+        val refreshInbox:()->Unit={
+            if(unlocked&&workspace==MailWorkspace.ORDINARY&&!nativeApiLoading&&!nativeMutationBusy&&!snapshot.busy){
+                if(nativeDeviceClient.isBound())refreshNativeApi() else sendNativeMailboxCommand("refresh")
+            }
+        }
         val mailboxes = androidx.compose.runtime.remember(snapshot.mailboxes, query) {
             val rows=snapshot.mailboxes.distinctBy { it.id }
             if (query.isEmpty()) rows else rows.filter { it.address.contains(query,ignoreCase=true) }
@@ -3756,6 +3764,7 @@ class MainActivity : FragmentActivity() {
             }
             HorizontalDivider()
             if (showMailboxes) {
+                PullToRefreshBox(isRefreshing=nativeApiLoading||snapshot.busy,onRefresh=refreshInbox,modifier=Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(modifier=Modifier.fillMaxSize(),
                     contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
                     verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -3801,6 +3810,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
+                }
             } else if (snapshot.locked) {
                 Column(modifier=Modifier.fillMaxWidth().padding(22.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -3809,7 +3819,8 @@ class MainActivity : FragmentActivity() {
                     Button(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("验证并解锁邮箱") }
                 }
             } else if (snapshot.messages.isEmpty()) {
-                Column(modifier=Modifier.fillMaxWidth().padding(24.dp),
+                PullToRefreshBox(isRefreshing=nativeApiLoading||snapshot.busy,onRefresh=refreshInbox,modifier=Modifier.weight(1f).fillMaxWidth()) {
+                Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Spacer(Modifier.height(24.dp))
@@ -3832,15 +3843,19 @@ class MainActivity : FragmentActivity() {
                         Text("检查新邮件")
                     }
                 }
+                }
             } else if (mails.isEmpty()) {
-                Column(modifier=Modifier.fillMaxWidth().padding(28.dp),
+                PullToRefreshBox(isRefreshing=nativeApiLoading||snapshot.busy,onRefresh=refreshInbox,modifier=Modifier.weight(1f).fillMaxWidth()) {
+                Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,
                     verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Text("没有匹配的邮件",style=MaterialTheme.typography.titleMedium)
                     Text("请调整搜索词或关闭验证码筛选。",style=MaterialTheme.typography.bodyMedium)
                     OutlinedButton(onClick={nativeSearchQuery=""; nativeCodesOnly=false}) { Text("清除筛选") }
                 }
+                }
             } else {
+                PullToRefreshBox(isRefreshing=nativeApiLoading||snapshot.busy,onRefresh=refreshInbox,modifier=Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     modifier=Modifier.fillMaxSize(),
                     contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
@@ -3855,6 +3870,7 @@ class MainActivity : FragmentActivity() {
                             onOpen={openNativeMessage(mail.id)},
                             avatar={MailAvatar(mail.sender,42)})
                     }
+                }
                 }
             }
         }
@@ -4432,13 +4448,27 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             } else {
-                var draftExpanded by androidx.compose.runtime.remember { mutableStateOf(false) }
                 val contactOwner=privateDraftScope()
+                var draftExpanded by remember(contactOwner){mutableStateOf(false)}
                 if(contactOwner==null) OutlinedButton(enabled=!privateMailBusy && adminAuthenticated,onClick=::connectPrivateMail,modifier=Modifier.fillMaxWidth()){Text("核验发信身份以启用额度及联系人")}
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.weight(1f)){Text("已提交")}
+                        OutlinedButton(enabled=!privateMailBusy,onClick={draftExpanded=true},modifier=Modifier.weight(1f)){Text("草稿")}
+                    }
+                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner&&activeSection==MailSection.PRIVATE},onDismiss={showSent=false},
+                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
+                    if(draftExpanded) AlertDialog(onDismissRequest={draftExpanded=false},title={Text("本地加密草稿")},
+                        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("仅保存一份非空文字草稿，不保存附件或授权凭据。恢复将替换当前输入；发送结果不确定时禁止保存或恢复。",style=MaterialTheme.typography.bodySmall)
+                            OutlinedButton(enabled=!privateMailBusy&&!privateDraftAttempted,onClick={draftExpanded=false;privateDraftConfirm="save"},modifier=Modifier.fillMaxWidth()){Text("保存当前草稿")}
+                            OutlinedButton(enabled=!privateMailBusy&&!privateDraftAttempted,onClick={draftExpanded=false;privateDraftConfirm="load"},modifier=Modifier.fillMaxWidth()){Text("恢复已有草稿")}
+                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=false;privateDraftConfirm="delete"}){Text("删除本地草稿",color=MaterialTheme.colorScheme.error)}
+                        }},confirmButton={TextButton(onClick={draftExpanded=false}){Text("关闭")}})
                     if(showContacts) PrivateContactsDialog(owner=contactOwner,store=privateContactsStore,
                         stillAuthorized={privateDraftScope()==contactOwner},
                         onDismiss={showContacts=false},onPick={email->
@@ -4618,46 +4648,14 @@ class MainActivity : FragmentActivity() {
                 var toolsExpanded by remember(contactOwner) { mutableStateOf(false) }
                 HorizontalDivider()
                 TextButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()) {
-                    Text(if(toolsExpanded) "收起发信管理 ▲" else "发信管理 · 额度 / 已提交 / 草稿 ▼")
+                    Text(if(toolsExpanded) "收起发信额度 ▲" else "发信额度 ▼")
                 }
                 if(toolsExpanded) {
-                if(contactOwner!=null) {
-                    OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.fillMaxWidth()){Text("已提交邮件 · 本机记录")}
-                    if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
-                        stillAuthorized={privateDraftScope()==contactOwner},onDismiss={showSent=false},
-                        onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
-                }
                 if(contactOwner!=null) {
                     PrivateQuotaCard(owner=contactOwner, refreshKey=privateMailRequestId,
                         client=privateMailClient, stillAuthorized={privateDraftScope()==contactOwner},
                         sendBusy=privateMailBusy)
                 }
-                Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),
-                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                            Text("本地加密草稿",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
-                            TextButton(enabled=!privateMailBusy,onClick={draftExpanded=!draftExpanded}) { Text(if(draftExpanded)"收起" else "管理") }
-                        }
-                        if(draftExpanded) {
-                        Text("一位已核验管理员一个文字草稿；不保存附件或授权凭据。提交前移除本地草稿，避免不确定发送结果后重复发送。",
-                            style=MaterialTheme.typography.bodySmall)
-                        if(privateDraftScope()==null) {
-                            OutlinedButton(enabled=!privateMailBusy,onClick={
-                                if(adminAuthenticated) connectPrivateMail() else openSection(MailSection.ADMIN)
-                            }) { Text("核验草稿身份") }
-                        } else {
-                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="save"},modifier=Modifier.weight(1f)) { Text("保存") }
-                                OutlinedButton(enabled=!privateMailBusy && !privateDraftAttempted,
-                                    onClick={privateDraftConfirm="load"},modifier=Modifier.weight(1f)) { Text("恢复") }
-                                TextButton(enabled=!privateMailBusy,
-                                    onClick={privateDraftConfirm="delete"}) { Text("删除") }
-                            }
-                        }
-                        }
-                    }
                 }
                 if(privateDraftConfirm.isNotEmpty()) AlertDialog(
                     onDismissRequest={privateDraftConfirm=""},
@@ -4673,7 +4671,6 @@ class MainActivity : FragmentActivity() {
                         privateDraftAction(action)
                     }) { Text("确认") }},
                     dismissButton={TextButton(onClick={privateDraftConfirm=""}) { Text("取消") }})
-                }
                 Text("仅成功提交给发信服务才会显示已接受；最终送达仍以邮件服务商状态为准。",
                     style=MaterialTheme.typography.bodySmall)
             }
@@ -6990,6 +6987,7 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun NativeAdminContent() {
         if(showAdminVerificationCenter && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN) {
             val epoch=androidx.compose.runtime.remember { nativeAdminClient.requestEpoch() }
@@ -7563,6 +7561,9 @@ class MainActivity : FragmentActivity() {
                             else -> "服务器确认该邮箱目前没有可显示邮件。"
                         },modifier=Modifier.padding(20.dp))
                     }
+                    PullToRefreshBox(isRefreshing=adminInboxLoading,onRefresh={
+                        if(unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&!adminBusy&&!adminInboxLoading&&!selectionActive)openNativeAdminMailbox(selected)
+                    },modifier=Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         modifier=Modifier.fillMaxSize(),
                         contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),
@@ -7581,6 +7582,7 @@ class MainActivity : FragmentActivity() {
                                 manualLabel=if(item.categoryOverride.isNotBlank())"人工分类："+AdminNativeModels.categories[item.categoryOverride].orEmpty() else "",
                                 avatar={MailAvatar(item.sender,38)})
                         }
+                    }
                     }
                 }
             } else {
@@ -7637,7 +7639,10 @@ class MainActivity : FragmentActivity() {
                 if (boxes.isEmpty() && !adminBusy) Text(
                     "暂无管理员邮箱，或尚未获得列表权限。",
                     modifier=Modifier.padding(20.dp))
-                LazyColumn(modifier=Modifier.weight(1f)) {
+                PullToRefreshBox(isRefreshing=adminMailboxListLoading||adminBusy,onRefresh={
+                    if(unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&!adminBusy&&!adminMailboxListLoading)refreshNativeAdmin()
+                },modifier=Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(modifier=Modifier.fillMaxSize()) {
                     items(boxes.distinctBy { it.privateMailbox to it.id },key={"${if(it.privateMailbox) "p" else "o"}:${it.id}"}) { box ->
                         val isActive=box.status=="active" &&
                             (box.privateMailbox || box.expiresAt>System.currentTimeMillis())
@@ -7667,6 +7672,7 @@ class MainActivity : FragmentActivity() {
                         }
                         HorizontalDivider()
                     }
+                }
                 }
 
             }
