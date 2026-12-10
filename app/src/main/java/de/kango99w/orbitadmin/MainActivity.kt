@@ -337,7 +337,7 @@ class MainActivity : FragmentActivity() {
                 val signed=repiApi.signedIn()
                 repiApiUi=RepiApiUi(true,signed,false,
                     if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null)
+                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
@@ -362,6 +362,22 @@ class MainActivity : FragmentActivity() {
     private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
     private fun repiSecResearch()=repiNetwork({sessionEpoch->repiApi.secResearch(sessionEpoch)},"SEC 公告快照已返回",true)
     private fun repiCpuResults()=repiNetwork({sessionEpoch->repiApi.cpuResults(sessionEpoch)},"主机训练结果已返回",true)
+    private fun repiAuto(enabled:Boolean?){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在同步自动研究设置…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuAuto(enabled,sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val value=result.getOrNull()
+                repiApiUi=if(!signed)RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,automation=value,message=if(value==null)"未确认自动研究状态，请重新查询" else "已获取主机自动研究状态")
+            }
+        }
+    }
     private fun repiJob(mode:String?,cancelId:String?,costs:RepiSimulationCosts?){
         if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
         // Explicit dialog-confirmed submissions may occur before activity focus returns.
@@ -377,7 +393,7 @@ class MainActivity : FragmentActivity() {
                 val signed=repiApi.signedIn()
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
-                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,dataset=if(signed)repiApiUi.dataset else null,
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,
                     message=if(value!=null)"主机已返回任务状态" else "未确认任务状态：$reason；请查询状态，勿重复提交。")
             }
         }
@@ -408,7 +424,7 @@ class MainActivity : FragmentActivity() {
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
                 val signed=repiApi.signedIn();val d=result.getOrNull()
-                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,dataset=if(signed)d else null,
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,dataset=if(signed)d else null,automation=if(signed)repiApiUi.automation else null,
                     job=if(signed)repiApiUi.job else null,jobHistory=if(signed)repiApiUi.jobHistory else null,
                     message=if(d!=null)"数据集已校验；请单独确认训练" else "上传未确认：检查文件格式、大小及会话；未启动训练")
             }
@@ -434,7 +450,7 @@ class MainActivity : FragmentActivity() {
                 val history=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)repiApiUi.job else null,
-                    jobHistory=if(signed)history else null,dataset=if(signed)repiApiUi.dataset else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
+                    jobHistory=if(signed)history else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
             }
         }
     }
@@ -1511,7 +1527,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.

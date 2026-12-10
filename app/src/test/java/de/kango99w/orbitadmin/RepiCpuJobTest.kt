@@ -30,4 +30,10 @@ class RepiCpuJobTest{
         assertTrue(runCatching{RepiSimulationCosts.parse(c.json().put("fee_bps",true))}.isFailure)
         assertTrue(runCatching{RepiSimulationCosts(1001,0,0)}.isFailure)
     }
+    @Test fun automaticResearchStatus(){
+        val j=JSONObject().put("execution","DISABLED").put("available",true).put("enabled",true).put("interval_seconds",86400).put("last_started_at",JSONObject.NULL).put("costs",RepiSimulationCosts().json())
+        assertTrue(RepiAutoStatus.parse(j).enabled)
+        j.put("available",false)
+        assertTrue(runCatching{RepiAutoStatus.parse(j)}.isFailure)
+    }
 }

@@ -17,13 +17,14 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
     var slip by remember{mutableStateOf("10")}
     var minimum by remember{mutableStateOf("100")}
     var confirmUpload by remember{mutableStateOf(false)}
+    var confirmAuto by remember{mutableStateOf(false)}
     var autoRefresh by remember{mutableStateOf(true)}
     var historyExpanded by remember{mutableStateOf(false)}
     val busy=state.busy||vaultBusy
@@ -68,12 +69,30 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         }else{
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
+            val automation=state.automation
+            Text("自动历史研究",style=MaterialTheme.typography.titleMedium)
+            Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，每24小时最多一次";else->"已暂停"})
+            automation?.let{
+                Text(it.costs.display(),style=MaterialTheme.typography.bodySmall)
+                it.lastStartedAt?.let{at->Text("上次自动任务："+java.time.Instant.ofEpochSecond(at),style=MaterialTheme.typography.bodySmall)}
+            }
+            OutlinedButton(enabled=!busy,onClick={onAuto(null)},modifier=Modifier.fillMaxWidth()){Text("查询自动研究状态")}
+            if(automation?.available==true){
+                Button(enabled=!busy,onClick={if(automation.enabled)onAuto(false) else confirmAuto=true},modifier=Modifier.fillMaxWidth()){
+                    Text(if(automation.enabled)"暂停自动研究" else "开启自动研究")
+                }
+            }
+            if(confirmAuto)AlertDialog(onDismissRequest={confirmAuto=false},title={Text("确认开启主机自动研究？")},
+                text={Text("主机每24小时最多训练一个未研究的数据集，使用显示的固定模拟成本。退出APP后仍可执行。不会自动抓取行情、交易或切换策略。暂停只阻止未来任务。")},
+                confirmButton={TextButton(enabled=!busy,onClick={confirmAuto=false;onAuto(true)}){Text("开启")}},
+                dismissButton={TextButton(onClick={confirmAuto=false}){Text("取消")}})
+            HorizontalDivider()
             OutlinedButton(enabled=!busy,onClick={confirmUpload=true},modifier=Modifier.fillMaxWidth()){Text("导入历史数据集到主机")}
             state.dataset?.let{d->
                 Text("已确认：NVDAXUSDT · ${d.bars} 根 · ${d.period/60}分钟")
                 Text("来源未独立验证 · SHA-256 "+d.id.take(16),style=MaterialTheme.typography.bodySmall)
             }
-            if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，不自动开始训练，不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
+            if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，若已开启自动研究，后续可能由主机调度训练。不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
             Text("仅固定研究任务；使用已确认上传的数据集或管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                 Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
