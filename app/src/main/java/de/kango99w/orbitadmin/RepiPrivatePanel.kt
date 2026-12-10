@@ -22,6 +22,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     var trustConfirm by remember{mutableStateOf(false)}
     var forgetConfirm by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
+    var fullLogin by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
     var slip by remember{mutableStateOf("10")}
@@ -91,11 +92,13 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
         }else if(!state.signedIn||reauth){
             if(reauth&&state.signedIn)Text("重新完整认证 · 保留现有普通会话直至提交",style=MaterialTheme.typography.titleMedium)
-            if(!state.signedIn&&trustExpiry!=null){
+            if(!state.signedIn&&trustExpiry!=null&&trustExpiry>java.time.Instant.now().epochSecond){
                 Button(enabled=!busy,onClick=onTrustedLogin,modifier=Modifier.fillMaxWidth()){Text("使用可信设备登录")}
                 Text("本机登记到期："+java.time.Instant.ofEpochSecond(trustExpiry).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
-                TextButton(enabled=!busy,onClick={forgetConfirm=true}){Text("清除本机设备凭据")}
+                TextButton(enabled=!busy,onClick={fullLogin=!fullLogin}){Text(if(fullLogin)"收起密码登录" else "改用密码与动态码")}
+                if(fullLogin)TextButton(enabled=!busy,onClick={forgetConfirm=true}){Text("清除本机设备凭据")}
             }
+            if(reauth||trustExpiry==null||trustExpiry<=java.time.Instant.now().epochSecond||fullLogin){
             if(!state.signedIn)OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
             OutlinedTextField(value=password,onValueChange={onPassword(it.take(1024))},label={Text("REPI 独立密码")},
                 singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
@@ -110,6 +113,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Button(enabled=!busy&&password.isNotBlank()&&totp.length==6,onClick={
                 onLogin(password,totp,savePassword);onPassword("");totp="";savePassword=false;reauth=false
             }){Text(if(reauth)"重新验证" else "登录并检查额度")}
+            }
             if(reauth&&state.signedIn)TextButton(enabled=!busy,onClick={reauth=false;onPassword("");totp="";savePassword=false}){Text("取消重新验证")}
         }else{
             val job=state.job
