@@ -6628,6 +6628,7 @@ class MainActivity : FragmentActivity() {
             .padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             var passwordFallback by remember { mutableStateOf(false) }
             var confirmPasskey by remember { mutableStateOf(false) }
+            var passkeyHelpExpanded by remember(adminUsername){mutableStateOf(false)}
             Text("仅影响新用户注册；已有账号不受影响。",
                 style=MaterialTheme.typography.bodySmall)
             val policy=adminRegPolicy
@@ -6707,6 +6708,8 @@ class MainActivity : FragmentActivity() {
                 text={Text("仅影响新用户。接下来使用系统通行密钥验证本次修改。")},
                 confirmButton={TextButton(onClick={confirmPasskey=false;submitAdminRegistrationControl(true)}){Text("继续验证")}},
                 dismissButton={TextButton(onClick={confirmPasskey=false}){Text("取消")}})
+            TextButton(onClick={passkeyHelpExpanded=!passkeyHelpExpanded}){Text(if(passkeyHelpExpanded)"收起兼容方式" else "通行密钥兼容方式 ▾")}
+            if(passkeyHelpExpanded){
             TextButton(enabled=!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
                 openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=admin-registration-panel")
             }){Text("在系统浏览器使用通行密钥授权")}
@@ -6717,6 +6720,7 @@ class MainActivity : FragmentActivity() {
                     TextButton(enabled=!adminBusy&&!adminPasskeyProbeBusy,onClick={probeNativeAdminPasskeys(force=true)}){Text("重新核验")}
                     TextButton(enabled=!adminBusy&&!adminPasskeyBusy,onClick={openAdminNativePane("security")}){Text("管理通行密钥")}
                 }
+            }
             }
             TextButton(enabled=!adminBusy,onClick={passwordFallback=!passwordFallback;if(!passwordFallback){adminRegPassword="";adminRegTotp=""}}){Text(if(passwordFallback)"收起密码和 2FA" else "使用密码和 2FA ▾")}
             if(passwordFallback){
@@ -6765,43 +6769,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
             HorizontalDivider()
-            if(adminPane=="security") {
-                Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
-                    shape=RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text("Orbit Hub 通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
-                        Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
-                        Text(adminPasskeyEnrollmentNotice,style=MaterialTheme.typography.labelMedium)
-                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
-                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
-                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy,
-                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=orbit-passkey-panel")}) {
-                            Text("在系统浏览器管理 Orbit Hub 通行密钥")
-                        }
-                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&!adminSystemCredentialBusy,
-                            onClick=::openAdminCredentialProviderSettings){Text("打开系统凭证提供方设置")}
-                        Text("服务器登记数量不是本机凭证可用性。网页与原生可使用不同通行密钥。",
-                            style=MaterialTheme.typography.labelSmall)
-                        Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
-                            style=MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-            if(adminPane=="security") {
-                OutlinedButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
-                    onClick={adminPasskeyReauthAction="register"},
-                    modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp)) {
-                    Text(if(adminPasskeyBusy)"正在登记通行密钥…" else
-                        "为管理员账号创建通行密钥")
-                }
-                TextButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated&&!adminPasskeyProbeBusy&&!adminSystemCredentialBusy,
-                    onClick={adminPasskeyReauthAction="revoke"}) { Text("撤销全部通行密钥") }
-                if(adminPasskeyCapability?.registration!=true)
-                    Text("登记暂不可用：请重新核验原始签名与服务器能力；密码和 2FA 保持可用。",modifier=Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.bodySmall)
-                if(adminPasskeyNotice.isNotBlank())
-                    Text(adminPasskeyNotice,modifier=Modifier.padding(14.dp),
-                        style=MaterialTheme.typography.bodySmall)
-            }
             if(adminPane=="security" && adminPasskeyReauthAction.isNotBlank())
                 NativePasskeyReauthDialog()
             when (adminPane) {
@@ -6956,14 +6923,59 @@ class MainActivity : FragmentActivity() {
                     val state = adminSecurityState
                     Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("管理员安全状态",style=MaterialTheme.typography.titleLarge)
+                        Text("管理员安全状态",style=MaterialTheme.typography.titleMedium)
+            var passkeyExpanded by remember(adminUsername){mutableStateOf(false)}
+            Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text("通行密钥 · Passkey",style=MaterialTheme.typography.titleMedium)
+                    Text(adminPasskeyAvailability,style=MaterialTheme.typography.bodySmall)
+                    Text(adminPasskeyEnrollmentNotice,style=MaterialTheme.typography.labelMedium)
+                    TextButton(onClick={passkeyExpanded=!passkeyExpanded}){Text(if(passkeyExpanded)"收起通行密钥管理" else "管理通行密钥 ▾")}
+                }
+            }
+            if(passkeyExpanded) {
+                Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
+                    shape=RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        TextButton(enabled=!adminPasskeyProbeBusy&&!adminPasskeyBusy,
+                            onClick={probeNativeAdminPasskeys(force=true)}) { Text("重新核验") }
+                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy,
+                            onClick={openAdvancedAdminWebsite("https://inbox.kango99w.de/admin/#admin-screen=orbit-passkey-panel")}) {
+                            Text("在系统浏览器管理 Orbit Hub 通行密钥")
+                        }
+                        TextButton(enabled=!adminPasskeyBusy&&!adminBusy&&!adminSystemCredentialBusy,
+                            onClick=::openAdminCredentialProviderSettings){Text("打开系统凭证提供方设置")}
+                        Text("服务器登记数量不是本机凭证可用性。网页与原生可使用不同通行密钥。",
+                            style=MaterialTheme.typography.labelSmall)
+                        Text("浏览器与原生管理员会话相互独立；浏览器登录不会自动授权此应用。",
+                            style=MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            if(passkeyExpanded) {
+                OutlinedButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated,
+                    onClick={adminPasskeyReauthAction="register"},
+                    modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp)) {
+                    Text(if(adminPasskeyBusy)"正在登记通行密钥…" else
+                        "为管理员账号创建通行密钥")
+                }
+                TextButton(enabled=adminPasskeyCapability?.registration==true&&!adminPasskeyBusy&&!adminBusy&&adminAuthenticated&&!adminPasskeyProbeBusy&&!adminSystemCredentialBusy,
+                    onClick={adminPasskeyReauthAction="revoke"}) { Text("撤销全部通行密钥") }
+                if(adminPasskeyCapability?.registration!=true)
+                    Text("登记暂不可用：请重新核验原始签名与服务器能力；密码和 2FA 保持可用。",modifier=Modifier.padding(horizontal=14.dp),style=MaterialTheme.typography.bodySmall)
+                if(adminPasskeyNotice.isNotBlank())
+                    Text(adminPasskeyNotice,modifier=Modifier.padding(14.dp),
+                        style=MaterialTheme.typography.bodySmall)
+            }
                         if (state == null) Text("尚未取得安全中心数据；不会猜测配置。")
                         else {
                             Text("双重验证：" + if (state.totpEnabled) "已启用" else "未启用")
                             Text("剩余恢复码数量：${state.recoveryCodesRemaining}")
                             Text("可信设备数量：${state.trustedDevices.size}",
                                 style=MaterialTheme.typography.titleMedium)
-                            state.trustedDevices.forEach { device ->
+                            var devicesExpanded by remember(adminUsername){mutableStateOf(false)}
+                            TextButton(onClick={devicesExpanded=!devicesExpanded}){Text(if(devicesExpanded)"收起可信设备" else "管理可信设备 ▾")}
+                            if(devicesExpanded) state.trustedDevices.forEach { device ->
                                 Card(modifier=Modifier.fillMaxWidth()) {
                                     Column(modifier=Modifier.padding(12.dp)) {
                                         Text(device.label.ifBlank{"未命名设备"})
@@ -6976,8 +6988,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             }
-                            Text("2FA 重置、恢复码重签、设备撤销属于高风险操作。" +
-                                "需在原生界面加入独立密码/验证码二次确认后才开放，当前不提供误导性快捷按钮。",
+                            Text("2FA 重置与恢复码重签暂未开放原生操作；撤销设备仍需原有独立验证。",
                                 style=MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -6986,8 +6997,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    @Composable
     @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
     private fun NativeAdminContent() {
         if(showAdminVerificationCenter && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN) {
             val epoch=androidx.compose.runtime.remember { nativeAdminClient.requestEpoch() }
@@ -7532,7 +7543,7 @@ class MainActivity : FragmentActivity() {
                                 color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if(!selectionActive&&canSelect&&messages.isNotEmpty())TextButton(onClick={selecting=true}){Text("多选")}
-                        TextButton(enabled=!adminBusy,
+                        TextButton(enabled=!adminBusy&&!adminInboxLoading&&!selectionActive,
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
                         }
