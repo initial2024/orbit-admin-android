@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RepiNativeApiTest {
+    @Test fun compiledOriginIsApprovedOrExplicitlyOffline(){
+        val configured = BuildConfig.REPI_PRIVATE_ORIGIN
+        assertTrue(configured.isEmpty() || configured == "https://repi.kango99w.de")
+        val api = RepiNativeApi(configured)
+        assertEquals(configured.ifEmpty { null }, api.origin)
+        assertFalse(api.signedIn())
+    }
+
     @Test fun onlyCanonicalPrivateHttpsOrigin(){
         assertEquals("https://research.example.com",RepiNativeApi.validateOrigin("https://research.example.com"))
         for(origin in listOf("","http://research.example.com","https://example.workers.dev",
