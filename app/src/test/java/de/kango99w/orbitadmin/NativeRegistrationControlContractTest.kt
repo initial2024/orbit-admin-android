@@ -68,11 +68,21 @@ class NativeRegistrationControlContractTest {
   assertTrue(main.contains("Orbit Hub 通行密钥 / 安全中心"))
   assertTrue(main.contains("Text(\"通行密钥\")"))
   assertTrue(main.contains("Text(\"注册控制\")"))
-  val pane=ui.substringAfter("private fun NativeAdminManagementContent()").substringBefore("when (adminPane) {")
-  assertTrue(pane.contains("Orbit Hub 通行密钥 · Passkey"))
+  // The security controls now live inside the scrollable security branch.
+  // Inspect only this composable, not other screens or login fallbacks.
+  val pane=ui.substringAfter("private fun NativeAdminManagementContent()")
+    .substringBefore("private fun NativeAdminContent()")
+  assertTrue(pane.contains("通行密钥 · Passkey"))
+  assertTrue(pane.contains("管理通行密钥 ▾"))
+  assertTrue(pane.contains("passkeyExpanded=!passkeyExpanded"))
+  assertTrue(pane.contains("if(passkeyExpanded)"))
   assertTrue(pane.contains("adminPasskeyCapability?.registration==true&&!adminPasskeyBusy"))
   assertTrue(pane.contains("登记暂不可用"))
   assertTrue(pane.contains("#admin-screen=orbit-passkey-panel"))
+  assertTrue(pane.contains("adminPasskeyReauthAction=\"register\""))
+  assertTrue(pane.contains("adminPasskeyReauthAction=\"revoke\""))
+  assertTrue(pane.contains("NativePasskeyReauthDialog()"))
+  assertTrue(pane.contains("浏览器登录不会自动授权此应用"))
   assertTrue(ui.contains("if(pane==\"security\"||pane==\"registration\") probeNativeAdminPasskeys(force=true)"))
  }
 

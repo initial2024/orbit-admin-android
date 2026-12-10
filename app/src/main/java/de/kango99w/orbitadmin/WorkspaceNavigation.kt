@@ -20,6 +20,8 @@ object WorkspaceNavigation {
         MailSection.INBOX, MailSection.MAILBOXES, MailSection.TRANSFER,
         MailSection.DECOR, MailSection.SETTINGS
     )
+    // Visible bottom bar only. DECOR remains an authorized ordinary destination via settings.
+    val ordinaryBottomTabs = ordinaryTabs.filterNot { it == MailSection.DECOR }
     val adminTabs = AdminDestinationTab.entries
 
     fun isOrdinaryTab(section: MailSection): Boolean = section in ordinaryTabs

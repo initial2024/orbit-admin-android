@@ -51,6 +51,7 @@ fun NativeMailReadingContent(
     var confirmLink by remember(messageKey) { mutableStateOf<NativeSafeMailLink?>(null) }
     var notice by remember(messageKey) { mutableStateOf("") }
     var readingSize by remember(messageKey) { mutableStateOf(16) }
+    var readingSettingsExpanded by remember(messageKey) { mutableStateOf(false) }
     val locale=java.util.Locale.getDefault()
     fun t(zh:String,hant:String,en:String)=when {
         MailCodeCandidate.isTraditionalChinese(locale)->hant
@@ -61,9 +62,8 @@ fun NativeMailReadingContent(
     val html=htmlBody.take(16000)
     val text=plainText.take(16000).replace("\r\n","\n").replace("\r","\n")
     val truncated=if(formatted && html.isNotBlank()) htmlBody.length>16000 else plainText.length>16000
-    val priorityLink=remember(messageKey,safeLinks,possibleCode) {
-        if(possibleCode.isBlank()) NativeMailLinks.priority(safeLinks) else null
-    }
+    val priorityLink=remember(messageKey,safeLinks){NativeMailLinks.priority(safeLinks)}
+    var allLinksExpanded by remember(messageKey){mutableStateOf(false)}
     // Reuse parsed Spanned formatting across checkbox, notice and link-dialog
     // recompositions; reparsing a large MIME body on every click caused jank.
     val styledBody=remember(messageKey,html,text) {
@@ -82,7 +82,7 @@ fun NativeMailReadingContent(
             ) {
                 Column(modifier=Modifier.padding(14.dp),
                     verticalArrangement=Arrangement.spacedBy(7.dp)) {
-                    Text(t("未识别到验证码 · 候选邮件链接","未辨識到驗證碼 · 候選郵件連結","No code detected · Candidate mail link"),
+                    Text(t("候选验证链接","候選驗證連結","Candidate verification link"),
                         style=MaterialTheme.typography.titleMedium,
                         color=MaterialTheme.colorScheme.onPrimaryContainer)
                     Text(link.label,style=MaterialTheme.typography.bodyMedium)
@@ -99,6 +99,14 @@ fun NativeMailReadingContent(
                 }
             }
         }
+        Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+            verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Text(t("邮件正文","郵件正文","Message"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            TextButton(onClick={readingSettingsExpanded=!readingSettingsExpanded}){
+                Text(if(readingSettingsExpanded)t("收起设置","收起設定","Hide settings") else t("阅读设置","閱讀設定","Reading settings"))
+            }
+        }
+        if(readingSettingsExpanded){
         Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             if(html.isNotBlank()) {
                 OutlinedButton(onClick={formatted=true}) {
@@ -109,10 +117,11 @@ fun NativeMailReadingContent(
                 }
             } else Text(t("纯文本正文","純文字正文","Plain text body"),style=MaterialTheme.typography.labelMedium)
         }
-        Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled=readingSize>14,onClick={readingSize=(readingSize-2).coerceAtLeast(14)}) { Text(t("字号 −","字級 −","A −")) }
             TextButton(onClick={readingSize=16}) { Text("${readingSize}sp") }
             OutlinedButton(enabled=readingSize<22,onClick={readingSize=(readingSize+2).coerceAtMost(22)}) { Text(t("字号 ＋","字級 ＋","A +")) }
+        }
         }
         Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.35f)) {
           Column(modifier=Modifier.padding(14.dp)) {
@@ -150,11 +159,13 @@ fun NativeMailReadingContent(
         if(safeLinks.isEmpty()) {
             Text(t("未找到有效 HTTPS 链接。附件、二维码及未升级服务端的隐藏超链接可能无法识别。","找不到有效 HTTPS 連結。附件、QR 碼及未升級伺服器的隱藏超連結可能無法辨識。","No HTTPS links found. Attachments, QR codes or hidden links may not be detected."),
                 style=MaterialTheme.typography.bodySmall)
-        } else safeLinks.take(12).forEach { link ->
+        } else {
+            TextButton(onClick={allLinksExpanded=!allLinksExpanded}){Text(if(allLinksExpanded)t("收起全部链接","收起全部連結","Hide links") else t("展开全部链接","展開全部連結","Show all links"))}
+            if(allLinksExpanded)safeLinks.take(12).forEach { link ->
             Column(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
                 verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(link.label,style=MaterialTheme.typography.titleSmall)
-                SelectionContainer { Text(link.url,style=MaterialTheme.typography.bodySmall) }
+                Text(t("目标域名：","目標網域：","Destination: ")+link.host,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick={
                         notice = if (SensitiveMailClipboard.copy(context, ClipData.newPlainText("邮件链接", link.url))) t("链接已复制；90 秒后尝试自动清理。","連結已複製；90 秒後嘗試自動清除。","Link copied; automatic clearing is attempted after 90 seconds.") else t("复制失败，请重试。","複製失敗，請重試。","Copy failed. Try again.")
@@ -163,6 +174,7 @@ fun NativeMailReadingContent(
                 }
                 HorizontalDivider()
             }
+        }
         }
         if(notice.isNotBlank()) Text(notice,style=MaterialTheme.typography.bodySmall)
     }

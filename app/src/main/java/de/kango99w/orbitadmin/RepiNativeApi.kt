@@ -16,12 +16,20 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null)
+internal fun RepiApiUi.withOfflineRead(value:RepiOfflineResearchStatus?,reason:String,signed:Boolean,now:Long):RepiApiUi{
+    if(!signed)return RepiApiUi(configured,message="会话已失效，请重新认证")
+    val accepted=value!=null&&(offlineStatus==null||value.observed>=offlineStatus.observed)
+    val failure=if(value!=null)"STALE_RESPONSE" else reason
+    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,message="已读取离线研究回执")
+    else copy(busy=false,offlineError=failure,message=if(failure=="HTTP_404")"主机尚未提供成果接口或快照" else "成果读取失败：$failure")
+}
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** A failed password step-up is not proof that the previously issued session was revoked. */
 internal fun repiUnauthorizedReason(path:String,recent:Boolean):String = when {
     path=="/auth/password" -> "REPI_LOGIN_REJECTED"
+    path.startsWith("/auth/native/") -> "REPI_NATIVE_TRUST_REJECTED"
     recent -> "RECENT_OWNER_VERIFICATION_REQUIRED"
     else -> "AUTH_REQUIRED"
 }
@@ -53,7 +61,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null):Response{
         require(raw==null||(body==null&&path=="/api/cpu-datasets"&&raw.size in 1..384*1024))
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status"))
+        require(path in setOf("/auth/password","/auth/logout","/auth/native/enroll/options","/auth/native/enroll/verify","/auth/native/login/options","/auth/native/login/verify","/auth/native/revoke","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets","/api/cpu-auto","/api/research/campaign","/api/research/history-budget","/api/research/offline-status"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -116,6 +124,43 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val r=call("/auth/password",JSONObject().put("password",password).put("totp",totp),existing,g)
         if(!r.json.optBoolean("ok")||r.session==null)throw RepiApiFailure("AUTH_RESPONSE_INVALID")
         install(g,r.session)
+    }
+    fun enrollTrust(store:RepiTrustedDeviceStore,expected:Long=epoch()):Long {
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        if(store.current()!=null)throw RepiApiFailure("TRUST_ALREADY_REGISTERED")
+        val opts=call("/auth/native/enroll/options",JSONObject(),t,g).json
+        val challenge=RepiTrustChallenge.parse(opts,requireNotNull(origin),"enroll",null)
+        val key=store.prepare()
+        try {
+            val r=call("/auth/native/enroll/verify",JSONObject().put("challenge_id",challenge.id)
+                .put("public_key",key.publicKey).put("signature",store.sign(key.alias,challenge.payload))
+                .put("label","Orbit REPI Android"),t,g).json
+            val id=r.opt("id") as? String?:throw RepiApiFailure("TRUST_RECEIPT_INVALID")
+            val expiry=(r.opt("expires") as? Number)?.toLong()?:throw RepiApiFailure("TRUST_RECEIPT_INVALID")
+            synchronized(this){
+                ticket(g)
+                if(r.opt("ok")!=true||!store.save(key.alias,id,expiry))throw RepiApiFailure("TRUST_RECEIPT_INVALID")
+            }
+            return expiry
+        }catch(e:Exception){store.discard(key.alias);throw e}
+    }
+    fun loginTrusted(store:RepiTrustedDeviceStore,expected:Long=epoch()){
+        val (g,existing)=ticket(expected)
+        if(existing!=null)throw RepiApiFailure("ALREADY_SIGNED_IN")
+        val device=store.current()?:throw RepiApiFailure("TRUST_NOT_REGISTERED")
+        val opts=call("/auth/native/login/options",JSONObject().put("device_id",device.id),null,g).json
+        val ch=RepiTrustChallenge.parse(opts,requireNotNull(origin),"login",device.id)
+        val r=call("/auth/native/login/verify",JSONObject().put("device_id",device.id)
+            .put("challenge_id",ch.id).put("signature",store.sign(device.alias,ch.payload)),null,g)
+        if(r.json.opt("ok")!=true||r.session==null)throw RepiApiFailure("AUTH_RESPONSE_INVALID")
+        install(g,r.session)
+    }
+    fun revokeTrust(store:RepiTrustedDeviceStore,expected:Long=epoch()){
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val device=store.current()?:throw RepiApiFailure("TRUST_NOT_REGISTERED")
+        val r=call("/auth/native/revoke",JSONObject().put("device_id",device.id),t,g)
+        if(r.json.opt("ok")!=true)throw RepiApiFailure("TRUST_REVOKE_UNCONFIRMED")
+        synchronized(this){ticket(g);store.clear()}
     }
     fun quota(expected:Long=epoch()):RepiQuota {
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")

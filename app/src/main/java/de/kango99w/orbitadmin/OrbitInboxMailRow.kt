@@ -1,5 +1,6 @@
 package de.kango99w.orbitadmin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -28,27 +31,26 @@ internal fun OrbitInboxMailRow(
     val shape=RoundedCornerShape(12.dp)
     Surface(
         modifier=Modifier.fillMaxWidth().clip(shape)
-            .combinedClickable(enabled=enabled,role=Role.Button,onClick=onOpen,onLongClick=onLongPress),
+            .combinedClickable(enabled=enabled,role=Role.Button,onClick=onOpen,onLongClick=onLongPress)
+            .semantics { if(unread!=null)stateDescription=if(unread) { if(traditional)"未讀" else "未读" } else { if(traditional)"已讀" else "已读" } },
         shape=shape,
+        border=BorderStroke(1.dp,if(selected)palette.primary else palette.outline.copy(alpha=0.18f)),
         color=if(selected)palette.primaryContainer else if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
             else palette.surface
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=10.dp,vertical=7.dp),
-            horizontalArrangement=Arrangement.spacedBy(11.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=70.dp).padding(horizontal=12.dp,vertical=9.dp),
+            horizontalArrangement=Arrangement.spacedBy(9.dp),
             verticalAlignment=Alignment.CenterVertically) {
             if(selectionMode) Checkbox(checked=selected,onCheckedChange=null) else avatar()
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     Text(sender.ifBlank{if(traditional)"未知寄件者" else "未知发件人"},
                         modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,
                         style=if(unread==true||unread==null)MaterialTheme.typography.titleSmall
                             else MaterialTheme.typography.bodyMedium)
-                    Text(receivedAt,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant,modifier=Modifier.widthIn(max=112.dp))
-                    if(unread==true) Surface(shape=CircleShape,color=palette.primary) {
-                        Text(if(traditional)"未讀" else "未读",Modifier.padding(horizontal=6.dp,vertical=2.dp),
-                            style=MaterialTheme.typography.labelSmall,color=palette.onPrimary)
-                    }
+                    Text(receivedAt,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.onSurfaceVariant,modifier=Modifier.widthIn(max=96.dp))
+                    if(unread==true) Surface(shape=CircleShape,color=palette.primary,modifier=Modifier.size(8.dp)) {}
                 }
                 Text(subject.ifBlank{if(traditional)"（無主旨）" else "（无主题）"},
                     maxLines=2,overflow=TextOverflow.Ellipsis,

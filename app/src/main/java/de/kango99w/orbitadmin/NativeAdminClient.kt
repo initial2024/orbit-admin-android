@@ -77,6 +77,7 @@ class NativeAdminClient(context: Context) {
             "/api/admin/lucky-glyphs/status"
         )
         private val POST_PATHS = setOf(
+            "/api/admin/mail-search",
             "/api/admin/mail-triage",
             "/api/admin/login", "/api/admin/login/totp", "/api/admin/logout",
             "/api/admin/passkeys/authentication/options",

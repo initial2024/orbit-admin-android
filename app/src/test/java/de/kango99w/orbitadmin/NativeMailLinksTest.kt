@@ -104,6 +104,12 @@ class NativeMailLinksTest {
         assertEquals(url,links.single().url)
         assertEquals("確認電子郵件",NativeMailLinks.priority(links)?.label)
     }
+    @Test fun laterVerificationLinkSurvivesListLimit(){
+        val prefix=(1..16).joinToString(" "){ "<a href='https://news.example.com/item/$it'>Article $it</a>" }
+        val raw="https://accounts.example.com/verify?signature=a%2B&z=3&z=1"
+        val result=NativeMailLinks.read(null,"",prefix+"<a href='"+raw.replace("&","&amp;")+"'>確認電子郵件</a>")
+        assertEquals(12,result.size);assertEquals(raw,NativeMailLinks.priority(result)?.url)
+    }
     @Test fun unsubscribeIsNotPromotedToVerification(){
         val item=NativeSafeMailLink("https://mail.example.com/confirm-unsubscribe","mail.example.com","Confirm unsubscribe")
         assertNull(NativeMailLinks.priority(listOf(item)))

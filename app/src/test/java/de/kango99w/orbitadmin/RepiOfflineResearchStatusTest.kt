@@ -21,6 +21,18 @@ class RepiOfflineResearchStatusTest{
         assertTrue(runCatching{read(fixture().put("execution","ENABLED").toString())}.isFailure)
         assertTrue(runCatching{RepiOfflineResearchStatus.readLocal(raw.byteInputStream()){error("CANCELLED")}}.isFailure)
     }
+    @Test fun authenticatedRefreshRetainsLastReceiptOnlyOnTransientFailure(){
+        val snap=RepiOfflineResearchStatus.parse(fixture())
+        val start=RepiApiUi(true,signedIn=true,busy=true)
+        val good=start.withOfflineRead(snap,"",true,1796902332)
+        assertEquals(snap,good.offlineStatus);assertEquals(1796902332L,good.offlineCheckedAt);assertNull(good.offlineError)
+        val failed=good.withOfflineRead(null,"HTTP_404",true,1796902400)
+        assertEquals(snap,failed.offlineStatus);assertEquals(good.offlineCheckedAt,failed.offlineCheckedAt);assertEquals("HTTP_404",failed.offlineError)
+        val old=good.withOfflineRead(snap.copy(observed=snap.observed-1),"",true,1796902400)
+        assertEquals(snap,old.offlineStatus);assertEquals("STALE_RESPONSE",old.offlineError)
+        val cleared=failed.withOfflineRead(null,"AUTH_REQUIRED",false,1796902500)
+        assertNull(cleared.offlineStatus);assertNull(cleared.offlineCheckedAt);assertFalse(cleared.signedIn)
+    }
     @Test fun parseReadOnlyReceipt(){
         val s=RepiOfflineResearchStatus.parse(fixture())
         assertEquals(1,s.completed);assertEquals(18.48,s.items.single().net,0.0)

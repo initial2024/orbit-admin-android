@@ -17,8 +17,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
+    var trustConfirm by remember{mutableStateOf(false)}
+    var forgetConfirm by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
@@ -43,22 +45,52 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             onJob(null,null,null)
         }
     }
+    var refreshResults by remember{mutableStateOf(true)}
+    var firstResultRead by remember(selectedTab,state.signedIn,reauth,foreground,refreshResults){mutableStateOf(true)}
+    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy,state.offlineError){
+        if(state.signedIn&&selectedTab==0&&!reauth&&foreground&&refreshResults&&!busy){
+            kotlinx.coroutines.delay(if(firstResultRead)350L else if(state.offlineError!=null)300_000L else 60_000L)
+            firstResultRead=false
+            onOfflineStatus()
+        }
+    }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
+    if(trustConfirm)AlertDialog(onDismissRequest={trustConfirm=false},title={Text("信任此私人设备7天？")},text={Text("仅近期密码+动态码认证后登记。密钥由本机Android Keystore保存；不保存动态码或会话Cookie。到期不自动延长。")},confirmButton={TextButton(enabled=!busy,onClick={trustConfirm=false;onEnrollTrust()}){Text("确认登记")}},dismissButton={TextButton(onClick={trustConfirm=false}){Text("取消")}})
+    if(forgetConfirm)AlertDialog(onDismissRequest={forgetConfirm=false},title={Text("清除本机设备凭据？")},text={Text("本机将无法使用该密钥；不代表服务器已撤销登记。可在完整认证后管理服务器设备。")},confirmButton={TextButton(onClick={forgetConfirm=false;onForgetTrust()}){Text("清除")}},dismissButton={TextButton(onClick={forgetConfirm=false}){Text("取消")}})
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-        .imePadding().verticalScroll(scroll).padding(12.dp),
-        verticalArrangement=Arrangement.spacedBy(10.dp)){
-        TextButton(onClick=onBack){Text("返回研究面板")}
-        Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
-        Text("行情与受限CPU研究 · 不连接交易账户 · 不自动下单")
-        Text("日常查询与任务直接连接私人主机，不经过 GitHub Actions。",style=MaterialTheme.typography.bodySmall)
+        .imePadding().padding(horizontal=12.dp),
+        verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            TextButton(onClick=onBack){Text("返回")}
+            Column(Modifier.weight(1f)){
+                Text("研究工作台",style=MaterialTheme.typography.titleLarge)
+                Text(if(state.signedIn)"私人会话 · 历史模拟研究" else "独立私人服务 · 登录后查看",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if(state.configured&&state.signedIn&&!reauth){
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf("长期研究","任务管理","行情研究","额度","自动化交易").forEachIndexed{i,label->
+                    FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
+                }
+            }
+            Text("历史模拟研究 · 真实交易禁用",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        HorizontalDivider()
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom=12.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
-        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(!state.configured){
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
         }else if(!state.signedIn||reauth){
             if(reauth&&state.signedIn)Text("重新完整认证 · 保留现有普通会话直至提交",style=MaterialTheme.typography.titleMedium)
+            if(!state.signedIn&&trustExpiry!=null){
+                Button(enabled=!busy,onClick=onTrustedLogin,modifier=Modifier.fillMaxWidth()){Text("使用可信设备登录")}
+                Text("本机登记到期："+java.time.Instant.ofEpochSecond(trustExpiry).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
+                TextButton(enabled=!busy,onClick={forgetConfirm=true}){Text("清除本机设备凭据")}
+            }
             if(!state.signedIn)OutlinedButton(enabled=!busy,onClick=onChooseVault,modifier=Modifier.fillMaxWidth()){Text("从系统密码箱选择 REPI 密码")}
             OutlinedTextField(value=password,onValueChange={onPassword(it.take(1024))},label={Text("REPI 独立密码")},
                 singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),
@@ -76,18 +108,23 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             if(reauth&&state.signedIn)TextButton(enabled=!busy,onClick={reauth=false;onPassword("");totp="";savePassword=false}){Text("取消重新验证")}
         }else{
             val job=state.job
-            Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("长期研究","任务管理","行情研究","额度","自动化交易").forEachIndexed{i,label->
-                    FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
-                }
+            if(selectedTab==3){
+                if(trustExpiry==null)TextButton(enabled=!busy,onClick={trustConfirm=true}){Text("信任此私人设备 · 7天")}
+                else TextButton(enabled=!busy,onClick=onRevokeTrust){Text("撤销本机可信设备（需近期完整认证）")}
             }
             if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")||state.message.contains("REPI_LOGIN_REJECTED")){
                 Text("敏感操作需要近期完整认证；普通研究会话仍需服务器核验。",style=MaterialTheme.typography.bodySmall)
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
-                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text("自动同步成果",style=MaterialTheme.typography.titleSmall)
+                        Text("仅前台 · 正常60秒 / 失败5分钟",style=MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(checked=refreshResults,onCheckedChange={refreshResults=it})
+                }
+                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiCampaignPanel(state.campaign,busy,onCampaign)
             }
             if(selectedTab==1){
@@ -248,6 +285,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新完整认证")}
                 TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
             }
+        }
         }
     }
 }

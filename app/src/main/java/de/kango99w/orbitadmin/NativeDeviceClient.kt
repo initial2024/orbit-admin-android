@@ -247,6 +247,11 @@ class NativeDeviceClient(context: Context) {
         return signedJsonMutation("/api/account/native-device/push/$action",payload)
     }
 
+    fun searchMail(query:String,expectedDevice:String?):Response {
+        if(expectedDevice==null||query.trim().length !in 2..100)return Response(400,null,"NATIVE_SEARCH_INPUT")
+        return signedJsonMutation("/api/account/native-device/mail-search",JSONObject().put("query",query.trim()),expectedDevice)
+    }
+
     fun createTransfer(payload:JSONObject):Response =
         signedJsonMutation("/api/account/native-device/transfers/create",payload)
 
@@ -270,7 +275,7 @@ class NativeDeviceClient(context: Context) {
     private fun signedJsonMutation(path:String,payload:JSONObject,expectedDevice:String?=null):Response {
         check(Looper.myLooper()!=Looper.getMainLooper())
         if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
-            "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete","/api/account/native-device/mail/delete"))return Response(400,null,"NATIVE_PATH_INVALID")
+            "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete","/api/account/native-device/mail/delete","/api/account/native-device/mail-search"))return Response(400,null,"NATIVE_PATH_INVALID")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
         if(expectedDevice!=null&&id!=expectedDevice)return Response(401,null,"NATIVE_DEVICE_CHANGED")
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
@@ -304,7 +309,7 @@ class NativeDeviceClient(context: Context) {
             val stream = if (code in 200..299) connection.inputStream
                          else connection.errorStream
             val result = stream?.use { input ->
-                val limit = 8192
+                val limit = if(path=="/api/account/native-device/mail-search"&&code==200)256_000 else 8192
                 val buffer = ByteArray(limit + 1)
                 var count = 0
                 while (count < buffer.size) {
@@ -317,7 +322,7 @@ class NativeDeviceClient(context: Context) {
             }
             Response(code, result, if (code in 200..299) null else result?.optString("error", "HTTP_$code"))
         } catch (_: Exception) {
-            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else if(path.endsWith("/mail/delete")) "NATIVE_MAIL_DELETE_UNCONFIRMED" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
+            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else if(path.endsWith("/mail/delete")) "NATIVE_MAIL_DELETE_UNCONFIRMED" else if(path.endsWith("/mail-search")) "NATIVE_SEARCH_NETWORK_UNAVAILABLE" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
             bytes.fill(0)
             connection?.disconnect()

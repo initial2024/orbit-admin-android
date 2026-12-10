@@ -9,13 +9,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable internal fun NativeMailDeleteConfirm(
-    enabled:Boolean,label:String,mailbox:Boolean,onConfirm:(String,String)->Unit
+    enabled:Boolean,label:String,mailbox:Boolean,compact:Boolean=false,onConfirm:(String,String)->Unit
 ) {
     var open by remember(label,enabled){mutableStateOf(false)}
     var password by remember(label,enabled){mutableStateOf("")}
     var totp by remember(label,enabled){mutableStateOf("")}
     fun dismiss(){open=false;password="";totp=""}
-    TextButton(enabled=enabled,onClick={open=true}){Text(if(mailbox)"删除邮箱" else "删除邮件",color=MaterialTheme.colorScheme.error)}
+    TextButton(enabled=enabled,onClick={open=true}){Text(if(compact)"删除" else if(mailbox)"删除邮箱" else "删除邮件",color=MaterialTheme.colorScheme.error)}
     if(open&&enabled)AlertDialog(onDismissRequest={dismiss()},title={Text(if(mailbox)"永久删除邮箱？" else "永久删除邮件？")},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(label)
