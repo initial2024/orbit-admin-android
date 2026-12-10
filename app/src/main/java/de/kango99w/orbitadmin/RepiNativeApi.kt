@@ -16,7 +16,7 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null)
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** Fixed first-party HTTPS origin, in-memory independent session; no browser cookies, redirects,
@@ -43,14 +43,16 @@ internal class RepiNativeApi(configuredOrigin:String) {
     }
     @Synchronized private fun reject(expected:Long){if(generation==expected){generation++;cookie=null}}
     private data class Response(val json:JSONObject,val session:String?)
-    private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read"))
+    private fun call(path:String,body:JSONObject?,token:String?,expected:Long,raw:ByteArray?=null):Response{
+        require(raw==null||(body==null&&path=="/api/cpu-datasets"&&raw.size in 1..384*1024))
+        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read","/api/cpu-datasets"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
             .header("Cache-Control","no-store")
         if(token!=null)req.header("Cookie","__Host-repi_session=$token")
-        if(body!=null)req.header("Origin",endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
+        if(raw!=null)req.header("Origin",endpoint).post(raw.toRequestBody("application/json".toMediaType()))
+        else if(body!=null)req.header("Origin",endpoint).post(body.toString().toRequestBody("application/json".toMediaType()))
         else req.get()
         val networkCall=client.newCall(req.build())
         register(expected,networkCall)
@@ -141,7 +143,8 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val r=call("/api/cpu-results",null,t,g)
         return RepiCpuResultParser.parse(r.json) to null
     }
-    fun cpuJob(mode:String?=null,cancelId:String?=null,expected:Long=epoch()):RepiCpuJob{
+    fun cpuJob(mode:String?=null,cancelId:String?=null,expected:Long=epoch(),datasetId:String?=null):RepiCpuJob{
+        require(datasetId==null||(mode=="HISTORY"&&datasetId.matches(Regex("[a-f0-9]{64}"))))
         require(mode==null||mode in setOf("SMOKE","HISTORY"))
         require(cancelId==null||cancelId.matches(Regex("[a-f0-9]{32}")))
         require(mode==null||cancelId==null)
@@ -151,8 +154,15 @@ internal class RepiNativeApi(configuredOrigin:String) {
             mode!=null->JSONObject().put("id",java.util.UUID.randomUUID().toString().replace("-","")).put("mode",mode)
             else->null
         }
+        if(datasetId!=null)requireNotNull(payload).put("dataset_id",datasetId)
         val path=if(cancelId!=null)"/api/cpu-jobs/cancel" else "/api/cpu-jobs"
         return RepiCpuJob.parse(call(path,payload,t,g).json)
+    }
+    fun uploadDataset(raw:ByteArray,expected:Long=epoch()):RepiDatasetReceipt{
+        require(raw.size in 1..384*1024)
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){String.format(java.util.Locale.ROOT,"%02x",it.toInt() and 255)}
+        return RepiDatasetReceipt.parse(call("/api/cpu-datasets",null,t,g,raw).json,digest)
     }
     fun cpuJobHistory(expected:Long=epoch()):List<RepiCpuJobSummary>{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")

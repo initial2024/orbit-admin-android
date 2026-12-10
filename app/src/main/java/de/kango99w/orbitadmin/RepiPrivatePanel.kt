@@ -17,9 +17,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
+    var confirmUpload by remember{mutableStateOf(false)}
     var autoRefresh by remember{mutableStateOf(true)}
     var historyExpanded by remember{mutableStateOf(false)}
     val busy=state.busy||vaultBusy
@@ -64,6 +65,12 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         }else{
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
+            OutlinedButton(enabled=!busy,onClick={confirmUpload=true},modifier=Modifier.fillMaxWidth()){Text("导入历史数据集到主机")}
+            state.dataset?.let{d->
+                Text("已确认：NVDAXUSDT · ${d.bars} 根 · ${d.period/60}分钟")
+                Text("来源未独立验证 · SHA-256 "+d.id.take(16),style=MaterialTheme.typography.bodySmall)
+            }
+            if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，不自动开始训练，不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
             Text("仅固定研究任务；历史训练使用管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                 Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
@@ -99,7 +106,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 }
             }
             pendingJob?.let{mode->
-                AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},text={Text(if(mode=="SMOKE")"使用合成数据执行有限CPU验收。" else "使用服务器已配置历史数据，按固定成本假设模拟训练；不自动交易。")},confirmButton={TextButton(enabled=!busy,onClick={pendingJob=null;onJob(mode,null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
+                AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},text={Text(if(mode=="SMOKE")"使用合成数据执行有限CPU验收。" else (if(state.dataset!=null)"使用刚确认的上传数据集" else "使用服务器已配置历史数据")+"，按固定成本假设模拟训练；不自动交易。")},confirmButton={TextButton(enabled=!busy,onClick={pendingJob=null;onJob(mode,null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
             }
             HorizontalDivider()
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")

@@ -337,7 +337,7 @@ class MainActivity : FragmentActivity() {
                 val signed=repiApi.signedIn()
                 repiApiUi=RepiApiUi(true,signed,false,
                     if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null)
+                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
@@ -368,18 +368,58 @@ class MainActivity : FragmentActivity() {
         if(mode==null&&cancelId==null&&!hasWindowFocus())return
         val epoch=++repiNetworkGeneration
         val sessionEpoch=repiApi.epoch()
+        val datasetId=if(mode=="HISTORY")repiApiUi.dataset?.id else null
         repiApiUi=repiApiUi.copy(busy=true,message="正在与主机同步任务…")
         repiNetworkIo.execute{
-            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch)}
+            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch,datasetId)}
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
                 val signed=repiApi.signedIn()
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
-                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,dataset=if(signed)repiApiUi.dataset else null,
                     message=if(value!=null)"主机已返回任务状态" else "未确认任务状态：$reason；请查询状态，勿重复提交。")
             }
         }
+    }
+    private val repiDatasetPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+        if(!safe||!unlocked||!showRepi||!repiPrivatePanel){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||!repiApi.signedIn())return@registerForActivityResult
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,dataset=null,message="正在校验并上传所选数据集…")
+        repiNetworkIo.execute{
+            val result=runCatching{
+                val out=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(repiApi.epoch()==sessionEpoch)
+                        val n=input.read(buf);if(n<0)break
+                        require(out.size()+n<=384*1024);out.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                val raw=out.toByteArray()
+                try{repiApi.uploadDataset(raw,sessionEpoch)}finally{raw.fill(0)}
+            }
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn();val d=result.getOrNull()
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,dataset=if(signed)d else null,
+                    job=if(signed)repiApiUi.job else null,jobHistory=if(signed)repiApiUi.jobHistory else null,
+                    message=if(d!=null)"数据集已校验；请单独确认训练" else "上传未确认：检查文件格式、大小及会话；未启动训练")
+            }
+        }
+    }
+    private fun repiUploadDataset(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiDatasetPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiApiUi=repiApiUi.copy(message="无法打开文件选择器");updateRepiCapture()}
     }
     private fun repiJobHistory(){
         if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
@@ -394,7 +434,7 @@ class MainActivity : FragmentActivity() {
                 val history=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)repiApiUi.job else null,
-                    jobHistory=if(signed)history else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
+                    jobHistory=if(signed)history else null,dataset=if(signed)repiApiUi.dataset else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
             }
         }
     }
@@ -1471,7 +1511,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
