@@ -358,7 +358,7 @@ class MainActivity : FragmentActivity() {
     private fun repiLogin(password:String,totp:String,save:Boolean){
         repiPasswordInput=""
         repiImportedOffline=null
-        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null)
+        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null,costStress=null)
         repiNetwork({sessionEpoch->
             repiApi.login(password,totp,sessionEpoch)
             null to repiApi.quota(sessionEpoch)
@@ -418,6 +418,24 @@ class MainActivity : FragmentActivity() {
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 if(!repiApi.signedIn()||sessionEpoch!=repiApi.epoch())repiImportedOffline=null
                 repiApiUi=repiApiUi.withOfflineRead(value,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
+            }
+        }
+    }
+    private fun repiStressStatus(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        val baseline=repiApiUi.offlineStatus?:return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取成本压力回执…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.stressStatus(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()?.takeIf{it.matches(baseline)}
+                val signed=repiApi.signedIn()&&sessionEpoch==repiApi.epoch()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"BASELINE_OR_RESPONSE_MISMATCH"
+                repiApiUi=if(!signed)RepiApiUi(true,message="会话已失效，请重新认证")
+                    else repiApiUi.copy(busy=false,costStress=value,message=if(value!=null)"已读取成本压力回执" else "压力回执未确认：$reason")
             }
         }
     }
@@ -1644,7 +1662,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
