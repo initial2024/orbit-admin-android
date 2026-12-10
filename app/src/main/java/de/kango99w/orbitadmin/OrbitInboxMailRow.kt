@@ -1,5 +1,6 @@
 package de.kango99w.orbitadmin
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
@@ -25,15 +26,16 @@ internal fun OrbitInboxMailRow(
 ) {
     val palette=MaterialTheme.colorScheme
     val traditional=MailCodeCandidate.isTraditionalChinese()
-    val shape=RoundedCornerShape(12.dp)
+    val shape=RoundedCornerShape(18.dp)
     Surface(
         modifier=Modifier.fillMaxWidth().clip(shape)
             .combinedClickable(enabled=enabled,role=Role.Button,onClick=onOpen,onLongClick=onLongPress),
         shape=shape,
+        border=BorderStroke(1.dp,if(selected)palette.primary else palette.outline.copy(alpha=0.18f)),
         color=if(selected)palette.primaryContainer else if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
             else palette.surface
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=10.dp,vertical=7.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=82.dp).padding(horizontal=14.dp,vertical=12.dp),
             horizontalArrangement=Arrangement.spacedBy(11.dp),
             verticalAlignment=Alignment.CenterVertically) {
             if(selectionMode) Checkbox(checked=selected,onCheckedChange=null) else avatar()

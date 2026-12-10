@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean){
     var savePassword by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
@@ -43,15 +43,29 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             onJob(null,null,null)
         }
     }
+    var refreshResults by remember{mutableStateOf(true)}
+    var firstResultRead by remember(selectedTab,state.signedIn,reauth,foreground,refreshResults){mutableStateOf(true)}
+    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy){
+        if(state.signedIn&&selectedTab==0&&!reauth&&foreground&&refreshResults&&!busy){
+            kotlinx.coroutines.delay(if(firstResultRead)350L else 60_000L)
+            firstResultRead=false
+            onOfflineStatus()
+        }
+    }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         .imePadding().verticalScroll(scroll).padding(12.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("返回研究面板")}
-        Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
-        Text("行情与受限CPU研究 · 不连接交易账户 · 不自动下单")
-        Text("日常查询与任务直接连接私人主机，不经过 GitHub Actions。",style=MaterialTheme.typography.bodySmall)
+        Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.fillMaxWidth()){
+            Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text("REPI / RESEARCH",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("研究工作台",style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(if(state.signedIn)"私人会话已认证 · 只读成果同步" else "独立私人服务 · 登录后查看",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("历史模拟研究 / 真实交易禁用",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
         if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -87,7 +101,14 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
-                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text("自动同步成果",style=MaterialTheme.typography.titleSmall)
+                        Text("仅前台研究页 · 每60秒查询",style=MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(checked=refreshResults,onCheckedChange={refreshResults=it})
+                }
+                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiCampaignPanel(state.campaign,busy,onCampaign)
             }
             if(selectedTab==1){

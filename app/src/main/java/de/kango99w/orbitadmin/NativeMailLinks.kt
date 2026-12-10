@@ -111,13 +111,13 @@ object NativeMailLinks {
         val result = LinkedHashMap<String,NativeSafeMailLink>()
         fun add(candidate: String, label: String = "") {
             val safe = approved(candidate) ?: return
-            if (result.size >= 12 && safe.url !in result) return
+            if (result.size >= 96 && safe.url !in result) return
             val display = label.trim().replace(Regex("""\s+""")," ").take(120)
             val existing=result[safe.url]
             if(existing==null||(existing.label==existing.host&&display.isNotBlank()))
                 result[safe.url]=safe.copy(label=display.ifBlank{safe.host})
         }
-        if (value != null) for (i in 0 until minOf(value.length(),24)) {
+        if (value != null) for (i in 0 until minOf(value.length(),32)) {
             val link = value.optJSONObject(i) ?: continue
             add(link.optString("url"),link.optString("label"))
         }
@@ -125,16 +125,19 @@ object NativeMailLinks {
         val parsed=parseHtml(html)
         for((url,label) in parsed.links)add(url,label)
         // Plain text is not MIME wire data. Do not URL-decode or sort parameters.
-        if (result.size < 12) {
+        if (result.size < 96) {
             val visibleHtml=parsed.visible
             for (match in naked.findAll((text.take(16000)+"\n"+visibleHtml).take(32000))) {
                 // Keep legal ASCII punctuation in signed query/fragment values.
                 val raw=match.value
                 add(if(raw.contains('?')||raw.contains('#'))raw.trimEnd { it in "。，；：！？）" }
                     else raw.trimEnd { it in trailing })
-                if (result.size >= 12) break
+                if (result.size >= 96) break
             }
         }
-        return result.values.toList()
+        val all=result.values.toList()
+        val first=all.take(12)
+        val preferred=priority(all)
+        return if(preferred!=null&&first.none{it.url==preferred.url}) listOf(preferred)+first.take(11) else first
     }
 }

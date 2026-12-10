@@ -16,7 +16,14 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null)
+internal fun RepiApiUi.withOfflineRead(value:RepiOfflineResearchStatus?,reason:String,signed:Boolean,now:Long):RepiApiUi{
+    if(!signed)return RepiApiUi(configured,message="会话已失效，请重新认证")
+    val accepted=value!=null&&(offlineStatus==null||value.observed>=offlineStatus.observed)
+    val failure=if(value!=null)"STALE_RESPONSE" else reason
+    return if(accepted)copy(busy=false,offlineStatus=value,offlineCheckedAt=now,offlineError=null,message="已读取离线研究回执")
+    else copy(busy=false,offlineError=failure,message=if(failure=="HTTP_404")"主机尚未提供成果接口或快照" else "成果读取失败：$failure")
+}
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** A failed password step-up is not proof that the previously issued session was revoked. */
