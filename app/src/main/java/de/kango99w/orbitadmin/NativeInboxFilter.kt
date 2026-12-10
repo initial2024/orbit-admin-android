@@ -13,7 +13,11 @@ object NativeInboxFilter {
     fun matches(sender: String, subject: String, query: String, codesOnly: Boolean): Boolean {
         val normalizedSubject = normalize(subject)
         val needle = normalize(query).trim()
-        return (!codesOnly || codeSubject.containsMatchIn(normalizedSubject)) &&
-            (needle.isEmpty() || normalizedSubject.contains(needle) || normalize(sender).contains(needle))
+        val matchesQuery = when {
+            needle.startsWith("from:") -> normalize(sender).contains(needle.removePrefix("from:").trim())
+            needle.startsWith("subject:") -> normalizedSubject.contains(needle.removePrefix("subject:").trim())
+            else -> needle.isEmpty() || normalizedSubject.contains(needle) || normalize(sender).contains(needle)
+        }
+        return (!codesOnly || codeSubject.containsMatchIn(normalizedSubject)) && matchesQuery
     }
 }
