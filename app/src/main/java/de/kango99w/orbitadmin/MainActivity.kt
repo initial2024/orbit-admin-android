@@ -337,7 +337,7 @@ class MainActivity : FragmentActivity() {
                 val signed=repiApi.signedIn()
                 repiApiUi=RepiApiUi(true,signed,false,
                     if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null)
+                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null,if(signed)repiApiUi.offlineStatus else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
@@ -375,6 +375,22 @@ class MainActivity : FragmentActivity() {
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
                     else repiApiUi.copy(busy=false,historyBudget=value,message=if(value!=null)"已读取历史数据额度回执" else "历史数据额度未确认：$reason")
+            }
+        }
+    }
+    private fun repiOfflineStatus(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取离线研究回执…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.offlineStatus(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,offlineStatus=value,message=if(value!=null)"已读取离线研究回执" else if(reason=="HTTP_404")"主机尚未开放离线成果查询接口" else "离线成果未确认：$reason")
             }
         }
     }
@@ -1559,7 +1575,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.

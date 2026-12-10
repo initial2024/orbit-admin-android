@@ -30,3 +30,6 @@ The native task tab now parses the optional server auto-research queue and shows
 
 ## Research dashboard freshness and compact results (2026-12-10)
 - Campaign view differentiates live-read age, prior process-lock evidence and stale/clock-invalid receipts. More than 120 seconds or future observation time cannot claim current execution. The active view updates freshness locally and optional refresh repeats every 30 seconds while idle. Results are expanded and paged, with localized policy labels and fold-count caveat. No trading or additional provider requests; no new backend contract. Prior 4618946a passed 3/3 CI; this candidate requires fresh verification.
+
+## Offline research receipt client
+Authenticated GET-only planned path `/api/research/offline-status`, strict v1 schema parser, separate paginated status card in long-term research. The existing origin, session cancellation, lock and no-redirect protections are retained. 404 clearly indicates unimplemented server endpoint; no fake data, no provider request or trade execution. Backend HTTP route is not yet deployed or implemented by this client change. New CI required.
