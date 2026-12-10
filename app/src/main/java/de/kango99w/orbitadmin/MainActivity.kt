@@ -362,7 +362,7 @@ class MainActivity : FragmentActivity() {
     private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
     private fun repiSecResearch()=repiNetwork({sessionEpoch->repiApi.secResearch(sessionEpoch)},"SEC 公告快照已返回",true)
     private fun repiCpuResults()=repiNetwork({sessionEpoch->repiApi.cpuResults(sessionEpoch)},"主机训练结果已返回",true)
-    private fun repiJob(mode:String?,cancelId:String?){
+    private fun repiJob(mode:String?,cancelId:String?,costs:RepiSimulationCosts?){
         if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
         // Explicit dialog-confirmed submissions may occur before activity focus returns.
         if(mode==null&&cancelId==null&&!hasWindowFocus())return
@@ -371,7 +371,7 @@ class MainActivity : FragmentActivity() {
         val datasetId=if(mode=="HISTORY")repiApiUi.dataset?.id else null
         repiApiUi=repiApiUi.copy(busy=true,message="正在与主机同步任务…")
         repiNetworkIo.execute{
-            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch,datasetId)}
+            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch,datasetId,costs)}
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
                 val signed=repiApi.signedIn()

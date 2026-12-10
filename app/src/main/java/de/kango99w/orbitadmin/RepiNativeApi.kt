@@ -143,7 +143,8 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val r=call("/api/cpu-results",null,t,g)
         return RepiCpuResultParser.parse(r.json) to null
     }
-    fun cpuJob(mode:String?=null,cancelId:String?=null,expected:Long=epoch(),datasetId:String?=null):RepiCpuJob{
+    fun cpuJob(mode:String?=null,cancelId:String?=null,expected:Long=epoch(),datasetId:String?=null,costs:RepiSimulationCosts?=null):RepiCpuJob{
+        require(costs==null||mode=="HISTORY")
         require(datasetId==null||(mode=="HISTORY"&&datasetId.matches(Regex("[a-f0-9]{64}"))))
         require(mode==null||mode in setOf("SMOKE","HISTORY"))
         require(cancelId==null||cancelId.matches(Regex("[a-f0-9]{32}")))
@@ -155,8 +156,12 @@ internal class RepiNativeApi(configuredOrigin:String) {
             else->null
         }
         if(datasetId!=null)requireNotNull(payload).put("dataset_id",datasetId)
+        if(costs!=null)requireNotNull(payload).put("costs",costs.json())
         val path=if(cancelId!=null)"/api/cpu-jobs/cancel" else "/api/cpu-jobs"
-        return RepiCpuJob.parse(call(path,payload,t,g).json)
+        val job=RepiCpuJob.parse(call(path,payload,t,g).json)
+        if(costs!=null&&job.costs!=costs)throw RepiApiFailure("COST_RECEIPT_MISMATCH")
+        if(datasetId!=null&&job.datasetId!=datasetId)throw RepiApiFailure("DATASET_RECEIPT_MISMATCH")
+        return job
     }
     fun uploadDataset(raw:ByteArray,expected:Long=epoch()):RepiDatasetReceipt{
         require(raw.size in 1..384*1024)

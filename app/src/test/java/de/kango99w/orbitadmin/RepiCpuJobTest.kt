@@ -24,4 +24,10 @@ class RepiCpuJobTest{
         list.getJSONArray("jobs").put(list.getJSONArray("jobs").getJSONObject(0))
         assertTrue(runCatching{RepiCpuJobSummary.parseList(list)}.isFailure)
     }
+    @Test fun exactSimulationCostProtocol(){
+        val c=RepiSimulationCosts(15,8,100)
+        assertEquals(c,RepiSimulationCosts.parse(c.json()))
+        assertTrue(runCatching{RepiSimulationCosts.parse(c.json().put("fee_bps",true))}.isFailure)
+        assertTrue(runCatching{RepiSimulationCosts(1001,0,0)}.isFailure)
+    }
 }

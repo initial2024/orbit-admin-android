@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /** Bounded protocol, never evaluates commands or accepts remote paths. */
 internal data class RepiCpuJob(val id:String,val mode:String,val state:String,val phase:String,
-    val bars:Int=0,val folds:Int=0,val elapsedMs:Long=0,val report:RepiReport?=null,val done:Int=0,val total:Int=0,val error:String=""){
+    val bars:Int=0,val folds:Int=0,val elapsedMs:Long=0,val report:RepiReport?=null,val done:Int=0,val total:Int=0,val error:String="",val costs:RepiSimulationCosts?=null,val datasetId:String?=null){
     val active get()=state in setOf("QUEUED","RUNNING","CANCELLING")
     companion object{
         fun parse(j:JSONObject):RepiCpuJob{
@@ -18,9 +18,11 @@ internal data class RepiCpuJob(val id:String,val mode:String,val state:String,va
             val done=j.optInt("folds_done",0);val total=j.optInt("folds_total",0)
             require(total in 0..20&&done in 0..total)
             val error=j.optString("error","").takeIf{it.matches(Regex("[A-Z_]{1,64}"))}.orEmpty()
+            val costs=j.optJSONObject("costs")?.let{RepiSimulationCosts.parse(it)}
+            val datasetId=if(j.has("dataset_id"))j.getString("dataset_id").also{require(mode=="HISTORY"&&it.matches(Regex("[a-f0-9]{64}")))}else null
             if(state!="SUCCEEDED"){
                 require(!j.has("result"))
-                return RepiCpuJob(id,mode,state,phase,done=done,total=total,error=error)
+                return RepiCpuJob(id,mode,state,phase,done=done,total=total,error=error,costs=costs,datasetId=datasetId)
             }
             val r=j.getJSONObject("result")
             val bars=r.getInt("bars");val folds=r.getInt("folds");val ms=r.getLong("elapsed_ms")
@@ -32,7 +34,7 @@ internal data class RepiCpuJob(val id:String,val mode:String,val state:String,va
                 RepiCpuResultParser.parse(r.getJSONObject("report"))
             }
             require(total==0||(done==total&&total==folds))
-            return RepiCpuJob(id,mode,state,phase,bars,folds,ms,report,done,total,error)
+            return RepiCpuJob(id,mode,state,phase,bars,folds,ms,report,done,total,error,costs,datasetId)
         }
     }
 }
@@ -50,6 +52,20 @@ internal data class RepiCpuJobSummary(val id:String,val mode:String,val state:St
                 require(mode in setOf("SMOKE","HISTORY")&&state in setOf("QUEUED","RUNNING","CANCELLING","CANCELLED","FAILED","SUCCEEDED")&&at in 0L..4102444800L)
                 RepiCpuJobSummary(id,mode,state,at)
             }
+        }
+    }
+}
+
+/** Exact integer assumptions, not live exchange fee settings. */
+internal data class RepiSimulationCosts(val feeBps:Int=20,val slippageBps:Int=10,val minimumCents:Int=100){
+    init{require(feeBps in 0..1000&&slippageBps in 0..1000&&minimumCents in 0..1000)}
+    fun json()=JSONObject().put("fee_bps",feeBps).put("slippage_bps",slippageBps).put("minimum_cents",minimumCents)
+    fun display()="单边费用 ${feeBps/100.0}% · 滑点 ${slippageBps/100.0}% · 最小额 ${minimumCents/100.0} USDT"
+    companion object{
+        fun parse(j:JSONObject):RepiSimulationCosts{
+            require(j.keys().asSequence().toSet()==setOf("fee_bps","slippage_bps","minimum_cents"))
+            fun int(k:String):Int{val v=j.get(k);require(v is Int||v is Long);val n=(v as Number).toLong();require(n in 0L..1000L);return n.toInt()}
+            return RepiSimulationCosts(int("fee_bps"),int("slippage_bps"),int("minimum_cents"))
         }
     }
 }

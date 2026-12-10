@@ -17,9 +17,12 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
+    var fee by remember{mutableStateOf("20")}
+    var slip by remember{mutableStateOf("10")}
+    var minimum by remember{mutableStateOf("100")}
     var confirmUpload by remember{mutableStateOf(false)}
     var autoRefresh by remember{mutableStateOf(true)}
     var historyExpanded by remember{mutableStateOf(false)}
@@ -32,7 +35,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh){
         if(autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
             kotlinx.coroutines.delay(3000)
-            onJob(null,null)
+            onJob(null,null,null)
         }
     }
     BackHandler{onBack()}
@@ -71,20 +74,21 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 Text("来源未独立验证 · SHA-256 "+d.id.take(16),style=MaterialTheme.typography.bodySmall)
             }
             if(confirmUpload)AlertDialog(onDismissRequest={confirmUpload=false},title={Text("上传历史行情文件？")},text={Text("仅上传你有权使用的 NVDAXUSDT 独立历史 JSON，最多384 KiB。文件保存在私人主机，不自动开始训练，不上传截图、账户记录或密钥。")},confirmButton={TextButton(onClick={confirmUpload=false;onUploadDataset()}){Text("选择文件")}},dismissButton={TextButton(onClick={confirmUpload=false}){Text("取消")}})
-            Text("仅固定研究任务；历史训练使用管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
+            Text("仅固定研究任务；使用已确认上传的数据集或管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                 Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
                 Text("执行中自动刷新（仅当前页面）",Modifier.padding(start=8.dp))
             }
-            OutlinedButton(enabled=!busy,onClick={onJob(null,null)},modifier=Modifier.fillMaxWidth()){Text("查询训练任务状态")}
+            OutlinedButton(enabled=!busy,onClick={onJob(null,null,null)},modifier=Modifier.fillMaxWidth()){Text("查询训练任务状态")}
             if(job!=null){
                 val status=when(job.state){"IDLE"->"空闲";"QUEUED"->"等待";"RUNNING"->"执行中";"CANCELLING"->"取消处理中";"CANCELLED"->"已取消";"FAILED"->"失败";else->"完成"}
                 Text("任务：$status · "+if(job.mode=="SMOKE")"合成验收" else if(job.mode=="HISTORY")"历史研究" else "—")
+                job.costs?.let{Text(it.display(),style=MaterialTheme.typography.bodySmall)}
                 if(job.error.isNotBlank())Text(if(job.error=="SERVICE_RESTARTED")"主机重启中断任务，未自动重跑。" else "任务错误："+job.error,color=MaterialTheme.colorScheme.error)
                 if(job.active){Text("阶段："+job.phase)
                     if(job.total>0){LinearProgressIndicator(progress={job.done.toFloat()/job.total},modifier=Modifier.fillMaxWidth());Text("已完成 ${job.done}/${job.total} 轮")}
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    OutlinedButton(enabled=!busy&&job.state!="CANCELLING",onClick={onJob(null,job.id)},modifier=Modifier.fillMaxWidth()){Text("请求取消任务")}
+                    OutlinedButton(enabled=!busy&&job.state!="CANCELLING",onClick={onJob(null,job.id,null)},modifier=Modifier.fillMaxWidth()){Text("请求取消任务")}
                 }else{
                     if(job.state=="SUCCEEDED"){
                         Text("${job.bars} 根 · ${job.folds}轮 · ${job.elapsedMs}ms")
@@ -106,7 +110,20 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 }
             }
             pendingJob?.let{mode->
-                AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},text={Text(if(mode=="SMOKE")"使用合成数据执行有限CPU验收。" else (if(state.dataset!=null)"使用刚确认的上传数据集" else "使用服务器已配置历史数据")+"，按固定成本假设模拟训练；不自动交易。")},confirmButton={TextButton(enabled=!busy,onClick={pendingJob=null;onJob(mode,null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
+                val costs=runCatching{RepiSimulationCosts(fee.toInt(),slip.toInt(),minimum.toInt())}.getOrNull()
+                AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},
+                    text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        if(mode=="SMOKE")Text("使用合成数据执行有限CPU验收。")
+                        else{
+                            Text(if(state.dataset!=null)"使用刚确认的上传数据集" else "使用服务器已配置历史数据")
+                            Text("模拟成本假设，不代表账户真实费率。1 bps = 0.01%。")
+                            OutlinedTextField(value=fee,onValueChange={fee=it.filter{c->c in '0'..'9'}.take(4)},label={Text("单边费用（bps）")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                            OutlinedTextField(value=slip,onValueChange={slip=it.filter{c->c in '0'..'9'}.take(4)},label={Text("滑点（bps）")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                            OutlinedTextField(value=minimum,onValueChange={minimum=it.filter{c->c in '0'..'9'}.take(4)},label={Text("最小成交额（美分）")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+                            Text(costs?.display()?:"各项需为0～1000的整数。")
+                        }
+                        Text("仅模拟研究，不自动交易。")
+                    }},confirmButton={TextButton(enabled=!busy&&(mode=="SMOKE"||costs!=null),onClick={pendingJob=null;onJob(mode,null,if(mode=="HISTORY")costs else null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
             }
             HorizontalDivider()
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
