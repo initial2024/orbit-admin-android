@@ -7472,22 +7472,24 @@ class MainActivity : FragmentActivity() {
                     }
                     var picked by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(emptySet<String>())}
                     var confirmBatch by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(false)}
+                    var selecting by remember(selected.id,selected.privateMailbox,triageOwner,query,unreadOnly,platform,spamFolder){mutableStateOf(false)}
                     val visibleIds=messages.map{it.id}.toSet()
                     val currentPicked=picked.intersect(visibleIds)
                     val canSelect=adminAuthenticated&&adminMessagesLoaded&&!adminInboxLoading&&!adminBusy
-                    if(currentPicked.isNotEmpty()) {
+                    val selectionActive=selecting||currentPicked.isNotEmpty()
+                    if(selectionActive) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
                             Text("已选 ${currentPicked.size} 封")
                             TextButton(enabled=canSelect,onClick={picked=visibleIds}){Text("全选")}
                             TextButton(enabled=canSelect,onClick={picked=visibleIds-currentPicked}){Text("反选")}
-                            TextButton(onClick={picked=emptySet()}){Text("取消")}
-                            TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={confirmBatch=true}){Text("删除",color=MaterialTheme.colorScheme.error)}
+                            TextButton(onClick={picked=emptySet();selecting=false}){Text("取消")}
+                            TextButton(enabled=canSelect&&currentPicked.isNotEmpty()&&currentPicked.size<=50,onClick={confirmBatch=true}){Text("删除",color=MaterialTheme.colorScheme.error)}
                         }
                         if(currentPicked.size>50)Text("单次最多删除50封，请缩小选择。",Modifier.padding(horizontal=12.dp))
                     }
                     if(confirmBatch&&currentPicked.isNotEmpty())AlertDialog(onDismissRequest={confirmBatch=false},title={Text("永久删除所选邮件？")},
                         text={Text("仅删除当前邮箱内选中的 ${currentPicked.size} 封邮件，不删除邮箱。不可撤销；失败即停止。")},
-                        confirmButton={TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={val target=currentPicked;confirmBatch=false;picked=emptySet();deleteNativeAdminBatch(selected,target)}){Text("确认删除")}},
+                        confirmButton={TextButton(enabled=canSelect&&currentPicked.size<=50,onClick={val target=currentPicked;confirmBatch=false;picked=emptySet();selecting=false;deleteNativeAdminBatch(selected,target)}){Text("确认删除")}},
                         dismissButton={TextButton(onClick={confirmBatch=false}){Text("取消")}})
                     if(triage!=null&&stillTriageOwner()){
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),
@@ -7526,7 +7528,7 @@ class MainActivity : FragmentActivity() {
                                 style=MaterialTheme.typography.labelSmall,
                                 color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if(currentPicked.isEmpty()&&canSelect&&messages.isNotEmpty())TextButton(onClick={picked=setOf(messages.first().id)}){Text("多选")}
+                        if(!selectionActive&&canSelect&&messages.isNotEmpty())TextButton(onClick={selecting=true}){Text("多选")}
                         TextButton(enabled=!adminBusy,
                             onClick={openNativeAdminMailbox(selected)}) {
                             Text("重新同步")
@@ -7567,9 +7569,9 @@ class MainActivity : FragmentActivity() {
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
                                 historical=!adminMessagesLoaded,
                                 enabled=canSelect,
-                                selected=item.id in currentPicked,selectionMode=currentPicked.isNotEmpty(),
-                                onLongPress={picked=currentPicked+item.id},
-                                onOpen={if(currentPicked.isEmpty())openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
+                                selected=item.id in currentPicked,selectionMode=selectionActive,
+                                onLongPress={selecting=true;picked=currentPicked+item.id},
+                                onOpen={if(!selectionActive)openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
                                 sourceLabel=item.intent?.label().orEmpty(),
                                 manualLabel=if(item.categoryOverride.isNotBlank())"人工分类："+AdminNativeModels.categories[item.categoryOverride].orEmpty() else "",
                                 avatar={MailAvatar(item.sender,38)})
