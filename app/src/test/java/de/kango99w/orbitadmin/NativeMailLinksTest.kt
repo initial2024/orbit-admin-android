@@ -104,6 +104,20 @@ class NativeMailLinksTest {
         assertEquals(url,links.single().url)
         assertEquals("確認電子郵件",NativeMailLinks.priority(links)?.label)
     }
+    @Test fun verificationButtonSurvivesLongFooterAndLateHtml(){
+        val dto=JSONArray()
+        repeat(18){dto.put(org.json.JSONObject().put("url","https://news.example.com/item/$it"))}
+        val raw="https://real.example.com/verify?sig=a%2B&z=2&z=1"
+        val html=" ".repeat(20000)+"<a href=\"https://real.example.com/verify?sig&#61;a%2B&#x26;z=2&amp;z=1\">確認電子郵件</a>"
+        val found=NativeMailLinks.read(dto,"",html)
+        assertEquals(12,found.size);assertEquals(raw,found.first().url)
+        assertEquals(raw,NativeMailLinks.priority(found)?.url)
+    }
+    @Test fun privacyTermsAreNotVerificationActions(){
+        for(path in listOf("verify-privacy","confirm-terms","confirm-cookie-policy")){
+            assertNull(NativeMailLinks.priority(listOf(NativeSafeMailLink("https://mail.example.com/$path","mail.example.com","Verify"))))
+        }
+    }
     @Test fun unsubscribeIsNotPromotedToVerification(){
         val item=NativeSafeMailLink("https://mail.example.com/confirm-unsubscribe","mail.example.com","Confirm unsubscribe")
         assertNull(NativeMailLinks.priority(listOf(item)))

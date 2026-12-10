@@ -12,7 +12,7 @@ object NativeMailLinks {
     fun priority(links: List<NativeSafeMailLink>): NativeSafeMailLink? {
         val actions=Regex("验证|驗證|确认|確認|激活|啟用|啟動|重置|登录|登入|verify|verification|confirm|activate|reset|sign.?in|log.?in|authorize|authentication",
             RegexOption.IGNORE_CASE)
-        val optOut=Regex("unsubscribe|opt[-_ ]?out|退订|退訂|取消订阅|取消訂閱|取消关注|取消關注",RegexOption.IGNORE_CASE)
+        val optOut=Regex("unsubscribe|opt[-_ ]?out|退订|退訂|取消订阅|取消訂閱|取消关注|取消關注|privacy|隐私|隱私|(?:^|[^a-z])terms(?:[^a-z]|$)|服务条款|服務條款|cookie[-_ ]?policy",RegexOption.IGNORE_CASE)
         return links.mapNotNull { item ->
             val safe=approved(item.url) ?: return@mapNotNull null
             val path=try { URI(item.url).path.orEmpty() } catch(_: Exception) { "" }
@@ -27,7 +27,7 @@ object NativeMailLinks {
     private val ipv4 = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
     private val hostName = Regex("""^[a-z0-9.-]+$""")
     // Attribute values are HTML, not URL-encoded strings. Decode only the HTML separator.
-    private val ampEntity = Regex("""&(?:amp|#38|#x26);""", RegexOption.IGNORE_CASE)
+    private val htmlEntity = Regex("""&(?:amp|quot|apos|lt|gt|#\d{1,7}|#x[0-9a-f]{1,6});""", RegexOption.IGNORE_CASE)
     // Tokenize complete tags, including quoted '>' and '<a ...>' inside attributes.
     // No HTML rendering, script evaluation, or resource loading.
     private val tag = Regex("""<!--[\s\S]*?(?:-->|$)|<(/?)([a-z][a-z0-9:-]*)(?=\s|/?>)((?:[^<>"']|"[^"]*"|'[^']*')*)>""", RegexOption.IGNORE_CASE)
@@ -35,7 +35,7 @@ object NativeMailLinks {
     private val inertTags=setOf("script","style","template","textarea","title","noscript")
     private data class HtmlLinks(val links:List<Pair<String,String>>,val visible:String)
     private fun parseHtml(input:String):HtmlLinks {
-        val html=input.take(16000)
+        val html=input.take(64000)
         val links=mutableListOf<Pair<String,String>>()
         val visible=StringBuilder()
         var inert:String?=null
@@ -82,7 +82,17 @@ object NativeMailLinks {
         finish()
         return HtmlLinks(links,visible.toString())
     }
-    private fun htmlUrl(value: String): String = ampEntity.replace(value, "&")
+    // Decode HTML character references exactly once, never percent-decode or reorder URL data.
+    private fun htmlUrl(value: String): String = htmlEntity.replace(value){m->
+        val k=m.value.substring(1,m.value.length-1).lowercase(Locale.ROOT)
+        when(k){
+            "amp"->"&";"quot"->"\"";"apos"->"'";"lt"->"<";"gt"->">"
+            else->{
+                val n=if(k.startsWith("#x"))k.drop(2).toIntOrNull(16) else k.drop(1).toIntOrNull()
+                if(n!=null&&n in 1..0x10ffff&&n !in 0xd800..0xdfff)String(Character.toChars(n)) else m.value
+            }
+        }
+    }
     private val trailing = ".,;:!?)。 ，；：！？"
 
     fun approved(url: String): NativeSafeMailLink? {
@@ -111,7 +121,7 @@ object NativeMailLinks {
         val result = LinkedHashMap<String,NativeSafeMailLink>()
         fun add(candidate: String, label: String = "") {
             val safe = approved(candidate) ?: return
-            if (result.size >= 12 && safe.url !in result) return
+            if (result.size >= 96 && safe.url !in result) return
             val display = label.trim().replace(Regex("""\s+""")," ").take(120)
             val existing=result[safe.url]
             if(existing==null||(existing.label==existing.host&&display.isNotBlank()))
@@ -123,18 +133,21 @@ object NativeMailLinks {
         }
         // Parse inert, bounded HTML once; never interpret strings in other attributes as anchors.
         val parsed=parseHtml(html)
-        for((url,label) in parsed.links)add(url,label)
+        for((url,label) in parsed.links)add(url,htmlUrl(label))
         // Plain text is not MIME wire data. Do not URL-decode or sort parameters.
-        if (result.size < 12) {
+        if (result.size < 96) {
             val visibleHtml=parsed.visible
             for (match in naked.findAll((text.take(16000)+"\n"+visibleHtml).take(32000))) {
                 // Keep legal ASCII punctuation in signed query/fragment values.
                 val raw=match.value
                 add(if(raw.contains('?')||raw.contains('#'))raw.trimEnd { it in "。，；：！？）" }
                     else raw.trimEnd { it in trailing })
-                if (result.size >= 12) break
+                if (result.size >= 96) break
             }
         }
-        return result.values.toList()
+        val all=result.values.toList()
+        // Do not lose a late verification button behind a long list of footer links.
+        val preferred=priority(all)
+        return if(preferred!=null&&all.indexOfFirst{it.url==preferred.url}>=12) listOf(preferred)+all.filterNot{it.url==preferred.url}.take(11) else all.take(12)
     }
 }

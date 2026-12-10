@@ -16,7 +16,7 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineFetch:RepiOfflineFetch=RepiOfflineFetch())
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** A failed password step-up is not proof that the previously issued session was revoked. */

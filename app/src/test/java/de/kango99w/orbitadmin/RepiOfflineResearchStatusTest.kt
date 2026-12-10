@@ -21,6 +21,14 @@ class RepiOfflineResearchStatusTest{
         assertTrue(runCatching{read(fixture().put("execution","ENABLED").toString())}.isFailure)
         assertTrue(runCatching{RepiOfflineResearchStatus.readLocal(raw.byteInputStream()){error("CANCELLED")}}.isFailure)
     }
+    @Test fun automaticRefreshUsesMonotonicCooldownAndFailureBackoff(){
+        assertEquals(0L,RepiOfflineFetch().delayMs(1000))
+        assertEquals(59000L,RepiOfflineFetch(attemptedMs=1000).delayMs(2000))
+        assertEquals(299000L,RepiOfflineFetch(attemptedMs=1000,error="HTTP_404").delayMs(2000))
+        assertEquals(0L,RepiOfflineFetch(attemptedMs=1000,error="HTTP_404").delayMs(301000))
+        assertEquals(60000L,RepiOfflineFetch(attemptedMs=1000).delayMs(900))
+        assertTrue(offlineFetchFailure("HTTP_404").contains("尚无成果"))
+    }
     @Test fun parseReadOnlyReceipt(){
         val s=RepiOfflineResearchStatus.parse(fixture())
         assertEquals(1,s.completed);assertEquals(18.48,s.items.single().net,0.0)
