@@ -17,8 +17,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
+    var pendingJob by remember{mutableStateOf<String?>(null)}
     val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
     var symbols by remember{mutableStateOf(setOf("NVDA"))}
@@ -31,7 +32,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("返回研究面板")}
         Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
-        Text("只读研究 · 不连接交易账户 · 不自动下单")
+        Text("行情与受限CPU研究 · 不连接交易账户 · 不自动下单")
         if(state.message.isNotBlank())Text(state.message)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -53,6 +54,29 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 onLogin(password,totp,savePassword);onPassword("");totp="";savePassword=false
             }){Text("登录并检查额度")}
         }else{
+            val job=state.job
+            Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
+            Text("仅固定研究任务；历史训练使用管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled=!busy,onClick={onJob(null,null)},modifier=Modifier.fillMaxWidth()){Text("查询训练任务状态")}
+            if(job!=null){
+                val status=when(job.state){"IDLE"->"空闲";"QUEUED"->"等待";"RUNNING"->"执行中";"CANCELLING"->"取消处理中";"CANCELLED"->"已取消";"FAILED"->"失败";else->"完成"}
+                Text("任务：$status · "+if(job.mode=="SMOKE")"合成验收" else if(job.mode=="HISTORY")"历史研究" else "—")
+                if(job.active){Text("阶段："+job.phase)
+                    OutlinedButton(enabled=!busy&&job.state!="CANCELLING",onClick={onJob(null,job.id)},modifier=Modifier.fillMaxWidth()){Text("请求取消任务")}
+                }else{
+                    if(job.state=="SUCCEEDED"){
+                        Text("${job.bars} 根 · ${job.folds}轮 · ${job.elapsedMs}ms")
+                        if(job.mode=="SMOKE")Text("合成数据验收，不代表投资收益。")
+                        if(job.report!=null)OutlinedButton(enabled=!busy,onClick=onJobReport,modifier=Modifier.fillMaxWidth()){Text("查看历史训练报告")}
+                    }
+                    Button(enabled=!busy,onClick={pendingJob="SMOKE"},modifier=Modifier.fillMaxWidth()){Text("启动主机模型验收")}
+                    OutlinedButton(enabled=!busy,onClick={pendingJob="HISTORY"},modifier=Modifier.fillMaxWidth()){Text("启动历史数据训练")}
+                }
+            }else Text("先查询主机状态，再提交新任务。")
+            pendingJob?.let{mode->
+                AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},text={Text(if(mode=="SMOKE")"使用合成数据执行有限CPU验收。" else "使用服务器已配置历史数据，按固定成本假设模拟训练；不自动交易。")},confirmButton={TextButton(enabled=!busy,onClick={pendingJob=null;onJob(mode,null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
+            }
+            HorizontalDivider()
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=!tokenSource,enabled=!busy,onClick={tokenSource=false},label={Text("美股原股 USD")})
