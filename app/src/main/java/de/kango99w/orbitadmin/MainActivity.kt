@@ -759,6 +759,7 @@ class MainActivity : FragmentActivity() {
     private var adminQuickMenuOpen by mutableStateOf(false)
     private var adminQuickActionsExpanded by mutableStateOf(false)
     private val adminTriageStore by lazy { AdminMailTriageStore(applicationContext) }
+    private var showAdminMailSearch by mutableStateOf(false)
     private var showAdminVerificationCenter by mutableStateOf(false)
     // Administrator authentication never consumes ordinary-account native grants.
     // The existing first-party admin session is read by a separate native client.
@@ -2232,6 +2233,7 @@ class MainActivity : FragmentActivity() {
     private fun switchWorkspace(next: MailWorkspace) {
         invalidateTransferReceive()
         invalidateAttachmentSave()
+        showAdminMailSearch=false
         showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
         // registration detail on an ordinary-account screen.
@@ -2345,6 +2347,7 @@ class MainActivity : FragmentActivity() {
             (adminPasskeyBusy||adminSystemCredentialBusy))return
         invalidateTransferReceive()
         invalidateAttachmentSave()
+        showAdminMailSearch=false
         showAdminVerificationCenter=false
         showTools = false
         if (section == MailSection.SETTINGS) {
@@ -5196,7 +5199,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun openNativeAdminMailbox(mailbox: AdminNativeMailbox) {
+    private fun openNativeAdminMailbox(mailbox: AdminNativeMailbox, searchMessageId: String? = null) {
         if (!unlocked || !adminAuthenticated || adminBusy ||
             !AdminNativeModels.validId(mailbox.id) || mailbox.status != "active") return
         val sameMailbox=adminSelectedMailbox?.id==mailbox.id &&
@@ -5244,6 +5247,10 @@ class MainActivity : FragmentActivity() {
                     adminMessagesLoaded=true
                     adminMessagesError=""
                     adminLastMessageSyncMs=SystemClock.elapsedRealtime()
+                    if(searchMessageId!=null && activeSection==MailSection.ADMIN && adminPane=="mailboxes" && requestEpoch==nativeAdminClient.requestEpoch()) {
+                        if(rows.any{it.id==searchMessageId})openNativeAdminMessage(searchMessageId)
+                        else adminMessagesError="搜索命中的邮件不在本次已验证列表内；不会绕过读取校验。"
+                    }
                 } else {
                     adminMessagesLoaded=false
                     adminMessagesError="原生收件箱未同步成功（HTTP "+response.status+
@@ -5478,6 +5485,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun logoutNativeAdmin() {
+        showAdminMailSearch=false
         showAdminVerificationCenter=false
         if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
@@ -5762,6 +5770,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openAdminNativePane(pane: String,force:Boolean=false) {
+        showAdminMailSearch=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
             pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
@@ -7000,6 +7009,21 @@ class MainActivity : FragmentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun NativeAdminContent() {
+        if(showAdminMailSearch && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN){
+            val epoch=remember{nativeAdminClient.requestEpoch()}
+            val owner=remember{adminUsername}
+            AdminMailSearchDialog(
+                load={query,realm->nativeAdminClient.post("/api/admin/mail-search",JSONObject().put("query",query).put("realm",realm),epoch)},
+                stillAuthorized={showAdminMailSearch&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&owner==adminUsername&&epoch==nativeAdminClient.requestEpoch()},
+                onDismiss={showAdminMailSearch=false},onUnauthorized={showAdminMailSearch=false;lock()},
+                formatTime={formatNativeMessageTime(it)},
+                onOpen={item->
+                    if(showAdminMailSearch&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&owner==adminUsername&&epoch==nativeAdminClient.requestEpoch()&&!adminBusy&&!adminInboxLoading){
+                        val box=adminMailboxes.firstOrNull{it.id==item.mailboxId&&it.privateMailbox==(item.realm=="private")&&it.status=="active"&&(it.privateMailbox||it.expiresAt>System.currentTimeMillis())}
+                        if(box==null)false else {showAdminMailSearch=false;adminPane="mailboxes";adminSearchQuery="";openNativeAdminMailbox(box,item.id);true}
+                    }else false
+                })
+        }
         if(showAdminVerificationCenter && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN) {
             val epoch=androidx.compose.runtime.remember { nativeAdminClient.requestEpoch() }
             AdminVerificationCenterDialog(
@@ -7042,6 +7066,7 @@ class MainActivity : FragmentActivity() {
                             onClick={adminQuickMenuOpen=true}){Text("更多 ▾")}
                         DropdownMenu(expanded=adminQuickMenuOpen,
                             onDismissRequest={adminQuickMenuOpen=false}) {
+                            DropdownMenuItem(text={Text("跨邮箱搜索")},onClick={adminQuickMenuOpen=false;showAdminMailSearch=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
                             DropdownMenuItem(text={Text("字符图鉴")},
@@ -8489,6 +8514,7 @@ class MainActivity : FragmentActivity() {
         invalidateTransferReceive()
         invalidateAttachmentSave()
         clearNativeCreateDraft()
+        showAdminMailSearch=false
         showAdminVerificationCenter=false
         nativeListValidator = null
         SensitiveMailClipboard.clearOwned(this)
