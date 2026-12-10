@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RepiNativeApiTest {
+    @Test fun failedPasswordStepUpIsDistinctFromExpiredSession(){
+        assertEquals("REPI_LOGIN_REJECTED",repiUnauthorizedReason("/auth/password",false))
+        assertEquals("REPI_LOGIN_REJECTED",repiUnauthorizedReason("/auth/password",true))
+        assertEquals("RECENT_OWNER_VERIFICATION_REQUIRED",repiUnauthorizedReason("/api/cpu-auto",true))
+        assertEquals("AUTH_REQUIRED",repiUnauthorizedReason("/api/quota",false))
+    }
+
     @Test fun compiledOriginIsApprovedOrExplicitlyOffline(){
         val configured = BuildConfig.REPI_PRIVATE_ORIGIN
         assertTrue(configured.isEmpty() || configured == "https://repi.kango99w.de")

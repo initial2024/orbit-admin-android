@@ -19,6 +19,13 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
 internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null)
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
+/** A failed password step-up is not proof that the previously issued session was revoked. */
+internal fun repiUnauthorizedReason(path:String,recent:Boolean):String = when {
+    path=="/auth/password" -> "REPI_LOGIN_REJECTED"
+    recent -> "RECENT_OWNER_VERIFICATION_REQUIRED"
+    else -> "AUTH_REQUIRED"
+}
+
 /** Fixed first-party HTTPS origin, in-memory independent session; no browser cookies, redirects,
  * account endpoints, persisted passwords, automatic retries or trading credentials. */
 internal class RepiNativeApi(configuredOrigin:String) {
@@ -70,8 +77,9 @@ internal class RepiNativeApi(configuredOrigin:String) {
                     }.getOrDefault(false)
                 }else false
                 ticket(expected)
-                if(recent)throw RepiApiFailure("RECENT_OWNER_VERIFICATION_REQUIRED")
-                reject(expected);throw RepiApiFailure("AUTH_REQUIRED")
+                val reason=repiUnauthorizedReason(path,recent)
+                if(reason=="AUTH_REQUIRED")reject(expected)
+                throw RepiApiFailure(reason)
             }
             if(status !in 200..299)throw RepiApiFailure("HTTP_$status")
             if(!r.header("Content-Type").orEmpty().substringBefore(';').trim().equals("application/json",true))

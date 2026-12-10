@@ -1,0 +1,19 @@
+# Orbit Mail Android — engineering handoff / 工程交接
+Updated 2026-12-10. This is a source-level handoff, not a release receipt. Re-read the live PR head, CI and production evidence before acting.
+
+## Project
+Kotlin/Jetpack Compose Android client for Orbit Mail, with native mail/admin surfaces, explicit website fallbacks, and a separate optional private research console. Preserve existing mail, file transfer, quota, contact and authentication functions. Research is read-only/simulation, not an order execution client. Public docs must never expose private research records, SSH details, tokens or personal data.
+
+## Resume
+- Existing stable 0.9.42 remains immutable. Integrated 0.9.43 candidate (versionCode 60): [Draft PR #27](https://github.com/initial2024/orbit-admin-android/pull/27), baseline 9c9292b7da455e0552084c37d90d867a9833226e before this handoff/fix. Do not start another competing PR or use older README milestones as live state.
+- Last read-only backend capability job passed; unsigned latest build was running when inspected. This does not establish signed/device acceptance.
+- Relevant Kotlin files: RepiPrivatePanel.kt (four tabs, paged history), RepiCampaignPanel.kt (research display), RepiNativeApi.kt (strict HTTPS, memory session, cancellation), RepiHistoryBudget.kt, MainActivity.kt (lifecycle). Tests under app/src/test and app/src/androidTest. Existing signing workflow and stable candidate verification under .github/workflows.
+- This patch distinguishes failed password reauthentication from protected API session rejection; no fresh authorization is granted on failure. The server remains authoritative. Verify a failed password or TOTP does not destroy a valid ordinary session, protected API 401 does clear it, cancellation/lock invalidates pending operations, and sensitive action still requires step-up.
+- Remaining: real seven-day revocable device enrollment with server support, private backend budget endpoint deployment, automatic training of newly imported/collected eligible data, concise UI and actual device tests. Never implement device trust by saving OTP, extending an ordinary bearer cookie or skipping step-up.
+- Preserve 8h ordinary server session and local lock. FCM unchanged; do not re-enable automatically. No backend/DNS mutation as part of Android-only change.
+
+## Release
+Use original permanent signer; verify package identity, certificate continuity, versionCode, signed-device evidence and existing protected release workflow. No stable label until signed APK, same-signature upgrade, native research login/reauth, quotas, device lock, mail and no-trade boundaries are validated. A debug or unsigned artifact is not a final APK. Do not bypass branch protection or manufacture acceptance. Update this document after each verified milestone; link exact commits, run IDs, deployment receipts, rollback and blockers, never secret values.
+
+## Prompt for another AI
+Read this file, the live Draft PR #27 and its current CI. Continue from the latest verified source, not the historical README. Keep existing features, fix actual blockers, make small reviewed changes, and distinguish CI, staging, deployment and signed-device acceptance. Ask for owner approval only when a protected production action requires it. Do not expose keys or modify unrelated infrastructure.

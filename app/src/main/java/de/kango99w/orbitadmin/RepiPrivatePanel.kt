@@ -51,7 +51,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         TextButton(onClick=onBack){Text("返回研究面板")}
         Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
         Text("行情与受限CPU研究 · 不连接交易账户 · 不自动下单")
-        if(state.message.isNotBlank())Text(state.message)
+        if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(!state.configured){
@@ -81,8 +81,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                     FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
                 }
             }
-            if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")){
-                Text("该操作需要近期完整认证；普通研究会话仍有效。",style=MaterialTheme.typography.bodySmall)
+            if(state.message.contains("RECENT_OWNER_VERIFICATION_REQUIRED")||state.message.contains("REPI_LOGIN_REJECTED")){
+                Text("敏感操作需要近期完整认证；普通研究会话仍需服务器核验。",style=MaterialTheme.typography.bodySmall)
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
