@@ -41,7 +41,7 @@ internal object RepiCpuResultParser{
             val candidate=f.getString("candidate");require(start<end&&candidate in listOf("EMA7_14","EMA5_14","EMA9_14","LOGISTIC_V1"))
             val halted=f.get("halted");require(halted is Boolean)
             RepiCpuFold(start,end,candidate,finite(f,"equity",0.0,1e100),finite(f,"control",0.0,1e100),
-                finite(f,"hold",0.0,1e100),finite(f,"drawdown",0.0,100.0),halted,finite(f,"fees",0.0,1e100))
+                finite(f,"hold",0.0,1e100),finite(f,"drawdown_pct",0.0,100.0),halted,finite(f,"fees",0.0,1e100))
         }
         require(folds.zipWithNext().all{(a,b)->a.end<b.start})
         val r=RepiCpuResult(name,digest,symbol,currency,source,input,mode,finite(c,"fee_pct",0.0,10.0),
