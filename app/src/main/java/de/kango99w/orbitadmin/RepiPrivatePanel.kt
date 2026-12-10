@@ -60,6 +60,14 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             onOfflineStatus()
         }
     }
+    var stressAttempted by remember(state.offlineStatus?.observed,state.signedIn){mutableStateOf(false)}
+    LaunchedEffect(state.signedIn,state.offlineStatus?.observed,selectedTab,foreground,busy,reauth,refreshResults){
+        if(state.signedIn&&state.offlineStatus!=null&&selectedTab==0&&foreground&&!busy&&!reauth&&refreshResults&&!stressAttempted){
+            kotlinx.coroutines.delay(700)
+            stressAttempted=true
+            onStress()
+        }
+    }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
     if(trustConfirm)AlertDialog(onDismissRequest={trustConfirm=false},title={Text("信任此私人设备7天？")},text={Text("仅近期密码+动态码认证后登记。密钥由本机Android Keystore保存；不保存动态码或会话Cookie。到期不自动延长。")},confirmButton={TextButton(enabled=!busy,onClick={trustConfirm=false;onEnrollTrust()}){Text("确认登记")}},dismissButton={TextButton(onClick={trustConfirm=false}){Text("取消")}})
     if(forgetConfirm)AlertDialog(onDismissRequest={forgetConfirm=false},title={Text("清除本机设备凭据？")},text={Text("本机将无法使用该密钥；不代表服务器已撤销登记。可在完整认证后管理服务器设备。")},confirmButton={TextButton(onClick={forgetConfirm=false;onForgetTrust()}){Text("清除")}},dismissButton={TextButton(onClick={forgetConfirm=false}){Text("取消")}})
