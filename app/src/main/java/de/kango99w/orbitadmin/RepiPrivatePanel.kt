@@ -27,21 +27,25 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     var confirmAuto by remember{mutableStateOf(false)}
     var autoRefresh by remember{mutableStateOf(true)}
     var historyExpanded by remember{mutableStateOf(false)}
+    var historyPage by remember{mutableStateOf(0)}
+    var selectedTab by remember{mutableStateOf(0)}
+    val scroll=rememberScrollState()
     val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
     var symbols by remember{mutableStateOf(setOf("NVDA"))}
     var interval by remember{mutableStateOf(5)}
     var tokenSource by remember{mutableStateOf(false)}
     var tokenInterval by remember{mutableStateOf(15)}
-    LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh){
-        if(autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
+    LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh,selectedTab){
+        if(selectedTab==1&&autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
             kotlinx.coroutines.delay(3000)
             onJob(null,null,null)
         }
     }
+    LaunchedEffect(selectedTab){scroll.scrollTo(0)}
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-        .imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        .imePadding().verticalScroll(scroll).padding(12.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp)){
         TextButton(onClick=onBack){Text("返回研究面板")}
         Text("私人行情服务",style=MaterialTheme.typography.headlineSmall)
@@ -68,7 +72,6 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }){Text("登录并检查额度")}
         }else{
             val job=state.job
-            var selectedTab by remember{mutableStateOf(0)}
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 listOf("长期研究","任务管理","行情研究","额度").forEachIndexed{i,label->
@@ -129,14 +132,19 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                     OutlinedButton(enabled=!busy,onClick={pendingJob="HISTORY"},modifier=Modifier.fillMaxWidth()){Text("启动历史数据训练")}
                 }
             }else Text("先查询主机状态，再提交新任务。")
-            OutlinedButton(enabled=!busy,onClick={historyExpanded=!historyExpanded;if(historyExpanded)onJobHistory()},modifier=Modifier.fillMaxWidth()){Text(if(historyExpanded)"收起历史任务" else "查看历史任务")}
+            OutlinedButton(enabled=!busy,onClick={historyExpanded=!historyExpanded;if(historyExpanded){historyPage=0;onJobHistory()}},modifier=Modifier.fillMaxWidth()){Text(if(historyExpanded)"收起历史任务" else "查看历史任务")}
             if(historyExpanded){
                 val history=state.jobHistory
                 if(history==null)Text("尚未获取历史任务")
                 else if(history.isEmpty())Text("暂无历史任务")
-                else history.forEach{old->
+                else {
+                    val pages=history.chunked(6)
+                    val index=historyPage.coerceIn(0,pages.lastIndex)
+                    pages[index].forEach{old->
                     Text("${old.mode} · ${old.state} · "+java.time.Instant.ofEpochSecond(old.createdAt),style=MaterialTheme.typography.bodySmall)
                     if(old.state=="SUCCEEDED"&&old.mode=="HISTORY")TextButton(enabled=!busy,onClick={onReadJob(old.id)}){Text("查看该次报告")}
+                    }
+                    RepiPageControls(index,pages.size){historyPage=it}
                 }
             }
             pendingJob?.let{mode->
