@@ -4390,8 +4390,8 @@ class MainActivity : FragmentActivity() {
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text("新邮件",style=MaterialTheme.typography.headlineSmall)
-                    Text("Orbit 私人发信 · 已授权身份",
+                    Text(if(privateMailReady)"发信身份" else "新邮件",style=MaterialTheme.typography.titleMedium)
+                    Text("Orbit 私人发信 · 独立授权",
                         style=MaterialTheme.typography.labelSmall)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -4454,8 +4454,7 @@ class MainActivity : FragmentActivity() {
                 val recipientValid=NativePrivateMailClient.validEmailList(privateMailTo,true)
                 val copyValid=NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
                 val attachmentSummary=PrivateComposePresentation.attachments(privateMailFiles.map{it.sizeBytes})
-                HorizontalDivider()
-                Text("发件人",style=MaterialTheme.typography.labelLarge)
+                Text("发件人",style=MaterialTheme.typography.labelMedium)
                 Box(modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(enabled=!privateMailBusy,
                         onClick={privateMailSenderDropdown=true},
@@ -4492,7 +4491,7 @@ class MainActivity : FragmentActivity() {
                         PrivateContactPolicy.complete(privateMailTo,address)?.let{privateMailTo=it}
                     }})
                 TextButton(onClick={privateMailExpandCc=!privateMailExpandCc}) {
-                    Text(if(privateMailExpandCc) "收起 CC / BCC" else "CC / BCC")
+                    Text(if(privateMailExpandCc) "收起 CC / BCC" else "CC / BCC · "+(PrivateComposePresentation.recipientCount(privateMailCc)+PrivateComposePresentation.recipientCount(privateMailBcc)))
                 }
                 if(privateMailExpandCc) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
@@ -4518,14 +4517,14 @@ class MainActivity : FragmentActivity() {
                     enabled=!privateMailBusy,
                     onValueChange={privateMailSubject=it.take(200)},
                     label={Text("主题")},singleLine=true,
-                    supportingText={Text("${privateMailSubject.length}/200")},
+                    supportingText=if(privateMailSubject.length>=180){{Text("${privateMailSubject.length}/200")}} else null,
                     modifier=Modifier.fillMaxWidth())
                 HorizontalDivider()
                 OutlinedTextField(value=privateMailText,
                     enabled=!privateMailBusy,
                     onValueChange={privateMailText=it.take(20_000)},
                     label={Text("邮件正文")},minLines=9,maxLines=18,
-                    supportingText={Text("${privateMailText.length}/20000")},
+                    supportingText=if(privateMailText.length>=18000){{Text("${privateMailText.length}/20000")}} else null,
                     modifier=Modifier.fillMaxWidth())
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),
                     verticalAlignment=Alignment.CenterVertically) {
@@ -4552,15 +4551,41 @@ class MainActivity : FragmentActivity() {
                 TextButton(enabled=!privateMailBusy,onClick={scheduleExpanded=!scheduleExpanded}) {
                     Text(if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) "定时发送 · ${privateMailScheduledAt.ifBlank { "未设置" }}" else "定时发送（可选）")
                 }
-                if(scheduleExpanded || privateMailScheduledAt.isNotBlank()) OutlinedTextField(value=privateMailScheduledAt,
-                    enabled=!privateMailBusy,
-                    onValueChange={privateMailScheduledAt=it.take(40)},
-                    label={Text("定时发送 UTC（选填）")},
-                    placeholder={Text("YYYY-MM-DDTHH:MM:SSZ")},
-                    singleLine=true,modifier=Modifier.fillMaxWidth())
-                Text("定时邮件最多提前 30 天；不能附加文件。发送失败保留正文，" +
-                    "网络超时重试沿用同一请求 ID。",
-                    style=MaterialTheme.typography.labelSmall)
+                if(scheduleExpanded || privateMailScheduledAt.isNotBlank()){
+                    val zone=java.time.ZoneId.systemDefault()
+                    val localScheduled=runCatching{java.time.Instant.parse(privateMailScheduledAt).atZone(zone)}.getOrNull()
+                    if(localScheduled!=null)Text("本地时间："+localScheduled.format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm z")),style=MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        OutlinedButton(enabled=!privateMailBusy&&privateMailFiles.isEmpty()&&contactOwner!=null,onClick={
+                            val epoch=privateMailClient.epoch()
+                            val now=java.time.ZonedDateTime.now(zone).plusMinutes(5)
+                            val initial=localScheduled?.takeIf{it.isAfter(now)}?:now
+                            fun validOwner()=unlocked&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.PRIVATE&&privateMailReady&&!privateMailBusy&&privateDraftScope()==contactOwner&&privateMailClient.epoch()==epoch
+                            android.app.DatePickerDialog(this@MainActivity,{_,year,month,day->
+                                if(validOwner())android.app.TimePickerDialog(this@MainActivity,{_,hour,minute->
+                                    if(validOwner()){
+                                        val local=java.time.LocalDateTime.of(year,month+1,day,hour,minute)
+                                        val offsets=zone.rules.getValidOffsets(local)
+                                        if(offsets.size!=1)privateMailError="所选当地时间存在夏令时歧义或不存在，请选择其他时间或手动填写 UTC。"
+                                        else{
+                                            val candidate=local.toInstant(offsets.single()).toString()
+                                            val error=PrivateComposePresentation.scheduleError(candidate,privateMailFiles.isNotEmpty(),System.currentTimeMillis())
+                                            if(error==null){privateMailScheduledAt=candidate;privateMailError=""}else privateMailError=error
+                                        }
+                                    }
+                                },initial.hour,initial.minute,true).show()
+                            },initial.year,initial.monthValue-1,initial.dayOfMonth).apply{
+                                datePicker.minDate=System.currentTimeMillis()
+                                datePicker.maxDate=System.currentTimeMillis()+30L*24*60*60*1000
+                            }.show()
+                        },modifier=Modifier.weight(1f)){Text("选择日期与时间")}
+                        TextButton(enabled=!privateMailBusy,onClick={privateMailScheduledAt="";scheduleExpanded=false}){Text("清除")}
+                    }
+                    OutlinedTextField(value=privateMailScheduledAt,enabled=!privateMailBusy,onValueChange={privateMailScheduledAt=it.take(40)},
+                        label={Text("UTC 时间（高级）")},placeholder={Text("YYYY-MM-DDTHH:MM:SSZ")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                    Text("最多提前 30 天；定时发送不能附加文件。",style=MaterialTheme.typography.labelSmall)
+                }
+                Text("失败保留正文；网络超时重试沿用同一请求 ID。",style=MaterialTheme.typography.labelSmall)
                 val scheduleError=PrivateComposePresentation.scheduleError(privateMailScheduledAt,privateMailFiles.isNotEmpty(),System.currentTimeMillis())
                 if(scheduleError!=null)Text(scheduleError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 val canSubmit=!privateMailBusy && privateMailReady && recipientValid && copyValid &&
