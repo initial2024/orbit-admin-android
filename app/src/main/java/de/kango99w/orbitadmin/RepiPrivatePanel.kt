@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
     var fee by remember{mutableStateOf("20")}
@@ -69,6 +69,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         }else{
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
+            RepiCampaignPanel(state.campaign,busy,onCampaign)
             val automation=state.automation
             Text("自动历史研究",style=MaterialTheme.typography.titleMedium)
             Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，24小时最多 ${automation.dailyLimit} 次";else->"已暂停"})
