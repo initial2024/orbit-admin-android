@@ -33,7 +33,7 @@ private fun ResearchMetric(label:String,value:String,modifier:Modifier=Modifier)
 }
 
 @Composable
-private fun ResearchReturnBar(label:String,value:Double,scale:Double,series:Color){
+internal fun ResearchReturnBar(label:String,value:Double,scale:Double,series:Color){
     val axis=MaterialTheme.colorScheme.outline
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
         Text(label,Modifier.width(60.dp),style=MaterialTheme.typography.labelSmall)
