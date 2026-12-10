@@ -33,7 +33,7 @@ internal fun OrbitInboxMailRow(
         color=if(selected)palette.primaryContainer else if(unread==true)palette.primaryContainer.copy(alpha=0.24f)
             else palette.surface
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min=72.dp).padding(horizontal=10.dp,vertical=8.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=10.dp,vertical=7.dp),
             horizontalArrangement=Arrangement.spacedBy(11.dp),
             verticalAlignment=Alignment.CenterVertically) {
             if(selectionMode) Checkbox(checked=selected,onCheckedChange=null) else avatar()
@@ -54,7 +54,7 @@ internal fun OrbitInboxMailRow(
                     maxLines=2,overflow=TextOverflow.Ellipsis,
                     style=if(unread==true)MaterialTheme.typography.titleSmall
                         else MaterialTheme.typography.bodyMedium)
-                Row(verticalAlignment=Alignment.CenterVertically,
+                if(sourceLabel.isNotBlank() || possibleCode || historical) Row(verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     if(sourceLabel.isNotBlank())Text(sourceLabel,modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=palette.primary)
                     else Spacer(Modifier.weight(1f))
