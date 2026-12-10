@@ -17,15 +17,23 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
+    var autoRefresh by remember{mutableStateOf(true)}
+    var historyExpanded by remember{mutableStateOf(false)}
     val busy=state.busy||vaultBusy
     var totp by remember{mutableStateOf("")}
     var symbols by remember{mutableStateOf(setOf("NVDA"))}
     var interval by remember{mutableStateOf(5)}
     var tokenSource by remember{mutableStateOf(false)}
     var tokenInterval by remember{mutableStateOf(15)}
+    LaunchedEffect(state.signedIn,state.job?.id,state.job?.state,busy,autoRefresh){
+        if(autoRefresh&&state.signedIn&&state.job?.active==true&&!busy){
+            kotlinx.coroutines.delay(3000)
+            onJob(null,null)
+        }
+    }
     BackHandler{onBack()}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         .imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -57,11 +65,18 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             val job=state.job
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
             Text("仅固定研究任务；历史训练使用管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
+                Text("执行中自动刷新（仅当前页面）",Modifier.padding(start=8.dp))
+            }
             OutlinedButton(enabled=!busy,onClick={onJob(null,null)},modifier=Modifier.fillMaxWidth()){Text("查询训练任务状态")}
             if(job!=null){
                 val status=when(job.state){"IDLE"->"空闲";"QUEUED"->"等待";"RUNNING"->"执行中";"CANCELLING"->"取消处理中";"CANCELLED"->"已取消";"FAILED"->"失败";else->"完成"}
                 Text("任务：$status · "+if(job.mode=="SMOKE")"合成验收" else if(job.mode=="HISTORY")"历史研究" else "—")
+                if(job.error.isNotBlank())Text(if(job.error=="SERVICE_RESTARTED")"主机重启中断任务，未自动重跑。" else "任务错误："+job.error,color=MaterialTheme.colorScheme.error)
                 if(job.active){Text("阶段："+job.phase)
+                    if(job.total>0){LinearProgressIndicator(progress={job.done.toFloat()/job.total},modifier=Modifier.fillMaxWidth());Text("已完成 ${job.done}/${job.total} 轮")}
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
                     OutlinedButton(enabled=!busy&&job.state!="CANCELLING",onClick={onJob(null,job.id)},modifier=Modifier.fillMaxWidth()){Text("请求取消任务")}
                 }else{
                     if(job.state=="SUCCEEDED"){
@@ -73,6 +88,16 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                     OutlinedButton(enabled=!busy,onClick={pendingJob="HISTORY"},modifier=Modifier.fillMaxWidth()){Text("启动历史数据训练")}
                 }
             }else Text("先查询主机状态，再提交新任务。")
+            OutlinedButton(enabled=!busy,onClick={historyExpanded=!historyExpanded;if(historyExpanded)onJobHistory()},modifier=Modifier.fillMaxWidth()){Text(if(historyExpanded)"收起历史任务" else "查看历史任务")}
+            if(historyExpanded){
+                val history=state.jobHistory
+                if(history==null)Text("尚未获取历史任务")
+                else if(history.isEmpty())Text("暂无历史任务")
+                else history.forEach{old->
+                    Text("${old.mode} · ${old.state} · "+java.time.Instant.ofEpochSecond(old.createdAt),style=MaterialTheme.typography.bodySmall)
+                    if(old.state=="SUCCEEDED"&&old.mode=="HISTORY")TextButton(enabled=!busy,onClick={onReadJob(old.id)}){Text("查看该次报告")}
+                }
+            }
             pendingJob?.let{mode->
                 AlertDialog(onDismissRequest={pendingJob=null},title={Text("确认提交研究任务？")},text={Text(if(mode=="SMOKE")"使用合成数据执行有限CPU验收。" else "使用服务器已配置历史数据，按固定成本假设模拟训练；不自动交易。")},confirmButton={TextButton(enabled=!busy,onClick={pendingJob=null;onJob(mode,null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
             }

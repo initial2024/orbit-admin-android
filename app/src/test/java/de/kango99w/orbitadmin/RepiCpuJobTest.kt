@@ -14,4 +14,14 @@ class RepiCpuJobTest{
         val j=JSONObject("""{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"SMOKE","state":"RUNNING","phase":"EVALUATING","execution":"DISABLED","result":{}}""")
         assertTrue(runCatching{RepiCpuJob.parse(j)}.isFailure)
     }
+    @Test fun progressAndInterruptedHistory(){
+        val j=JSONObject("""{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"SMOKE","state":"RUNNING","phase":"EVALUATING","execution":"DISABLED","folds_done":2,"folds_total":3}""")
+        assertEquals(2,RepiCpuJob.parse(j).done)
+        j.put("folds_done",4)
+        assertTrue(runCatching{RepiCpuJob.parse(j)}.isFailure)
+        val list=JSONObject("""{"execution":"DISABLED","jobs":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"HISTORY","state":"FAILED","execution":"DISABLED","created_at":1}]}""")
+        assertEquals("FAILED",RepiCpuJobSummary.parseList(list).single().state)
+        list.getJSONArray("jobs").put(list.getJSONArray("jobs").getJSONObject(0))
+        assertTrue(runCatching{RepiCpuJobSummary.parseList(list)}.isFailure)
+    }
 }

@@ -16,7 +16,7 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null)
 internal class RepiApiFailure(val reason:String):Exception(reason)
 
 /** Fixed first-party HTTPS origin, in-memory independent session; no browser cookies, redirects,
@@ -44,7 +44,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     @Synchronized private fun reject(expected:Long){if(generation==expected){generation++;cookie=null}}
     private data class Response(val json:JSONObject,val session:String?)
     private fun call(path:String,body:JSONObject?,token:String?,expected:Long):Response{
-        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel"))
+        require(path in setOf("/auth/password","/auth/logout","/api/quota","/api/research","/api/sec","/api/cpu-results","/api/cpu-jobs","/api/cpu-jobs/cancel","/api/cpu-jobs/history","/api/cpu-jobs/read"))
         ticket(expected)
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
@@ -153,6 +153,17 @@ internal class RepiNativeApi(configuredOrigin:String) {
         }
         val path=if(cancelId!=null)"/api/cpu-jobs/cancel" else "/api/cpu-jobs"
         return RepiCpuJob.parse(call(path,payload,t,g).json)
+    }
+    fun cpuJobHistory(expected:Long=epoch()):List<RepiCpuJobSummary>{
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        return RepiCpuJobSummary.parseList(call("/api/cpu-jobs/history",null,t,g).json)
+    }
+    fun cpuJobReport(id:String,expected:Long=epoch()):RepiReport{
+        require(id.matches(Regex("[a-f0-9]{32}")))
+        val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
+        val job=RepiCpuJob.parse(call("/api/cpu-jobs/read",JSONObject().put("id",id),t,g).json)
+        if(job.id!=id||job.state!="SUCCEEDED"||job.mode!="HISTORY")throw RepiApiFailure("NO_HISTORICAL_REPORT")
+        return job.report?:throw RepiApiFailure("NO_HISTORICAL_REPORT")
     }
     fun logout(expected:Long=epoch()){
         val (next,t)=synchronized(this){
