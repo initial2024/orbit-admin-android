@@ -51,6 +51,7 @@ fun NativeMailReadingContent(
     var confirmLink by remember(messageKey) { mutableStateOf<NativeSafeMailLink?>(null) }
     var notice by remember(messageKey) { mutableStateOf("") }
     var readingSize by remember(messageKey) { mutableStateOf(16) }
+    var readingSettingsExpanded by remember(messageKey) { mutableStateOf(false) }
     val locale=java.util.Locale.getDefault()
     fun t(zh:String,hant:String,en:String)=when {
         MailCodeCandidate.isTraditionalChinese(locale)->hant
@@ -98,6 +99,14 @@ fun NativeMailReadingContent(
                 }
             }
         }
+        Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+            verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+            Text(t("邮件正文","郵件正文","Message"),style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            TextButton(onClick={readingSettingsExpanded=!readingSettingsExpanded}){
+                Text(if(readingSettingsExpanded)t("收起设置","收起設定","Hide settings") else t("阅读设置","閱讀設定","Reading settings"))
+            }
+        }
+        if(readingSettingsExpanded){
         Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             if(html.isNotBlank()) {
                 OutlinedButton(onClick={formatted=true}) {
@@ -108,10 +117,11 @@ fun NativeMailReadingContent(
                 }
             } else Text(t("纯文本正文","純文字正文","Plain text body"),style=MaterialTheme.typography.labelMedium)
         }
-        Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled=readingSize>14,onClick={readingSize=(readingSize-2).coerceAtLeast(14)}) { Text(t("字号 −","字級 −","A −")) }
             TextButton(onClick={readingSize=16}) { Text("${readingSize}sp") }
             OutlinedButton(enabled=readingSize<22,onClick={readingSize=(readingSize+2).coerceAtMost(22)}) { Text(t("字号 ＋","字級 ＋","A +")) }
+        }
         }
         Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.35f)) {
           Column(modifier=Modifier.padding(14.dp)) {
