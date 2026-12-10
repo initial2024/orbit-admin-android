@@ -142,23 +142,352 @@ class MainActivity : FragmentActivity() {
 
     private var showRepi by mutableStateOf(false)
     private var repiNotice by mutableStateOf("")
-    private var repiView:WebView?=null
+    private var repiReports by mutableStateOf<List<RepiReport>>(emptyList())
+    private var repiPaperRuns by mutableStateOf<List<RepiPaperRun>>(emptyList())
+    private var repiPaperControl by mutableStateOf(RepiPaperControl())
+    private var repiImportedCheckpoints by mutableStateOf<List<RepiPaperCheckpoint>>(emptyList())
+    private val repiCheckpointEpoch=AtomicLong()
+    private fun dismissRepiCheckpoint(){
+        repiCheckpointEpoch.incrementAndGet()
+        repiImportedCheckpoints=emptyList()
+    }
+    private fun restoreRepiCheckpoint(checkpoint:RepiPaperCheckpoint){
+        if(!unlocked||!showRepi||repiPrivatePanel||checkpoint !in repiImportedCheckpoints)return
+        runCatching{repiPaperControl.restore(checkpoint)}.onSuccess{
+            repiPaperControl=it;dismissRepiCheckpoint();repiNotice="已恢复模拟参数；未继承审核结果"
+        }.onFailure{repiNotice="无法恢复：回退点无效或版本已达上限"}
+    }
+    private val repiCheckpointPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content")return@registerForActivityResult
+        val epoch=repiCheckpointEpoch.incrementAndGet()
+        repiIo.execute{
+            val parsed=runCatching{
+                val bytes=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(epoch==repiCheckpointEpoch.get())
+                        val n=input.read(buf);if(n<0)break
+                        require(bytes.size()+n<=768*1024);bytes.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                RepiPaperCheckpointParser.parse(bytes.toByteArray().toString(Charsets.UTF_8))
+            }.getOrNull()
+            runOnUiThread{
+                if(unlocked&&showRepi&&!repiPrivatePanel&&epoch==repiCheckpointEpoch.get()){
+                    repiImportedCheckpoints=parsed.orEmpty()
+                    repiNotice=if(parsed!=null)"已读取回退点，请确认恢复参数" else "回退点文件无效"
+                }
+            }
+        }
+    }
+    private fun importRepiCheckpoint(){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        dismissRepiCheckpoint()
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiCheckpointPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开回退点文件";updateRepiCapture()}
+    }
+    private fun reviewRepiPaper(run:RepiPaperRun){
+        if(!unlocked||!showRepi||repiPrivatePanel||run !in repiPaperRuns)return
+        runCatching{repiPaperControl.review(run)}.onSuccess{repiPaperControl=it;repiNotice="模拟候选评估完成"}.onFailure{repiNotice="候选评估被拒绝：样本不足、重复数据或版本不一致"}
+    }
+    private fun promoteRepiPaper(){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.promote()}.onSuccess{repiPaperControl=it;repiNotice="已切换模拟策略；保留原版本"}.onFailure{repiNotice="候选尚未通过门禁或已失效"}
+    }
+    private fun rollbackRepiPaper(id:Int){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        runCatching{repiPaperControl.rollback(id)}.onSuccess{repiPaperControl=it;repiNotice="已创建回退版本；历史结果未改写"}.onFailure{repiNotice="回退不可用或版本上限已达"}
+    }
+    private var repiPendingExport:String?=null
+    private val repiExportEpoch=AtomicLong()
+    private fun recordRepiPaper(run:RepiPaperRun){
+        if(!unlocked||!showRepi||repiPrivatePanel)return
+        repiPaperRuns=(listOf(run)+repiPaperRuns).take(6)
+        if(run.bars.size>=60&&run.revision==repiPaperControl.active.id&&repiPaperControl.reviews.size<12&&repiPaperControl.reviews.none{it.dataId==run.dataId})
+            reviewRepiPaper(run)
+    }
+    private fun clearRepiPaper(){
+        repiExportEpoch.incrementAndGet()
+        repiPendingExport=null
+        repiPaperRuns=emptyList()
+    }
+    private val repiExportPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        val payload=repiPendingExport
+        repiPendingExport=null
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
+        if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||payload==null)return@registerForActivityResult
+        val generation=repiExportEpoch.incrementAndGet()
+        repiIo.execute{
+            val bytes=payload.toByteArray(Charsets.UTF_8)
+            val ok=try{
+                require(bytes.size<=768*1024&&generation==repiExportEpoch.get())
+                contentResolver.openOutputStream(uri,"w")?.use{out->
+                    var offset=0
+                    while(offset<bytes.size){
+                        check(generation==repiExportEpoch.get())
+                        val n=minOf(8192,bytes.size-offset)
+                        out.write(bytes,offset,n);offset+=n
+                    }
+                    out.flush()
+                    check(generation==repiExportEpoch.get())
+                }?:throw java.io.IOException("NO_OUTPUT")
+                generation==repiExportEpoch.get()
+            }catch(_:Exception){false}finally{bytes.fill(0)}
+            runOnUiThread{
+                if(unlocked&&showRepi&&generation==repiExportEpoch.get())
+                    repiNotice=if(ok)"模拟结果JSON已保存至所选位置" else "导出未完成，所选位置可能存在不完整文件"
+            }
+        }
+    }
+    private fun exportRepiPaper(payload:String){
+        if(!unlocked||!showRepi||repiPrivatePanel||pickerPending||documentPickerOutstanding)return
+        if(payload.toByteArray(Charsets.UTF_8).size>768*1024){repiNotice="导出数据超限";return}
+        repiPendingExport=payload
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiExportPicker.launch(if(payload.contains("\"schema\":\"repi.paper.checkpoint.v1\""))"repi-paper-checkpoints.json" else "repi-paper-results.json")}
+        catch(_:Exception){
+            repiPendingExport=null;pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+            repiNotice="无法打开系统保存选择器";updateRepiCapture()
+        }
+    }
+    private val repiApi by lazy { RepiNativeApi(BuildConfig.REPI_PRIVATE_ORIGIN) }
+    private var repiPrivatePanel by mutableStateOf(false)
+    private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
+    private var repiPasswordInput by mutableStateOf("")
+    private var repiVaultBusy by mutableStateOf(false)
+    private var repiVaultAt=0L
+    private var repiVaultNotice by mutableStateOf("")
+    private fun repiCredentialId():String?=repiApi.origin?.let{"repi:$it"}
+    private fun hasRepiVaultSheet():Boolean {
+        val age=SystemClock.elapsedRealtime()-repiVaultAt
+        return unlocked&&showRepi&&repiPrivatePanel&&repiVaultBusy&&repiVaultAt>0L&&age in 0..90_000L
+    }
+    private fun cancelRepiVault(){
+        repiPasswordVault.cancel()
+        repiVaultBusy=false;repiVaultAt=0L;repiPasswordInput="";repiVaultNotice=""
+    }
+    private fun chooseRepiVault(){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.signedIn||repiApiUi.busy||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime();repiVaultNotice=""
+        repiPasswordVault.choose{username,password,error->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(!unlocked||!showRepi||!repiPrivatePanel)return@choose
+            if(!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)){lock();return@choose}
+            if(error!=null||username!=id||password.isNullOrBlank()||password.length>1024){
+                repiVaultNotice=if(error!=null)"系统未提供密码，请手动输入或重新选择。" else "所选凭据不属于此 REPI 私人服务，未使用。"
+                return@choose
+            }
+            repiPasswordInput=password
+            repiVaultNotice="已填入 REPI 密码，请输入动态验证码后登录。"
+        }
+    }
+    private fun saveRepiVault(password:String){
+        val id=repiCredentialId()?:return
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiApiUi.signedIn||repiVaultBusy)return
+        repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime()
+        repiPasswordVault.saveAfterVerifiedLogin(id,password){saved,_->
+            repiVaultBusy=false;repiVaultAt=0L
+            if(unlocked&&showRepi&&repiPrivatePanel)
+                repiVaultNotice=if(saved)"REPI 密码已保存至系统密码箱。" else "未确认保存；仍可手动登录。"
+        }
+    }
+    private var repiApiUi by mutableStateOf(RepiApiUi(false))
+    private val repiNetworkIo=Executors.newSingleThreadExecutor()
+    private var repiNetworkGeneration=0L
+    private fun showRepiPrivatePanel(){
+        if(!unlocked||!showRepi||repiApiUi.busy)return
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
+        repiApiUi=repiApiUi.copy(configured=repiApi.origin!=null,signedIn=repiApi.signedIn())
+        repiPrivatePanel=true
+    }
+    private fun hideRepiPrivatePanel(){
+        cancelRepiVault()
+        if(repiApiUi.busy){
+            repiNetworkGeneration++
+            repiApi.clear()
+            repiApiUi=RepiApiUi(repiApi.origin!=null,message="已取消本地会话；服务端在途请求可能仍完成。")
+        }
+        repiRendered=false
+        repiPrivatePanel=false
+    }
+    private fun repiNetwork(action:(Long)->Pair<RepiReport?,RepiQuota?>,success:String,showReport:Boolean=false,onVerified:(()->Unit)?=null){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||repiApi.origin==null)return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在请求私人服务…")
+        repiNetworkIo.execute{
+            val result=runCatching{action(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason ?: "NETWORK_OR_RESPONSE_ERROR"
+                val signed=repiApi.signedIn()
+                repiApiUi=RepiApiUi(true,signed,false,
+                    if(value==null)"请求未完成：$reason" else success,
+                    if(signed)value?.second else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null)
+                if(value!=null&&signed)onVerified?.invoke()
+                if(value!=null&&value.first!=null&&showReport&&signed){
+                    repiGeneration.incrementAndGet()
+                    repiReports=(listOf(requireNotNull(value.first))+repiReports).take(4)
+                    repiNotice="服务端已返回报告 · ${value.first!!.status} · 非实时成交报价"
+                    hideRepiPrivatePanel()
+                }
+            }
+        }
+    }
+    private fun repiLogin(password:String,totp:String,save:Boolean){
+        repiPasswordInput=""
+        repiNetwork({sessionEpoch->
+            repiApi.login(password,totp,sessionEpoch)
+            null to repiApi.quota(sessionEpoch)
+        },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
+    }
+    private fun repiQuota()=repiNetwork({sessionEpoch->null to repiApi.quota(sessionEpoch)},"额度已更新")
+    private fun repiResearch(symbols:List<String>,interval:Int)=repiNetwork({sessionEpoch->
+        repiApi.research(symbols,interval,sessionEpoch)
+    },"研究报告已返回",true)
+    private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
+    private fun repiSecResearch()=repiNetwork({sessionEpoch->repiApi.secResearch(sessionEpoch)},"SEC 公告快照已返回",true)
+    private fun repiCpuResults()=repiNetwork({sessionEpoch->repiApi.cpuResults(sessionEpoch)},"主机训练结果已返回",true)
+    private fun repiAuto(enabled:Boolean?){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在同步自动研究设置…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuAuto(enabled,sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val value=result.getOrNull()
+                repiApiUi=if(!signed)RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,automation=value,message=if(value==null)"未确认自动研究状态，请重新查询" else "已获取主机自动研究状态")
+            }
+        }
+    }
+    private fun repiJob(mode:String?,cancelId:String?,costs:RepiSimulationCosts?){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        // Explicit dialog-confirmed submissions may occur before activity focus returns.
+        if(mode==null&&cancelId==null&&!hasWindowFocus())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        val datasetId=if(mode=="HISTORY")repiApiUi.dataset?.id else null
+        repiApiUi=repiApiUi.copy(busy=true,message="正在与主机同步任务…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuJob(mode,cancelId,sessionEpoch,datasetId,costs)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)value else null,jobHistory=if(signed)repiApiUi.jobHistory else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,
+                    message=if(value!=null)"主机已返回任务状态" else "未确认任务状态：$reason；请查询状态，勿重复提交。")
+            }
+        }
+    }
+    private val repiDatasetPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+        if(!safe||!unlocked||!showRepi||!repiPrivatePanel){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||!repiApi.signedIn())return@registerForActivityResult
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,dataset=null,message="正在校验并上传所选数据集…")
+        repiNetworkIo.execute{
+            val result=runCatching{
+                val out=ByteArrayOutputStream()
+                contentResolver.openInputStream(uri)?.use{input->
+                    val buf=ByteArray(8192)
+                    while(true){
+                        check(repiApi.epoch()==sessionEpoch)
+                        val n=input.read(buf);if(n<0)break
+                        require(out.size()+n<=384*1024);out.write(buf,0,n)
+                    }
+                }?:throw java.io.IOException("NO_INPUT")
+                val raw=out.toByteArray()
+                try{repiApi.uploadDataset(raw,sessionEpoch)}finally{raw.fill(0)}
+            }
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn();val d=result.getOrNull()
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,dataset=if(signed)d else null,automation=if(signed)repiApiUi.automation else null,
+                    job=if(signed)repiApiUi.job else null,jobHistory=if(signed)repiApiUi.jobHistory else null,
+                    message=if(d!=null)"数据集已校验；请单独确认训练" else "上传未确认：检查文件格式、大小及会话；未启动训练")
+            }
+        }
+    }
+    private fun repiUploadDataset(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiDatasetPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiApiUi=repiApiUi.copy(message="无法打开文件选择器");updateRepiCapture()}
+    }
+    private fun repiJobHistory(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取任务历史…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.cpuJobHistory(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val signed=repiApi.signedIn()
+                val history=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=repiApiUi.copy(signedIn=signed,busy=false,job=if(signed)repiApiUi.job else null,
+                    jobHistory=if(signed)history else null,dataset=if(signed)repiApiUi.dataset else null,automation=if(signed)repiApiUi.automation else null,message=if(history!=null)"已读取任务历史" else "历史读取失败：$reason")
+            }
+        }
+    }
+    private fun repiReadJob(id:String)=repiNetwork({epoch->repiApi.cpuJobReport(id,epoch) to null},"历史任务报告已返回",true)
+    private fun repiJobReport(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||repiApiUi.busy||!repiApi.signedIn())return
+        val report=repiApiUi.job?.report?:return
+        repiGeneration.incrementAndGet()
+        repiReports=(listOf(report)+repiReports).take(4)
+        repiNotice="主机已返回历史研究报告 · 非实盘"
+        hideRepiPrivatePanel()
+    }
+    private fun repiLogout()=repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
+    private var repiRendered=false
+    private var repiForeground=false
     private val repiGeneration=AtomicLong()
     private val repiIo=Executors.newSingleThreadExecutor()
+    // Only the native, unlocked REPI research surface may be captured.
+    private fun updateRepiCapture(){
+        val deviceLocked=(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
+        if(unlocked&&showRepi&&!repiPrivatePanel&&repiRendered&&repiForeground&&hasWindowFocus()&&!pickerPending&&!documentPickerOutstanding&&!deviceLocked)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
     private val repiPicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
         val safe=pickerPending&&pickerReturnAllowed()
         pickerPending=false;pickerLaunchedAtMs=0L;documentPickerOutstanding=false
         if(!safe||!unlocked||!showRepi){lock();return@registerForActivityResult}
+        updateRepiCapture()
         if(uris.isEmpty())return@registerForActivityResult
         if(uris.size>RepiOfflinePolicy.MAX_IMPORT_FILES){repiNotice="单次最多4份报告";return@registerForActivityResult}
         val generation=repiGeneration.incrementAndGet()
-        val view=repiView
-        repiNotice="正在读取本地报告…"
+        repiNotice="正在自动校验报告…"
         repiIo.execute{
             val payload=try{
-                val arr=JSONArray()
                 var total=0
-                for((index,uri) in uris.withIndex()){
+                uris.map{uri->
                     require(uri.scheme=="content")
                     val out=ByteArrayOutputStream()
                     contentResolver.openInputStream(uri)?.use{input->
@@ -169,38 +498,50 @@ class MainActivity : FragmentActivity() {
                             out.write(buf,0,n)
                         }
                     }?:throw IllegalArgumentException("unreadable")
-                    val value=out.toByteArray().toString(Charsets.UTF_8)
-                    arr.put(JSONObject().put("name","report-${index+1}.json").put("text",value))
+                    RepiNativeParser.parse(out.toByteArray().toString(Charsets.UTF_8))
                 }
-                arr.toString().replace("\u2028","\\u2028").replace("\u2029","\\u2029")
             }catch(_:Exception){null}
             runOnUiThread{
-                if(!unlocked||!showRepi||generation!=repiGeneration.get()||view==null||view!==repiView||
-                    view.url!=RepiOfflinePolicy.ENTRY)return@runOnUiThread
-                if(payload==null){repiNotice="读取失败或报告超过384 KiB；未上传任何数据。";return@runOnUiThread}
-                view.evaluateJavascript("if(typeof window.repiImportLocalReports==='function'){window.repiImportLocalReports($payload);true}else{false}"){result->
-                    if(unlocked&&showRepi&&generation==repiGeneration.get()&&view===repiView)
-                        repiNotice=if(result=="true")"报告已交给本地校验器，请在自选页查看。" else "页面尚未就绪，请重新导入。"
-                }
+                if(!unlocked||!showRepi||generation!=repiGeneration.get())return@runOnUiThread
+                if(payload==null){repiNotice="导入失败：报告无效或超过384 KiB；原报告保留。";return@runOnUiThread}
+                repiReports=payload
+                repiNotice="已自动校验 ${payload.size} 份报告 · 仅保存在当前会话内存"
             }
         }
+    }
+    private fun clearRepiReports(){
+        repiGeneration.incrementAndGet()
+        repiReports=emptyList()
+        repiNotice="已清空当前报告"
     }
     private fun selectRepi(){
         if(!unlocked||!showProductChooser||documentPickerOutstanding)return
         repiGeneration.incrementAndGet()
-        repiNotice="离线研究 · 不联网，不连接交易账户"
+        repiRendered=false
+        repiNotice="原生离线研究 · 不连接交易账户"
         showRepi=true
     }
     private fun closeRepi(){
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        repiRendered=false
+        repiPrivatePanel=false
+        cancelRepiVault()
+        repiNetworkGeneration++
+        repiApi.clear()
+        repiApiUi=RepiApiUi(repiApi.origin!=null)
         repiGeneration.incrementAndGet()
-        repiView?.stopLoading();repiView=null
+        repiReports=emptyList()
+        clearRepiPaper()
+        repiPaperControl=RepiPaperControl()
+        dismissRepiCheckpoint()
         showRepi=false;repiNotice=""
     }
     private fun importRepiReports(){
-        if(!unlocked||!showRepi||repiView?.url!=RepiOfflinePolicy.ENTRY||pickerPending||documentPickerOutstanding)return
+        if(!unlocked||!showRepi||pickerPending||documentPickerOutstanding)return
         pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
         try{repiPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
-        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器"}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiNotice="无法打开系统文件选择器";updateRepiCapture()}
     }
 
     // Public directory metadata only; independent of mail and owner sessions.
@@ -780,6 +1121,7 @@ class MainActivity : FragmentActivity() {
     private val adminScreenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF && adminBriefAwayAtMs != 0L) lock()
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && showRepi) lock()
         }
     }
     private fun clearAdminBriefAway() {
@@ -1110,6 +1452,7 @@ class MainActivity : FragmentActivity() {
         initialUnlockPending = savedInstanceState == null
         resumeOrbitEntry = workspacePrefs.getBoolean("resume_orbit_entry", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         ContextCompat.registerReceiver(this, adminScreenOffReceiver,
             IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
         createNotificationChannel()
@@ -1183,7 +1526,37 @@ class MainActivity : FragmentActivity() {
             OrbitMailTheme(appearanceMode) {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
-                    if (unlocked && showRepi) RepiOfflineScreen(appearanceMode,repiNotice,::closeRepi,::importRepiReports){repiView=it}
+                    if (unlocked && showRepi) {
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto)
+                        else {
+                            RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
+                            // Do not unsecure a window during composition, before the research frame is submitted.
+                            val researchView=androidx.compose.ui.platform.LocalView.current
+                            androidx.compose.runtime.DisposableEffect(researchView){
+                                var active=true
+                                val observer=researchView.viewTreeObserver
+                                val committed=Runnable{
+                                    researchView.postOnAnimation{
+                                        if(active&&unlocked&&showRepi&&!repiPrivatePanel){
+                                            repiRendered=true
+                                            updateRepiCapture()
+                                        }
+                                    }
+                                }
+                                if(Build.VERSION.SDK_INT>=29&&researchView.isHardwareAccelerated&&observer.isAlive){
+                                    observer.registerFrameCommitCallback(committed)
+                                    researchView.invalidate()
+                                }
+                                onDispose{
+                                    active=false
+                                    repiRendered=false
+                                    if(Build.VERSION.SDK_INT>=29&&observer.isAlive)
+                                        observer.unregisterFrameCommitCallback(committed)
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                }
+                            }
+                        }
+                    }
                     else if (unlocked && showProductChooser) DestinationChooser()
                     else if (unlocked && adminRestoreChecking) AdminRestoreScreen()
                     else if (unlocked) AdminScreen() else LockScreen()
@@ -8317,8 +8690,15 @@ class MainActivity : FragmentActivity() {
         if (initialUnlockPending && !unlocked) requestUnlock()
     }
 
+    override fun onPause() {
+        repiForeground=false
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        repiForeground=true
         val away = adminBriefAwayAtMs
         if (away != 0L) {
             clearAdminBriefAway()
@@ -8336,6 +8716,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         if (pickerPending && !pickerReturnAllowed()) lock()
+        if(repiVaultBusy && !hasRepiVaultSheet()) lock()
         if(adminSystemCredentialBusy && !hasActiveCredentialSheet()) lock()
         if(adminPasskeySheetAtMs>0L && !hasPasskeySheet()) lock()
         refreshAvenqirPublicStatus()
@@ -8362,11 +8743,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        updateRepiCapture()
         if (hasFocus) SensitiveMailClipboard.clearExpired(this)
     }
 
     override fun onStop() {
-        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() ||
+        if ((pickerPending && pickerReturnAllowed()) || hasActiveCredentialSheet() || hasRepiVaultSheet() ||
             hasPasskeySheet()) {
             browser?.onPause()
             browser?.pauseTimers()
@@ -8469,6 +8851,7 @@ class MainActivity : FragmentActivity() {
         clearAdminBriefAway()
         closeRepi()
         repiIo.shutdownNow()
+        repiNetworkIo.shutdownNow()
         unregisterReceiver(adminScreenOffReceiver)
         adminPasskeyGeneration.incrementAndGet()
         nativeAdminPasskeys.cancel()
