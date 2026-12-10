@@ -268,6 +268,7 @@ class MainActivity : FragmentActivity() {
     private var repiTrustExpiry by mutableStateOf<Long?>(null)
     private var repiPrivatePanel by mutableStateOf(false)
     private val repiPasswordVault by lazy { NativeAdminPasswordCredentials(this) }
+    private val repiPasskeyGateway by lazy { NativeAdminPasskeyGateway(this) }
     private var repiPasswordInput by mutableStateOf("")
     private var repiVaultBusy by mutableStateOf(false)
     private var repiVaultAt=0L
@@ -279,6 +280,7 @@ class MainActivity : FragmentActivity() {
     }
     private fun cancelRepiVault(){
         repiPasswordVault.cancel()
+        repiPasskeyGateway.cancel()
         repiVaultBusy=false;repiVaultAt=0L;repiPasswordInput="";repiVaultNotice=""
     }
     private fun chooseRepiVault(){
@@ -363,6 +365,46 @@ class MainActivity : FragmentActivity() {
             repiApi.login(password,totp,sessionEpoch)
             null to repiApi.quota(sessionEpoch)
         },"私人会话已认证并核查额度",onVerified=if(save){{saveRepiVault(password)}}else null)
+    }
+    private fun repiPasskey(registration:Boolean){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||repiApi.signedIn()!=registration)return
+        val generation=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在核验 REPI 通行密钥服务…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.passkeyOptions(registration,repiPasskeyGateway::matchesInstalledCertificate,sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||generation!=repiNetworkGeneration||sessionEpoch!=repiApi.epoch())return@runOnUiThread
+                val request=result.getOrNull()
+                if(request==null){
+                    val code=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"OPTIONS_INVALID"
+                    repiApiUi=repiApiUi.copy(busy=false,message="通行密钥暂不可用：$code；密码与动态码仍可使用")
+                    return@runOnUiThread
+                }
+                if(!repiForeground||!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){lock();return@runOnUiThread}
+                repiVaultBusy=true;repiVaultAt=SystemClock.elapsedRealtime();repiPasswordInput=""
+                val done:(JSONObject?,String?)->Unit=done@{proof,error->
+                    if(!unlocked||!showRepi||!repiPrivatePanel||generation!=repiNetworkGeneration||sessionEpoch!=repiApi.epoch())return@done
+                    val allowed=hasRepiVaultSheet()&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)&&!(getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
+                    repiVaultBusy=false;repiVaultAt=0L
+                    if(!allowed){lock();return@done}
+                    if(proof==null||error!=null){
+                        repiApiUi=repiApiUi.copy(busy=false,message="通行密钥未完成；可使用原登录方式")
+                        return@done
+                    }
+                    repiNetworkIo.execute{
+                        val verified=runCatching{repiApi.passkeyVerify(request,proof)}
+                        runOnUiThread{
+                            if(!unlocked||!showRepi||!repiPrivatePanel||generation!=repiNetworkGeneration||sessionEpoch!=repiApi.epoch())return@runOnUiThread
+                            val signed=repiApi.signedIn()
+                            val note=if(verified.isSuccess){if(registration)"服务器确认 REPI 通行密钥登记" else "REPI 通行密钥登录已认证"}else "服务器未确认通行密钥；原登录方式仍可使用"
+                            repiApiUi=if(signed&&registration)repiApiUi.copy(busy=false,message=note) else RepiApiUi(true,signed,false,note)
+                        }
+                    }
+                }
+                if(registration)repiPasskeyGateway.register(request.challenge,done) else repiPasskeyGateway.signIn(request.challenge,done)
+            }
+        }
     }
     private fun repiEnrollTrust(){
         if(!repiForeground||!repiApi.signedIn())return
@@ -1662,7 +1704,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus,::repiPasskey)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
