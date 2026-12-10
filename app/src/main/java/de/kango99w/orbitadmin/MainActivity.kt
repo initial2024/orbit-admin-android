@@ -362,6 +362,22 @@ class MainActivity : FragmentActivity() {
     private fun repiTokenResearch(interval:Int)=repiNetwork({sessionEpoch->repiApi.tokenResearch(interval,sessionEpoch)},"代币现货研究报告已返回",true)
     private fun repiSecResearch()=repiNetwork({sessionEpoch->repiApi.secResearch(sessionEpoch)},"SEC 公告快照已返回",true)
     private fun repiCpuResults()=repiNetwork({sessionEpoch->repiApi.cpuResults(sessionEpoch)},"主机训练结果已返回",true)
+    private fun repiCampaign(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在读取长期研究回执…")
+        repiNetworkIo.execute{
+            val result=runCatching{repiApi.campaign(sessionEpoch)}
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                val value=result.getOrNull()
+                val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
+                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
+                else repiApiUi.copy(busy=false,campaign=value,message=if(value!=null)"已读取长期研究回执" else "长期研究回执未确认：$reason")
+            }
+        }
+    }
     private fun repiAuto(enabled:Boolean?){
         if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn())return
         val epoch=++repiNetworkGeneration
@@ -1527,7 +1543,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
@@ -6112,6 +6128,128 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    private fun ForwardEmailDomainEntry() {
+        var opened by remember { mutableStateOf(false) }
+        var input by remember { mutableStateOf("") }
+        var owns by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf<ForwardEmailDomainPolicy.State?>(null) }
+        var notice by remember { mutableStateOf("") }
+        val normalized=ForwardEmailDomainPolicy.normalize(input)
+        var confirmAction by remember { mutableStateOf("") }
+        fun request(action:String) {
+            val domain=normalized ?: return
+            if(busy || adminBusy || !unlocked || !adminAuthenticated ||
+                workspace!=MailWorkspace.ADMIN || adminPane!="domains" || (action!="status"&&!ForwardEmailDomainPolicy.permitted(action,result,owns)))return
+            val generation=adminGeneration.get()
+            val ownershipConfirmed=owns
+            val epoch=nativeAdminClient.requestEpoch()
+            busy=true;result=null;notice="正在向服务器核验…"
+            adminIo.execute {
+                val outcome=runCatching {
+                    val route="/api/admin/pieterj-mail/status"
+                    val before=nativeAdminClient.get(route,epoch)
+                    if(before.status!=200) Pair<ForwardEmailDomainPolicy.State?,String>(null,"状态读取失败（HTTP ${before.status}）；未提交登记。")
+                    else {
+                        val old=ForwardEmailDomainPolicy.lookup(before.value,domain)
+                        if(old==null) Pair(null,"服务器状态格式不完整；未提交登记。")
+                        else if(action=="status" || !ForwardEmailDomainPolicy.permitted(action,old,ownershipConfirmed)) Pair(old,"服务器状态已读取；不满足操作条件时不会提交修改。")
+                        else {
+                            val reply=if(action=="register") nativeAdminClient.post("/api/admin/pieterj-mail/domains",
+                                JSONObject().put("domain",domain).put("ingress","forwardemail_webhook"),epoch)
+                            else nativeAdminClient.patch("/api/admin/pieterj-mail/domains/"+domain,
+                                JSONObject().put("enabled",action=="reenable"),epoch)
+                            val after=nativeAdminClient.get(route,epoch)
+                            val verified=if(after.status==200)ForwardEmailDomainPolicy.lookup(after.value,domain) else null
+                            if(verified!=null && verified.state!="absent")
+                                Pair(verified,if(reply.status in 200..299) "已重新读取服务器状态。" else "操作响应 HTTP ${reply.status}；以下为重新读取的实际状态。")
+                            else Pair(null,"登记未获服务器状态确认（HTTP ${reply.status}）；请先刷新，勿重复提交。")
+                        }
+                    }
+                }.getOrElse { Pair(null,"请求未获确认，请先刷新域名状态。") }
+                runOnUiThread {
+                    busy=false
+                    if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
+                        adminPane!="domains" || generation!=adminGeneration.get() || !opened) {
+                        result=null;notice="";return@runOnUiThread
+                    }
+                    result=outcome.first;notice=outcome.second
+                }
+            }
+        }
+        OutlinedButton(enabled=adminAuthenticated&&!adminBusy,
+            modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp),
+            onClick={input="";owns=false;result=null;notice="";opened=true}) {
+            Text("新增收件域名 · Forward Email")
+        }
+        if(opened) AlertDialog(
+            onDismissRequest={if(!busy){opened=false;result=null;notice="";input=""}},
+            title={Text("管理员收件域名接入")},
+            text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("仅登记管理员私有收件域名。须先完成 Forward Email 的 MX/TXT 及 webhook 配置；不会修改 DNS 或直接激活。")
+                OutlinedTextField(value=input,onValueChange={input=it.take(253);result=null;notice="";owns=false},
+                    enabled=!busy,label={Text("域名（不含 @）")},singleLine=true,
+                    modifier=Modifier.fillMaxWidth())
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Checkbox(checked=owns,onCheckedChange={owns=it},enabled=!busy)
+                    Text("确认我拥有此域名，并可管理 Forward Email 路由。")
+                }
+                TextButton(enabled=normalized!=null&&!busy&&!adminBusy,onClick={request("status")}){Text("刷新服务器状态")}
+                if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
+                result?.let { state ->
+                    Text(when(state.state) {
+                        "active" -> "服务器已确认启用"
+                        "pending" -> "待验证邮件 · 暂不可创建邮箱"
+                        "disabled" -> "域名已停用；需要重新验证"
+                        else -> "尚未登记"
+                    })
+                    state.probe?.let { probe ->
+                        Text("从外部邮箱发送一封普通验证邮件到：")
+                        SelectionContainer { Text(probe) }
+                        TextButton(onClick={
+                            val clipboard=getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip=ClipData.newPlainText("验证地址",probe)
+                            if(android.os.Build.VERSION.SDK_INT>=33) {
+                                clip.description.extras=android.os.PersistableBundle().apply{
+                                    putBoolean("android.content.extra.IS_SENSITIVE",true)
+                                }
+                            }
+                            clipboard.setPrimaryClip(clip)
+                        }) { Text("复制验证地址") }
+                        TextButton(enabled=!busy,onClick={
+                            if(unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && adminPane=="domains") {
+                                val uri=Uri.parse("mailto:"+probe+"?subject="+Uri.encode("Orbit domain verification")+"&body="+Uri.encode("Domain verification"))
+                                runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SENDTO,uri),"选择外部邮箱")) }
+                                    .onFailure { notice="未找到邮件应用，请复制验证地址后使用外部邮箱。"}
+                            }
+                        }) { Text("编写验证邮件") }
+                        Text("发送后刷新状态；仅服务器确认 active 后才允许创建管理员邮箱。")
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("disable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="disable"}){Text("停用该域名")}
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("reenable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="reenable"}){Text("重新验证域名")}
+                    }
+                }
+            }},
+            confirmButton={Button(enabled=normalized!=null&&owns&&!busy&&!adminBusy&&result?.state=="absent",
+                onClick={request("register")}){Text("登记域名")}},
+            dismissButton={TextButton(enabled=!busy,onClick={
+                opened=false;result=null;notice="";input="";openAdminNativePane("domains",force=true)
+            }){Text("关闭")}}
+        )
+        if(opened && confirmAction.isNotEmpty()) AlertDialog(
+            onDismissRequest={confirmAction=""},
+            title={Text(if(confirmAction=="disable")"确认停用域名？" else "重新验证域名？")},
+            text={Text(if(confirmAction=="disable")"停用后该域名不再允许创建管理员邮箱或接收新邮件。不会删除现有邮件。" else "服务器将生成新的随机验证地址；必须重新完成真实邮件投递。")},
+            confirmButton={Button(onClick={val action=confirmAction;confirmAction="";request(action)}){Text("确认")}},
+            dismissButton={TextButton(onClick={confirmAction=""}){Text("取消")}}
+        )
+    }
+
+    @Composable
     private fun AdminDomainDetailsDialog() {
         val item=adminSelectedDomain ?: return
         val inventory=adminInventoryDomains.firstOrNull { it.domain==item.domain }
@@ -6550,7 +6688,9 @@ class MainActivity : FragmentActivity() {
             if(adminPane=="security" && adminPasskeyReauthAction.isNotBlank())
                 NativePasskeyReauthDialog()
             when (adminPane) {
-                "domains" -> AdminDomainManagement(
+                "domains" -> Column(modifier=Modifier.fillMaxSize()) {
+                    ForwardEmailDomainEntry()
+                    AdminDomainManagement(
                     rows=AdminDomainInventoryModels.combine(
                         adminManagedDomains,adminInventoryDomains),
                     inventoryStatus=adminInventoryStatus,
@@ -6562,7 +6702,8 @@ class MainActivity : FragmentActivity() {
                     expanded=adminDomainFiltersExpanded,
                     onExpand={adminDomainFiltersExpanded=!adminDomainFiltersExpanded},
                     busy=adminBusy
-                )
+                    )
+                }
                 "activation" -> Column(modifier=Modifier.fillMaxSize()) {
                     // An expired but revivable mailbox may have no recorded-address
                     // entry. Preserve that legitimate server-owned recovery path.
