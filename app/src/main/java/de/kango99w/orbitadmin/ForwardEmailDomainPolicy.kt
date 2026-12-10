@@ -14,7 +14,13 @@ internal object ForwardEmailDomainPolicy {
             !parts.last().matches(Regex("[a-z]{2,63}"))) return null
         return d
     }
-    data class State(val domain:String,val state:String,val probe:String?)
+    data class State(val domain:String,val state:String,val probe:String?,val managed:Boolean=false)
+    fun permitted(action:String,state:State?,owns:Boolean):Boolean = when(action) {
+        "register" -> owns && state?.state=="absent"
+        "disable" -> state?.managed==true && state.state in setOf("active","pending")
+        "reenable" -> owns && state?.managed==true && state.state=="disabled"
+        else -> false
+    }
     fun lookup(body:JSONObject?,domain:String):State? {
         val requests=body?.optJSONArray("domain_requests") ?: return null
         for(i in 0 until requests.length()) {
@@ -25,7 +31,7 @@ internal object ForwardEmailDomainPolicy {
             val address=row.optString("verification_address","")
             val probe=address.takeIf{state=="pending" && it.endsWith("@"+domain) &&
                 it.substringBefore('@').matches(Regex("v-[0-9a-f]{24}"))}
-            return State(domain,state,probe)
+            return State(domain,state,probe,true)
         }
         val domains=body.optJSONArray("admin_domains") ?: return null
         for(i in 0 until domains.length()) {
