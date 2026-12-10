@@ -68,8 +68,17 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }){Text("登录并检查额度")}
         }else{
             val job=state.job
+            var selectedTab by remember{mutableStateOf(0)}
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
-            RepiCampaignPanel(state.campaign,busy,onCampaign)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                listOf("长期研究","任务管理","行情研究","额度").forEachIndexed{i,label->
+                    FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
+                }
+            }
+            if(selectedTab==0){
+                RepiCampaignPanel(state.campaign,busy,onCampaign)
+            }
+            if(selectedTab==1){
             val automation=state.automation
             Text("自动历史研究",style=MaterialTheme.typography.titleMedium)
             Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，24小时最多 ${automation.dailyLimit} 次";else->"已暂停"})
@@ -146,7 +155,8 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                         Text("仅模拟研究，不自动交易。")
                     }},confirmButton={TextButton(enabled=!busy&&(mode=="SMOKE"||costs!=null),onClick={pendingJob=null;onJob(mode,null,if(mode=="HISTORY")costs else null)}){Text("确认提交")}},dismissButton={TextButton(onClick={pendingJob=null}){Text("取消")}})
             }
-            HorizontalDivider()
+            }
+            if(selectedTab==2){
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=!tokenSource,enabled=!busy,onClick={tokenSource=false},label={Text("美股原股 USD")})
@@ -181,8 +191,17 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("独立查询公告元数据，不消耗原股行情额度；不等于公告内容审计。",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=!busy,onClick=onCpuResults,modifier=Modifier.fillMaxWidth()){Text("拉取主机最新训练结果")}
             Text("仅读取已完成的 CPU 滚动验证结果，不启动训练、不调用行情API。",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(enabled=!busy,onClick=onQuota){Text("刷新额度")}
-            TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
+            }
+            if(selectedTab==3){
+                Text("行情请求额度",style=MaterialTheme.typography.titleMedium)
+                Text(state.quota?.display()?:"尚未查询行情请求额度")
+                Text("此处为原行情服务请求数估计，不是 Market History 每月 K 线用量。",style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled=!busy,onClick=onQuota,modifier=Modifier.fillMaxWidth()){Text("刷新行情请求额度")}
+                HorizontalDivider()
+                Text("账户与安全",style=MaterialTheme.typography.titleMedium)
+                Text("当前服务会话受服务器有效期和本机解锁控制；密码箱不等同于可信设备。",style=MaterialTheme.typography.bodySmall)
+                TextButton(enabled=!busy,onClick=onLogout){Text("退出私人服务")}
+            }
         }
     }
 }
