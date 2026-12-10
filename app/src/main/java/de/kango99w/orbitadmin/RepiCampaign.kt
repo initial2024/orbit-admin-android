@@ -5,6 +5,17 @@ import org.json.JSONObject
 internal data class RepiCampaignAttempt(val symbol:String,val state:String,val at:Long,val code:String)
 internal data class RepiCampaignResult(val symbol:String,val bars:Int,val folds:Int,val returns:Map<String,Double>,val warning:Boolean)
 internal data class RepiCampaign(val state:String,val active:Boolean,val completed:Int,val bars:Int,val observed:Long,val updated:Long?,val next:Long?,val deadline:Long?,val attempts:List<RepiCampaignAttempt>,val results:List<RepiCampaignResult>) {
+    fun receiptAgeSeconds(now:Long):Long? = if(now>=observed)now-observed else null
+    fun receiptFresh(now:Long):Boolean = receiptAgeSeconds(now)?.let{it<=120}==true
+    fun statusLabel(now:Long):String {
+        if(!receiptFresh(now))return "回执已过期或设备时间异常"
+        if(state=="RUNNING"&&!active)return "运行状态未获进程确认"
+        return when(state){
+            "NOT_STARTED"->"尚未启动";"READY"->"准备就绪";"RUNNING"->"主机报告采集／回测中"
+            "WAITING"->"等待下一时段";"PAUSED"->"暂停";"BLOCKED"->"阻断"
+            "STOPPED"->"停止";"EXPIRED"->"到期";"COMPLETE"->"完成";else->"进程离线"
+        }
+    }
     companion object {
         fun parse(j:JSONObject):RepiCampaign {
             require(j.optString("schema")=="repi.campaign.dashboard.v1" && j.optString("execution")=="DISABLED")

@@ -17,12 +17,16 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var expanded by remember{mutableStateOf(true)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
-    var showResults by remember{mutableStateOf(false)}
+    var showResults by remember{mutableStateOf(true)}
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
+    var now by remember{mutableStateOf(Instant.now().epochSecond)}
+    LaunchedEffect(expanded){
+        while(expanded){now=Instant.now().epochSecond;delay(15000)}
+    }
     LaunchedEffect(auto,expanded,busy){
-        if(auto&&expanded&&!busy){delay(30000);refresh()}
+        while(auto&&expanded&&!busy){delay(30000);refresh()}
     }
     val formatter=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())}
     fun at(t:Long?)=t?.let{formatter.format(Instant.ofEpochSecond(it))}?:"—"
@@ -39,12 +43,15 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                 if(snapshot==null)Text("尚未取得有效主机回执。请刷新；不会展示缓存为实时结果。")
                 else {
                     val s=snapshot
-                    val label=when(s.state){"NOT_STARTED"->"尚未启动";"READY"->"准备就绪";"RUNNING"->"采集／回测中";"WAITING"->"等待下一时段";"PAUSED"->"暂停";"BLOCKED"->"阻断";"STOPPED"->"停止";"EXPIRED"->"到期";"COMPLETE"->"完成";else->"进程离线"}
-                    Text(label+" · "+if(s.active)"进程锁在线" else "未检测到运行进程",style=MaterialTheme.typography.titleMedium)
+                    val fresh=s.receiptFresh(now)
+                    Text(s.statusLabel(now),style=MaterialTheme.typography.titleMedium)
+                    Text(if(!fresh)"历史回执 · 不代表当前进程或CPU状态" else if(s.active)"回执读取时检测到进程锁" else "回执读取时未检测到进程",
+                        color=if(fresh)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress={s.completed/112f},modifier=Modifier.fillMaxWidth())
                     Text("已完成 ${s.completed}/112 · ${s.bars} 根日线")
+                    Text("累计测试折：${s.results.sumOf{it.folds}}（跨标的不是独立时间窗口）",style=MaterialTheme.typography.bodySmall)
                     Text("当前标的："+(s.attempts.firstOrNull{it.state=="ATTEMPTED"}?.symbol?:"—"))
-                    Text("下次执行 ${at(s.next)} · 截止 ${at(s.deadline)}")
+                    Text("计划下次 ${at(s.next)} · 截止 ${at(s.deadline)}")
                     Text("读取于 ${at(s.observed)}；回执更新于 ${at(s.updated)}",style=MaterialTheme.typography.bodySmall)
                     TextButton(onClick={showSteps=!showSteps}){Text("采集与回测步骤（${s.attempts.size}）")}
                     if(showSteps){
@@ -61,7 +68,10 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                         HorizontalDivider()
                         Text("${r.symbol} · ${r.bars}根 · ${r.folds}折",style=MaterialTheme.typography.titleSmall)
                         if(r.warning)Text("大幅价格跳变：须核对公司行动")
-                        for((name,value) in r.returns)Text(name+"： "+String.format(Locale.ROOT,"%.2f%%",value))
+                        for((name,value) in r.returns)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                            Text(when(name){"CASH"->"现金基准";"EMA7_14"->"EMA 7/14";"EMA_HYSTERESIS"->"EMA 滞回";"TREND_FILTER"->"趋势过滤";"TREND_VOL_FILTER"->"趋势及波动率过滤";else->name},style=MaterialTheme.typography.bodySmall)
+                            Text(String.format(Locale.ROOT,"%+.2f%%",value),style=MaterialTheme.typography.bodyMedium,color=if(value<0)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                       RepiPageControls(index,pages.size){resultPage=it}
                     }
