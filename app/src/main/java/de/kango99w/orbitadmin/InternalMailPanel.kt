@@ -199,7 +199,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
             else{
                 Box{
                     OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text(active?.address?:"选择内部邮箱")}
-                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false}})}}
+                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false;lastReceipt=null}})}}
                 }
                 if(moreBoxes)TextButton(enabled=!busy&&pending==null,onClick={refreshBoxes(true)}){Text("加载更多可用邮箱")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
