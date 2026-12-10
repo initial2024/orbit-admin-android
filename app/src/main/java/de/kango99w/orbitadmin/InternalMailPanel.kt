@@ -96,6 +96,8 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
     var quota by remember{mutableStateOf<InternalMailProtocol.Quota?>(null)}
     var rows by remember{mutableStateOf<List<InternalMailProtocol.Item>>(emptyList())}
     var more by remember{mutableStateOf(false)}
+    var feedLoaded by remember{mutableStateOf(false)}
+    var lastReceipt by remember{mutableStateOf<String?>(null)}
     var detail by remember{mutableStateOf<InternalMailProtocol.Item?>(null)}
     var subject by remember{mutableStateOf("")}
     var body by remember{mutableStateOf("")}
@@ -148,31 +150,39 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         if(append&&!more)return
         if(tail!=null)payload.put("before_created_at",tail.time).put("before_id",tail.id)
         detail=null
-        if(!append){rows=emptyList();more=false}
+        if(!append){rows=emptyList();more=false;feedLoaded=false}
         request(direction,payload){r->
             val feed=if(r.status==200)InternalMailProtocol.feed(r.value,box.address,direction) else null
             val incoming=feed?.first
             val valid=incoming!=null&&(tail==null||incoming.all{it.time<tail.time||it.time==tail.time&&it.id<tail.id})&&incoming.zipWithNext().all{(a,b)->a.time>b.time||a.time==b.time&&a.id>b.id}&&(!append||incoming.none{item->rows.any{it.id==item.id}})
             if(valid&&feed!=null&&incoming!=null){
                 rows=if(append)rows+incoming else incoming
-                more=feed.second
+                more=feed.second;feedLoaded=true
                 note="已读取内部邮件 · ${rows.size} 封"+if(more)" · 可加载更多" else ""
             }else note="无法读取或核验内部邮件；可重试"
         }
+    }
+    fun refreshQuota(){
+        request("quota"){r->quota=if(r.status==200)InternalMailProtocol.quota(r.value)else null;if(quota==null)note="内部额度暂不可核验"}
     }
     fun send(){
         if(!available||busy||!auth())return
         val from=active?:return;val to=destination?:return
         if(subject.isBlank()||body.isBlank())return
         val payload=pending?:JSONObject().put("request_id",java.util.UUID.randomUUID().toString()).put("from_mailbox_id",from.id).put("to_mailbox_id",to.id).put("subject",subject).put("text",body)
-        pending=payload
+        pending=payload;lastReceipt=null
         request("send",payload){r->
             val id=if(r.status in listOf(200,201))InternalMailProtocol.receipt(r.value) else null
             if(id==null){note=if(r.status==429)"达到内部额度限制；可在额度恢复后使用同一请求重试" else "未获得有效投递回执；重试将沿用同一请求"}
-            else{pending=null;subject="";body="";target="";quota=null;tab=1;rows=emptyList();more=false;note="服务器确认内部投递 · "+id.take(12)+"；未消耗 Resend"}
+            else{pending=null;subject="";body="";target="";quota=null;tab=1;rows=emptyList();more=false;feedLoaded=false;lastReceipt=id.take(12);note="服务器确认内部投递"}
         }
     }
     LaunchedEffect(Unit){refreshBoxes();while(auth())delay(500);onDismiss()}
+    LaunchedEffect(available,selected,tab){
+        if(available&&active!=null&&pending==null){
+            if(tab==2)refreshQuota() else refreshFeed()
+        }
+    }
     Dialog(onDismissRequest={if(!busy&&pending==null)onDismiss()},properties=DialogProperties(usePlatformDefaultWidth=false,securePolicy=SecureFlagPolicy.SecureOn)){
       Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
@@ -181,7 +191,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                 TextButton(enabled=!busy&&pending==null,onClick=onDismiss){Text("返回")}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                listOf("内部收件","内部发件","写内部邮件").forEachIndexed{i,label->FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={tab=i;detail=null;rows=emptyList();more=false},label={Text(label)})}
+                listOf("内部收件","内部发件","写内部邮件").forEachIndexed{i,label->FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={if(tab!=i){tab=i;detail=null;rows=emptyList();more=false;feedLoaded=false}},label={Text(label)})}
             }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -189,12 +199,12 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
             else{
                 Box{
                     OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text(active?.address?:"选择内部邮箱")}
-                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;selected=b.id;detail=null;rows=emptyList();more=false})}}
+                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false}})}}
                 }
                 if(moreBoxes)TextButton(enabled=!busy&&pending==null,onClick={refreshBoxes(true)}){Text("加载更多可用邮箱")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(quota?.let{"今日 ${it.daily}/100 · 近60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
-                    TextButton(enabled=!busy,onClick={request("quota"){r->quota=if(r.status==200)InternalMailProtocol.quota(r.value)else null;if(quota==null)note="内部额度暂不可核验"}}){Text("额度")}
+                    TextButton(enabled=!busy,onClick={refreshQuota()}){Text("额度")}
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(tab==2){
@@ -221,7 +231,8 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                         TextButton(enabled=!busy,onClick={target="";subject=("Fwd: "+v.subject).take(200);body=("内部转发 · 原发件人 "+v.from+"\n\n"+v.text.orEmpty()).take(20000);detail=null;tab=2}){Text("内部转发")}
                     }else{
                         OutlinedButton(enabled=!busy&&active!=null,onClick={refreshFeed()},modifier=Modifier.fillMaxWidth()){Text("刷新"+if(tab==0)"内部收件" else "内部发件")}
-                        if(rows.isEmpty())Text("请刷新；仅显示服务器确认的内部记录。",style=MaterialTheme.typography.bodySmall)
+                        if(tab==1&&lastReceipt!=null)Text("投递已确认 · "+lastReceipt+" · Resend 用量不变",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                        if(rows.isEmpty())Text(if(busy)"正在读取…" else if(feedLoaded)"暂无内部邮件" else "未取得列表，请刷新重试",style=MaterialTheme.typography.bodySmall)
                         for(v in rows){
                             Card(modifier=Modifier.fillMaxWidth(),onClick={
                                 val b=active
@@ -240,7 +251,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                         if(more)OutlinedButton(enabled=!busy,onClick={refreshFeed(true)},modifier=Modifier.fillMaxWidth()){Text("加载更早的内部邮件")}
                     }
                 }
-                Text("仅限已授权内部邮箱 · 不消耗 Resend · 不属于外部验证码",style=MaterialTheme.typography.labelSmall)
+                Text("仅限已授权内部邮箱 · 保留7天 · 不消耗 Resend",style=MaterialTheme.typography.labelSmall)
             }
         }
       }
