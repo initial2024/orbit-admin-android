@@ -71,15 +71,20 @@ internal data class RepiSimulationCosts(val feeBps:Int=20,val slippageBps:Int=10
 }
 
 /** Owner-controlled automatic research policy; never a live trading mode. */
-internal data class RepiAutoStatus(val available:Boolean,val enabled:Boolean,val lastStartedAt:Long?,val costs:RepiSimulationCosts){
+internal data class RepiAutoStatus(val available:Boolean,val enabled:Boolean,val lastStartedAt:Long?,val costs:RepiSimulationCosts,val intervalSeconds:Int,val dailyLimit:Int,val startedLast24h:Int){
     companion object{
         fun parse(j:JSONObject):RepiAutoStatus{
-            require(j.getString("execution")=="DISABLED"&&j.getInt("interval_seconds")==86400)
+            require(j.getString("execution")=="DISABLED")
+            val interval=j.getInt("interval_seconds")
+            require(interval in setOf(3600,86400))
+            val limit=j.optInt("daily_limit",if(interval==86400)1 else -1)
+            val count=j.optInt("started_last_24h",if(interval==86400)0 else -1)
+            require(limit==86400/interval&&count in 0..limit)
             val available=j.get("available");val enabled=j.get("enabled")
             require(available is Boolean&&enabled is Boolean&&(!enabled||available))
             require(j.has("last_started_at"))
             val at=if(j.isNull("last_started_at"))null else j.getLong("last_started_at").also{require(it in 0L..4102444800L)}
-            return RepiAutoStatus(available,enabled,at,RepiSimulationCosts.parse(j.getJSONObject("costs")))
+            return RepiAutoStatus(available,enabled,at,RepiSimulationCosts.parse(j.getJSONObject("costs")),interval,limit,count)
         }
     }
 }

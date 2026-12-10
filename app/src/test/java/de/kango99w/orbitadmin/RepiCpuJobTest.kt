@@ -33,6 +33,12 @@ class RepiCpuJobTest{
     @Test fun automaticResearchStatus(){
         val j=JSONObject().put("execution","DISABLED").put("available",true).put("enabled",true).put("interval_seconds",86400).put("last_started_at",JSONObject.NULL).put("costs",RepiSimulationCosts().json())
         assertTrue(RepiAutoStatus.parse(j).enabled)
+        j.put("interval_seconds",3600).put("daily_limit",24).put("started_last_24h",3)
+        assertEquals(24,RepiAutoStatus.parse(j).dailyLimit)
+        assertEquals(3,RepiAutoStatus.parse(j).startedLast24h)
+        j.put("started_last_24h",25)
+        assertTrue(runCatching{RepiAutoStatus.parse(j)}.isFailure)
+        j.put("started_last_24h",3)
         j.put("available",false)
         assertTrue(runCatching{RepiAutoStatus.parse(j)}.isFailure)
     }

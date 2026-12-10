@@ -71,9 +71,10 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("主机训练控制台",style=MaterialTheme.typography.titleLarge)
             val automation=state.automation
             Text("自动历史研究",style=MaterialTheme.typography.titleMedium)
-            Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，每24小时最多一次";else->"已暂停"})
+            Text(when{automation==null->"尚未查询主机自动研究状态";!automation.available->"主机尚未配置自动研究";automation.enabled->"已开启：仅新数据，24小时最多 ${automation.dailyLimit} 次";else->"已暂停"})
             automation?.let{
                 Text(it.costs.display(),style=MaterialTheme.typography.bodySmall)
+                Text("最短间隔 ${it.intervalSeconds/3600} 小时 · 近24小时 ${it.startedLast24h}/${it.dailyLimit} 次",style=MaterialTheme.typography.bodySmall)
                 it.lastStartedAt?.let{at->Text("上次自动任务："+java.time.Instant.ofEpochSecond(at),style=MaterialTheme.typography.bodySmall)}
             }
             OutlinedButton(enabled=!busy,onClick={onAuto(null)},modifier=Modifier.fillMaxWidth()){Text("查询自动研究状态")}
@@ -83,7 +84,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 }
             }
             if(confirmAuto)AlertDialog(onDismissRequest={confirmAuto=false},title={Text("确认开启主机自动研究？")},
-                text={Text("主机每24小时最多训练一个未研究的数据集，使用显示的固定模拟成本。退出APP后仍可执行。不会自动抓取行情、交易或切换策略。暂停只阻止未来任务。")},
+                text={Text("主机按显示的频率上限训练未研究的数据集，使用固定模拟成本；无新数据时保持空闲。退出APP后仍可执行。不会自动抓取行情、交易或切换策略。暂停只阻止未来任务。")},
                 confirmButton={TextButton(enabled=!busy,onClick={confirmAuto=false;onAuto(true)}){Text("开启")}},
                 dismissButton={TextButton(onClick={confirmAuto=false}){Text("取消")}})
             HorizontalDivider()
