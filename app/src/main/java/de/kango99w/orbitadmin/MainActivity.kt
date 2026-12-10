@@ -6120,11 +6120,13 @@ class MainActivity : FragmentActivity() {
         var result by remember { mutableStateOf<ForwardEmailDomainPolicy.State?>(null) }
         var notice by remember { mutableStateOf("") }
         val normalized=ForwardEmailDomainPolicy.normalize(input)
-        fun request(register:Boolean) {
+        var confirmAction by remember { mutableStateOf("") }
+        fun request(action:String) {
             val domain=normalized ?: return
             if(busy || adminBusy || !unlocked || !adminAuthenticated ||
-                workspace!=MailWorkspace.ADMIN || adminPane!="domains" || (register&&!owns))return
+                workspace!=MailWorkspace.ADMIN || adminPane!="domains" || (action!="status"&&!ForwardEmailDomainPolicy.permitted(action,result,owns)))return
             val generation=adminGeneration.get()
+            val ownershipConfirmed=owns
             val epoch=nativeAdminClient.requestEpoch()
             busy=true;result=null;notice="正在向服务器核验…"
             adminIo.execute {
@@ -6135,14 +6137,16 @@ class MainActivity : FragmentActivity() {
                     else {
                         val old=ForwardEmailDomainPolicy.lookup(before.value,domain)
                         if(old==null) Pair(null,"服务器状态格式不完整；未提交登记。")
-                        else if(!register || old.state!="absent") Pair(old,"服务器状态已读取。")
+                        else if(action=="status" || !ForwardEmailDomainPolicy.permitted(action,old,ownershipConfirmed)) Pair(old,"服务器状态已读取；不满足操作条件时不会提交修改。")
                         else {
-                            val reply=nativeAdminClient.post("/api/admin/pieterj-mail/domains",
+                            val reply=if(action=="register") nativeAdminClient.post("/api/admin/pieterj-mail/domains",
                                 JSONObject().put("domain",domain).put("ingress","forwardemail_webhook"),epoch)
+                            else nativeAdminClient.patch("/api/admin/pieterj-mail/domains/"+domain,
+                                JSONObject().put("enabled",action=="reenable"),epoch)
                             val after=nativeAdminClient.get(route,epoch)
                             val verified=if(after.status==200)ForwardEmailDomainPolicy.lookup(after.value,domain) else null
                             if(verified!=null && verified.state!="absent")
-                                Pair(verified,"已重新读取服务器登记；尚需真实邮件验证。")
+                                Pair(verified,if(reply.status in 200..299) "已重新读取服务器状态。" else "操作响应 HTTP ${reply.status}；以下为重新读取的实际状态。")
                             else Pair(null,"登记未获服务器状态确认（HTTP ${reply.status}）；请先刷新，勿重复提交。")
                         }
                     }
@@ -6175,13 +6179,13 @@ class MainActivity : FragmentActivity() {
                     Checkbox(checked=owns,onCheckedChange={owns=it},enabled=!busy)
                     Text("确认我拥有此域名，并可管理 Forward Email 路由。")
                 }
-                TextButton(enabled=normalized!=null&&!busy&&!adminBusy,onClick={request(false)}){Text("刷新服务器状态")}
+                TextButton(enabled=normalized!=null&&!busy&&!adminBusy,onClick={request("status")}){Text("刷新服务器状态")}
                 if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
                 result?.let { state ->
                     Text(when(state.state) {
                         "active" -> "服务器已确认启用"
                         "pending" -> "待验证邮件 · 暂不可创建邮箱"
-                        "disabled" -> "域名已停用；请在原管理台处理重新验证"
+                        "disabled" -> "域名已停用；需要重新验证"
                         else -> "尚未登记"
                     })
                     state.probe?.let { probe ->
@@ -6197,15 +6201,35 @@ class MainActivity : FragmentActivity() {
                             }
                             clipboard.setPrimaryClip(clip)
                         }) { Text("复制验证地址") }
+                        TextButton(enabled=!busy,onClick={
+                            if(unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && adminPane=="domains") {
+                                val uri=Uri.parse("mailto:"+probe+"?subject="+Uri.encode("Orbit domain verification")+"&body="+Uri.encode("Domain verification"))
+                                runCatching { startActivity(Intent.createChooser(Intent(Intent.ACTION_SENDTO,uri),"选择外部邮箱")) }
+                                    .onFailure { notice="未找到邮件应用，请复制验证地址后使用外部邮箱。"}
+                            }
+                        }) { Text("编写验证邮件") }
                         Text("发送后刷新状态；仅服务器确认 active 后才允许创建管理员邮箱。")
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("disable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="disable"}){Text("停用该域名")}
+                    }
+                    if(ForwardEmailDomainPolicy.permitted("reenable",state,owns)) {
+                        TextButton(enabled=!busy&&!adminBusy,onClick={confirmAction="reenable"}){Text("重新验证域名")}
                     }
                 }
             }},
             confirmButton={Button(enabled=normalized!=null&&owns&&!busy&&!adminBusy&&result?.state=="absent",
-                onClick={request(true)}){Text("登记域名")}},
+                onClick={request("register")}){Text("登记域名")}},
             dismissButton={TextButton(enabled=!busy,onClick={
                 opened=false;result=null;notice="";input="";openAdminNativePane("domains",force=true)
             }){Text("关闭")}}
+        )
+        if(opened && confirmAction.isNotEmpty()) AlertDialog(
+            onDismissRequest={confirmAction=""},
+            title={Text(if(confirmAction=="disable")"确认停用域名？" else "重新验证域名？")},
+            text={Text(if(confirmAction=="disable")"停用后该域名不再允许创建管理员邮箱或接收新邮件。不会删除现有邮件。" else "服务器将生成新的随机验证地址；必须重新完成真实邮件投递。")},
+            confirmButton={Button(onClick={val action=confirmAction;confirmAction="";request(action)}){Text("确认")}},
+            dismissButton={TextButton(onClick={confirmAction=""}){Text("取消")}}
         )
     }
 
