@@ -95,11 +95,15 @@ internal fun PrivateContactsDialog(owner:String,store:PrivateContactsStore,still
                                     Text(contact.name.ifBlank{contact.email},style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     if(contact.name.isNotBlank())Text(contact.email,style=MaterialTheme.typography.bodySmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 }
-                            }
-                            Row(verticalAlignment=Alignment.CenterVertically){
                                 if(allowPick)TextButton(enabled=!busy,onClick={if(stillAuthorized()&&epoch==store.epoch())onPick(contact.email)}){Text("使用")}
-                                TextButton(enabled=!busy,onClick={original=contact.email;name=contact.name;email=contact.email;editing=true;error=""}){Text("编辑")}
-                                TextButton(enabled=!busy,onClick={deleting=contact}){Text("删除")}
+                                var actionsExpanded by remember(contact.email){mutableStateOf(false)}
+                                Box {
+                                    TextButton(enabled=!busy,onClick={actionsExpanded=true}){Text("更多")}
+                                    DropdownMenu(expanded=actionsExpanded,onDismissRequest={actionsExpanded=false}){
+                                        DropdownMenuItem(text={Text("编辑")},onClick={actionsExpanded=false;original=contact.email;name=contact.name;email=contact.email;editing=true;error=""})
+                                        DropdownMenuItem(text={Text("删除",color=MaterialTheme.colorScheme.error)},onClick={actionsExpanded=false;deleting=contact})
+                                    }
+                                }
                             }
                             HorizontalDivider()
                         }
