@@ -26,6 +26,13 @@ class RepiNativeParserTest {
     @Test fun executionMustBeDisabled(){
         assertTrue(runCatching { RepiNativeParser.parse(report(execution="ENABLED")) }.isFailure)
     }
+    @Test fun explicitNestedExecutionCannotOverrideDisabledEnvelope(){
+        val root=org.json.JSONObject(report())
+        root.getJSONObject("market").put("execution","ENABLED")
+        assertTrue(runCatching{RepiNativeParser.parse(root.toString())}.isFailure)
+        root.getJSONObject("market").put("execution","DISABLED")
+        assertEquals("HISTORICAL",RepiNativeParser.parse(root.toString()).mode)
+    }
     @Test fun acceptsSecOnlyWithoutFabricatedMarketValues(){
         val r=RepiNativeParser.parse("""{"execution":"DISABLED","market":{"collection_status":"NOT_REQUESTED"},"sec":{"status":"OK","filings":[]}}""")
         assertEquals("SEC_ONLY",r.mode)

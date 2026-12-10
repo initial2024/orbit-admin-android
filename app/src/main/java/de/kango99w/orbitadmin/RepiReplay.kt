@@ -58,7 +58,7 @@ internal object RepiReplayMath {
 
 @Composable
 internal fun RepiReplayScreen(report:RepiReport,onExit:()->Unit){
-    val eligible=report.rows.filter{it.candles.size>=12&&RepiReplayMath.period(it.candles)!=null}
+    val eligible=report.rows.filter{it.paperBars.size>=12&&RepiReplayMath.period(it.paperBars)!=null}
     var symbol by remember(report){mutableStateOf(eligible.firstOrNull()?.symbol)}
     val row=eligible.firstOrNull{it.symbol==symbol}
     var count by remember(row){mutableStateOf(10)}
@@ -78,11 +78,11 @@ internal fun RepiReplayScreen(report:RepiReport,onExit:()->Unit){
         }
         if(row==null)item{Text("需要至少12根连续且有效的已收盘K线。")}
         else{
-            val bars=RepiReplayMath.prefix(row.candles,count)
+            val bars=RepiReplayMath.prefix(row.paperBars,count)
             item{
                 Text("可见截止 UTC："+bars.last().end,style=MaterialTheme.typography.titleMedium)
-                RepiChart(bars)
-                Text("本窗口 EMA7："+(RepiReplayMath.ema(bars,7)?.let{String.format(Locale.ROOT,"%.4f",it)}?:"样本不足"))
+                RepiChart(bars.takeLast(40))
+                Text("最近最多60根 EMA7："+(RepiReplayMath.ema(bars.takeLast(60),7)?.let{String.format(Locale.ROOT,"%.4f",it)}?:"样本不足"))
             }
             item{
                 if(!locked){
@@ -96,11 +96,11 @@ internal fun RepiReplayScreen(report:RepiReport,onExit:()->Unit){
                     Text("已锁定："+decision)
                     if(note.isNotBlank())Text(note)
                     if(count>10){
-                        val change=(bars.last().close/row.candles[9].close-1)*100
+                        val change=(bars.last().close/row.paperBars[9].close-1)*100
                         Text("自决策时点的价格变动："+String.format(Locale.ROOT,"%+.2f%%",change))
                     }
-                    Button(enabled=count<row.candles.size,onClick={count++}){Text("揭晓下一根已收盘K线")}
-                    if(count==row.candles.size)Text("本片段已结束。价格方向不等于实际交易盈亏。")
+                    Button(enabled=count<row.paperBars.size,onClick={count++}){Text("揭晓下一根已收盘K线")}
+                    if(count==row.paperBars.size)Text("本片段已结束。价格方向不等于实际交易盈亏。")
                     TextButton(onClick={count=10;decision="";note="";locked=false}){Text("重新开始（已见结果）")}
                 }
             }

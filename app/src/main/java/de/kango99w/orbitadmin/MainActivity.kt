@@ -1429,7 +1429,31 @@ class MainActivity : FragmentActivity() {
                         if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault)
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
-                            androidx.compose.runtime.SideEffect { repiRendered=true;updateRepiCapture() }
+                            // Do not unsecure a window during composition, before the research frame is submitted.
+                            val researchView=androidx.compose.ui.platform.LocalView.current
+                            androidx.compose.runtime.DisposableEffect(researchView){
+                                var active=true
+                                val observer=researchView.viewTreeObserver
+                                val committed=Runnable{
+                                    researchView.postOnAnimation{
+                                        if(active&&unlocked&&showRepi&&!repiPrivatePanel){
+                                            repiRendered=true
+                                            updateRepiCapture()
+                                        }
+                                    }
+                                }
+                                if(Build.VERSION.SDK_INT>=29&&researchView.isHardwareAccelerated&&observer.isAlive){
+                                    observer.registerFrameCommitCallback(committed)
+                                    researchView.invalidate()
+                                }
+                                onDispose{
+                                    active=false
+                                    repiRendered=false
+                                    if(Build.VERSION.SDK_INT>=29&&observer.isAlive)
+                                        observer.unregisterFrameCommitCallback(committed)
+                                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                                }
+                            }
                         }
                     }
                     else if (unlocked && showProductChooser) DestinationChooser()

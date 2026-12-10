@@ -3,6 +3,8 @@ package de.kango99w.orbitadmin
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -57,6 +59,7 @@ internal object RepiCpuResultParser{
 @Composable
 internal fun RepiCpuResultPanel(r:RepiCpuResult){
     fun fmt(v:Double)=String.format(Locale.ROOT,"%.4f",v)
+    var expanded by androidx.compose.runtime.remember(r.digest){androidx.compose.runtime.mutableStateOf(false)}
     Text("CPU 滚动样本外结果",style=MaterialTheme.typography.titleMedium)
     Text(r.symbol+" · "+r.currency+" · "+r.mode)
     Text("文件 "+r.name+" · SHA-256 "+r.digest.take(16))
@@ -65,7 +68,11 @@ internal fun RepiCpuResultPanel(r:RepiCpuResult){
     Text("优于 EMA7/14 的轮数 ${r.better}/${r.folds.size} · 平均权益差 "+fmt(r.delta),style=MaterialTheme.typography.titleMedium)
     Text("最差收盘估算回撤 "+fmt(r.worst)+"%")
     Text("每轮独立虚拟本金10，不可把分段权益相加作为实际账户余额。")
-    r.folds.forEachIndexed{i,f->
+    val equal=r.folds.count{kotlin.math.abs(it.equity-it.control)<=1e-8}
+    Text("胜 / 平 / 负：${r.better} / $equal / ${r.folds.size-r.better-equal}")
+    Text("熔断轮数：${r.folds.count{it.halted}} · 平均相对持有差 "+fmt(r.folds.map{it.equity-it.hold}.average()))
+    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"收起逐轮结果" else "展开 ${r.folds.size} 轮详细结果")}
+    if(expanded)r.folds.forEachIndexed{i,f->
         HorizontalDivider()
         Text("第${i+1}轮 · "+f.candidate,style=MaterialTheme.typography.titleSmall)
         Text("${f.start} 至 ${f.end}",style=MaterialTheme.typography.labelSmall)

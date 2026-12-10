@@ -73,6 +73,8 @@ internal object RepiNativeParser {
         val nested=root.optJSONObject("market")
         val m=if(nested?.optJSONObject("market")!=null)nested else root
         require(root.str("execution").ifBlank { m.str("execution") }=="DISABLED")
+        // Older envelopes may omit an inner flag; an explicit contradictory flag is never accepted.
+        require(listOfNotNull(root,nested,m.optJSONObject("market"),root.optJSONObject("dataset"),root.optJSONObject("sec")).all{!it.has("execution")||it.str("execution")=="DISABLED"})
         val secOnly=nested?.str("collection_status")=="NOT_REQUESTED"&&root.optJSONObject("sec")!=null&&m===root
         val mode=if(secOnly)"SEC_ONLY" else m.str("mode")
         require(mode in setOf("SYNTHETIC","HISTORICAL","PUBLIC_SNAPSHOT","SEC_ONLY"))
@@ -221,11 +223,12 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
         RepiReplayScreen(report){replay=false}
         return
     }
-    BackHandler{if(selectedFiling!=null)selectedFiling=null else onExit()}
+    fun back(){if(selectedFiling!=null)selectedFiling=null else if(lab)lab=false else onExit()}
+    BackHandler{back()}
     selectedFiling?.let{filing->AlertDialog(onDismissRequest={selectedFiling=null},title={Text("打开 SEC 官方原文？")},text={Text(filing.url)},confirmButton={TextButton(onClick={selectedFiling=null;secOpenError=runCatching{uriHandler.openUri(filing.url)}.isFailure}){Text("在浏览器打开")}},dismissButton={TextButton(onClick={selectedFiling=null}){Text("取消")}})}
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()){
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
-            TextButton(onClick=onExit){Text("返回")}
+            TextButton(onClick={back()}){Text(if(lab)"返回报告" else "返回")}
             Text("REPI 研究",Modifier.padding(top=12.dp),style=MaterialTheme.typography.titleMedium)
             TextButton(onClick=onImport){Text("导入报告")}
         }
@@ -255,14 +258,18 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                 TextButton(onClick=onClear){Text("清空")}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                for(t in listOf("概览","标的","多周期","相关性","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
+                for(t in if(report.mode in setOf("CPU_ONLY","SEC_ONLY"))listOf("诊断") else listOf("概览","标的","多周期","相关性","诊断"))FilterChip(selected=tab==t,onClick={tab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 item{RepiBlock("数据状态"){
                     Text("${report.mode} · ${report.status}")
                     Text(report.source);Text(report.asOf.ifBlank{"时间未知"})
-                    Text("研究评分 ${report.score} · 覆盖 ${report.coverage}%")
-                    Text("市场阶段 ${report.regime} · 非实时交易信号")
+                    if(report.mode=="CPU_ONLY")Text("CPU样本外结果 · 模拟研究")
+                    else if(report.mode=="SEC_ONLY")Text("官方公告元数据 · 不提供市场评分")
+                    else {
+                        Text("研究评分 ${report.score} · 覆盖 ${report.coverage}%")
+                        Text("市场阶段 ${report.regime} · 非实时交易信号")
+                    }
                 }}
                 when(tab){
                     "概览"->{
