@@ -28,6 +28,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
     private val activeCalls=mutableSetOf<Call>()
     @Synchronized fun epoch()=generation
     @Synchronized fun clear(){generation++;cookie=null;activeCalls.forEach{it.cancel()}}
+    @Synchronized fun cancelPending(){generation++;activeCalls.forEach{it.cancel()}}
     @Synchronized fun signedIn()=cookie!=null
     @Synchronized private fun ticket(expected:Long):Pair<Long,String?>{
         if(generation!=expected)throw RepiApiFailure("SESSION_CANCELLED")
@@ -58,7 +59,20 @@ internal class RepiNativeApi(configuredOrigin:String) {
         register(expected,networkCall)
         try{networkCall.execute().use{r->
             val status=r.code
-            if(status==401){reject(expected);throw RepiApiFailure("AUTH_REQUIRED")}
+            if(status==401){
+                val recent=if(token!=null && r.header("Content-Type").orEmpty().substringBefore(';').trim().equals("application/json",true)){
+                    runCatching{
+                        val bytes=ByteArray(1025)
+                        val input=r.body?.byteStream()?:return@runCatching false
+                        var size=0
+                        while(size<bytes.size){val n=input.read(bytes,size,bytes.size-size);if(n<0)break;if(n==0)continue;size+=n}
+                        size in 1..1024 && JSONObject(String(bytes,0,size,Charsets.UTF_8)).optString("error")=="RECENT_OWNER_VERIFICATION_REQUIRED"
+                    }.getOrDefault(false)
+                }else false
+                ticket(expected)
+                if(recent)throw RepiApiFailure("RECENT_OWNER_VERIFICATION_REQUIRED")
+                reject(expected);throw RepiApiFailure("AUTH_REQUIRED")
+            }
             if(status !in 200..299)throw RepiApiFailure("HTTP_$status")
             if(!r.header("Content-Type").orEmpty().substringBefore(';').trim().equals("application/json",true))
                 throw RepiApiFailure("UNEXPECTED_CONTENT_TYPE")
