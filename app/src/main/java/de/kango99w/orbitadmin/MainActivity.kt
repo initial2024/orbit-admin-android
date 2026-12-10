@@ -3674,16 +3674,16 @@ class MainActivity : FragmentActivity() {
             // Standard inbox layout: active account, search, summary, and
             // full-width tappable rows rather than multiple web-like panels.
             Surface(
-                modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),
-                shape=RoundedCornerShape(22.dp),color=MaterialTheme.colorScheme.primaryContainer
+                modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),
+                shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.45f)
             ) {
-            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=12.dp),
+            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=6.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                MailAvatar(snapshot.currentAddress,42)
+                MailAvatar(snapshot.currentAddress,36)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier=Modifier.weight(1f)) {
                     Text(if (showMailboxes) "邮箱管理" else "收件箱",
-                        style=MaterialTheme.typography.headlineSmall)
+                        style=MaterialTheme.typography.titleMedium)
                     Text(snapshot.currentAddress.ifBlank { "尚未选择邮箱" },
                         maxLines=1,style=MaterialTheme.typography.bodySmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3692,12 +3692,11 @@ class MainActivity : FragmentActivity() {
                         style=MaterialTheme.typography.labelSmall,
                         color=MaterialTheme.colorScheme.primary)
                 }
-                TextButton(enabled=!nativeApiLoading && !snapshot.busy,onClick={
+                IconButton(enabled=!nativeApiLoading && !snapshot.busy,onClick={
                     if (nativeDeviceClient.isBound()) refreshNativeApi()
                     else sendNativeMailboxCommand("refresh")
                 }) {
                     Icon(painterResource(R.drawable.ic_refresh),contentDescription="刷新")
-                    Text("刷新")
                 }
                 if (showMailboxes) TextButton(onClick={
                     requestMailboxCreation(snapshot)
@@ -3712,9 +3711,10 @@ class MainActivity : FragmentActivity() {
             }
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={searchExpanded=!searchExpanded},modifier=Modifier.weight(1f)) {
-                    Text(if(searchExpanded) "收起搜索" else if(query.isNotBlank()) "搜索 · $query" else "搜索邮件",maxLines=1)
+                    Text(if(searchExpanded) "收起搜索" else if(query.isNotBlank()) "搜索 · $query" else if(showMailboxes) "搜索邮箱" else "搜索邮件",maxLines=1)
                 }
                 if(query.isNotEmpty()) TextButton(onClick={nativeSearchQuery=""}){Text("清除")}
+                if(!showMailboxes&&!snapshot.locked) FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},label={Text(if(MailCodeCandidate.isTraditionalChinese())"疑似驗證" else "疑似验证")})
             }
             if(searchExpanded || query.isNotEmpty()) {
             OutlinedTextField(
@@ -3736,17 +3736,10 @@ class MainActivity : FragmentActivity() {
                     Text("仅搜索当前已加载邮件的发件人和主题",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall)
                 }
             }
-            if (!showMailboxes && !snapshot.locked) {
-                val traditional = MailCodeCandidate.isTraditionalChinese()
-                Column(modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
-                    FilterChip(selected=nativeCodesOnly,onClick={nativeCodesOnly=!nativeCodesOnly},
-                        label={Text(if(traditional) "疑似驗證碼郵件" else "疑似验证码邮件")})
-                    if (nativeCodesOnly) Text(
-                        if(traditional) "僅依主旨篩選，可能遺漏郵件。" else "仅按主题筛选，可能遗漏邮件。",
-                        style=MaterialTheme.typography.bodySmall,
-                        color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            if (!showMailboxes && !snapshot.locked && nativeCodesOnly) Text(
+                if(MailCodeCandidate.isTraditionalChinese()) "僅依主旨篩選，可能遺漏郵件。" else "仅按主题筛选，可能遗漏邮件。",
+                modifier=Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall,
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier=Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp,bottom=6.dp),
                 horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 Text(
@@ -7836,11 +7829,18 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun SettingsContent(modifier: Modifier = Modifier) {
+        var toolsExpanded by remember{mutableStateOf(false)}
+        var aboutExpanded by remember{mutableStateOf(false)}
+        var securityExpanded by remember{mutableStateOf(false)}
+        var pushExpanded by remember{mutableStateOf(false)}
+        var noticeExpanded by remember{mutableStateOf(false)}
         Column(
             modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             Text("应用设置", style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick={toolsExpanded=!toolsExpanded},modifier=Modifier.fillMaxWidth()){Text(if(toolsExpanded)"收起 AVENQIR 工具" else "AVENQIR 与浏览器工具 ▾")}
+            if(toolsExpanded){
             OutlinedButton(
                 onClick = ::openAvenqirTools,
                 modifier = Modifier.fillMaxWidth()
@@ -7859,11 +7859,14 @@ class MainActivity : FragmentActivity() {
                     Text(avenqirStatusLabel(), style=MaterialTheme.typography.labelSmall)
                 }
             }
-            if(workspace==MailWorkspace.ORDINARY)
+            }
+            if(workspace==MailWorkspace.ORDINARY){
+                OutlinedButton(onClick={openSection(MailSection.DECOR)},modifier=Modifier.fillMaxWidth()){Text("装扮与幸运字形")}
                 OutlinedButton(onClick=::openAccountOverview,
                     modifier=Modifier.fillMaxWidth()) {
                     Text("账号详情 · 会员额度 · 注销")
                 }
+            }
             Card(modifier=Modifier.fillMaxWidth(),
                 colors=CardDefaults.cardColors(
                     containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.54f))) {
@@ -7897,7 +7900,8 @@ class MainActivity : FragmentActivity() {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("当前安装的软件版本", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick={aboutExpanded=!aboutExpanded},modifier=Modifier.fillMaxWidth()){Text(if(aboutExpanded)"收起版本与说明" else "关于 Orbit · "+BuildConfig.VERSION_NAME+" ▾")}
+                    if(aboutExpanded){
                     SelectionContainer {
                         Text("Orbit Mail " + BuildConfig.VERSION_NAME +
                             "（Build " + BuildConfig.VERSION_CODE + "）",
@@ -7912,13 +7916,14 @@ class MainActivity : FragmentActivity() {
                         "不同 CI Debug 签名可能无法覆盖安装；卸载旧版会清除旧版应用本地数据和会话。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error)
+                    Text("管理员登录、2FA 与邮箱阅读使用原生客户端；高级安全设置和恢复码仍由受保护网站负责。",style=MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
-            Text("管理员登录、2FA 与邮箱阅读使用原生客户端；高级安全设置和恢复码仍由受保护网站负责。",
-                style = MaterialTheme.typography.bodyMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("邮件提醒", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick={noticeExpanded=!noticeExpanded},modifier=Modifier.fillMaxWidth()){Text(if(noticeExpanded)"收起邮件提醒" else "邮件提醒 ▾")}
+                    if(noticeExpanded){
                     Text("当前只支持应用使用期间的提醒；应用完全关闭后不保证送达。通知不包含邮箱、验证码或正文。",
                         style = MaterialTheme.typography.bodySmall)
                     Button(onClick = ::requestTestNotification) {
@@ -7926,17 +7931,19 @@ class MainActivity : FragmentActivity() {
                         Spacer(Modifier.padding(horizontal = 3.dp))
                         Text("测试系统通知")
                     }
+                    }
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("账户与安全", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick={securityExpanded=!securityExpanded},modifier=Modifier.fillMaxWidth()){Text(if(securityExpanded)"收起账户与安全" else "账户与安全 ▾")}
                     Text(if (nativeDeviceClient.isBound())
                         "本机已绑定原生 API · 有效期至 " +
                         java.text.DateFormat.getDateInstance().format(
                             java.util.Date(nativeDeviceClient.localExpiry()))
                         else "尚未绑定 Android 原生设备授权",
                         style = MaterialTheme.typography.bodySmall)
+                    if(securityExpanded){
                     if (!nativeDeviceClient.isBound()) {
                         OutlinedButton(onClick = {
                             showNativeMail = true
@@ -7961,14 +7968,15 @@ class MainActivity : FragmentActivity() {
                     OutlinedButton(onClick = { showClearConfirm = true }) { Text("清除 APK 本机网站数据") }
                     Text("清理本地数据不会撤销服务器上的管理员会话。",
                         style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("后台邮件推送（可选）",style = MaterialTheme.typography.titleMedium)
-                    Text("仅限绑定登录账号的邮箱，需 Firebase、服务器和通知权限。",
-                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={pushExpanded=!pushExpanded},modifier=Modifier.fillMaxWidth()){Text(if(pushExpanded)"收起后台推送" else "后台邮件推送（可选） ▾")}
                     Text(backgroundPushStatus,style = MaterialTheme.typography.bodySmall)
+                    if(pushExpanded || backgroundPushRevokePending){
+                    Text("仅限绑定登录账号的邮箱，需 Firebase、服务器和通知权限。",style=MaterialTheme.typography.bodySmall)
                     if (backgroundPushOptIn) {
                         OutlinedButton(onClick = ::revokeBackgroundPush) { Text("撤销后台推送授权") }
                     } else if (backgroundPushRevokePending) {
@@ -7981,6 +7989,7 @@ class MainActivity : FragmentActivity() {
                         Button(onClick = ::requestBackgroundPush,enabled = OrbitPushConfig.configured) {
                             Text(if (OrbitPushConfig.configured) "开启后台邮件提醒" else "Firebase 尚未配置")
                         }
+                    }
                     }
                 }
             }
@@ -8218,7 +8227,7 @@ class MainActivity : FragmentActivity() {
                             }
                         }
                         TextButton(onClick={updateResumeOrbitPreference(false);lock()}) { Text("入口") }
-                        IconButton(onClick={openSection(MailSection.SETTINGS)}) {
+                        if(workspace==MailWorkspace.ADMIN) IconButton(onClick={openSection(MailSection.SETTINGS)}) {
                             Icon(painterResource(R.drawable.ic_settings),contentDescription="应用设置")
                         }
                         TextButton(onClick=::lock) { Text("锁定") }
@@ -8228,9 +8237,9 @@ class MainActivity : FragmentActivity() {
             bottomBar = {
                 if(!composeFocus) NavigationBar {
                     if(workspace==MailWorkspace.ORDINARY) {
-                        WorkspaceNavigation.ordinaryTabs.forEach { section ->
+                        WorkspaceNavigation.ordinaryTabs.filterNot{it==MailSection.DECOR}.forEach { section ->
                             NavigationBarItem(
-                                selected=section==activeSection,
+                                selected=section==activeSection || (section==MailSection.SETTINGS && activeSection==MailSection.DECOR),
                                 onClick={openSection(section)},
                                 icon={
                                     Icon(painterResource(when(section){
