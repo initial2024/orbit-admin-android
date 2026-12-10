@@ -56,6 +56,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
     var backupExpanded by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
+    var showChart by remember{mutableStateOf(false)}
     val modelColor=MaterialTheme.colorScheme.primary
     val emaColor=MaterialTheme.colorScheme.tertiary
     val holdColor=MaterialTheme.colorScheme.secondary
@@ -70,15 +71,18 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
             }
             if(expanded){
                 Text("历史模拟研究 · 不连接交易账户",style=MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    FilterChip(selected=!local,onClick={localSelected=false;page=0},label={Text("主机成果")})
-                    FilterChip(selected=local,onClick={localSelected=true;page=0},enabled=imported!=null,label={Text("本地文件")})
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(if(local)"本地文件" else "主机成果",modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                    OutlinedButton(onClick={localSelected=false;onRefresh()},enabled=!busy){Text("刷新")}
                 }
-                OutlinedButton(onClick={localSelected=false;onRefresh()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("刷新主机成果")}
                 if(!local&&readError!=null)Text(if(hostSnapshot!=null)"同步失败 · 保留上次已认证成果" else "成果暂不可用 · "+readError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 if(!local&&checkedAt!=null)Text("上次成功拉取："+DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(checkedAt)),style=MaterialTheme.typography.labelSmall)
                 TextButton(onClick={backupExpanded=!backupExpanded}){Text(if(backupExpanded)"收起离线备用工具" else "离线备用工具")}
                 if(backupExpanded){
+                    if(imported!=null)Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        FilterChip(selected=!local,onClick={localSelected=false;page=0},label={Text("主机成果")})
+                        FilterChip(selected=local,onClick={localSelected=true;page=0},label={Text("本地文件")})
+                    }
                     OutlinedButton(onClick=onImport,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("导入本地 JSON")}
                     if(imported!=null)TextButton(onClick={onClear();localSelected=false;page=0},enabled=!busy){Text("清除本地报告")}
                 }
@@ -121,6 +125,11 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                         val pages=ordered.chunked(3)
                         val index=page.coerceIn(0,pages.lastIndex)
                         val scale=snapshot.items.maxOf{maxOf(abs(it.net),abs(it.ema),abs(it.hold))}.coerceAtLeast(1.0)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            FilterChip(selected=!showChart,onClick={showChart=false},label={Text("成绩表")})
+                            FilterChip(selected=showChart,onClick={showChart=true},label={Text("收益对比图")})
+                        }
+                        if(showChart){
                         Text("历史回测收益对比",style=MaterialTheme.typography.titleMedium)
                         Text("统一零轴与比例 · 左负右正 · 全部实验同一尺度",style=MaterialTheme.typography.labelSmall)
                         for(r in pages[index]){
@@ -129,7 +138,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                             ResearchReturnBar("EMA 对照",r.ema,scale,emaColor)
                             ResearchReturnBar("买入持有",r.hold,scale,holdColor)
                         }
-                        HorizontalDivider()
+                        }else{
                         Text("研究成绩表",style=MaterialTheme.typography.titleMedium)
                         Row(Modifier.fillMaxWidth()){
                             listOf("标的","净收益","回撤","盈利折").forEach{Text(it,Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)}
@@ -142,6 +151,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                                 Text("${r.positive}/${r.folds}",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                             }
                             Text("实验 "+r.id.take(12),style=MaterialTheme.typography.labelSmall)
+                        }
                         }
                         RepiPageControls(index,pages.size){page=it}
                     }
