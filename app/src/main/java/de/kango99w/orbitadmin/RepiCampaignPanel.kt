@@ -17,7 +17,7 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
-    var showResults by remember{mutableStateOf(false)}
+    var showResults by remember{mutableStateOf(true)}
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
@@ -68,9 +68,11 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                         HorizontalDivider()
                         Text("${r.symbol} · ${r.bars}根 · ${r.folds}折",style=MaterialTheme.typography.titleSmall)
                         if(r.warning)Text("大幅价格跳变：须核对公司行动")
-                        for((name,value) in r.returns)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                            Text(when(name){"CASH"->"现金基准";"EMA7_14"->"EMA 7/14";"EMA_HYSTERESIS"->"EMA 滞回";"TREND_FILTER"->"趋势过滤";"TREND_VOL_FILTER"->"趋势及波动率过滤";else->name},style=MaterialTheme.typography.bodySmall)
-                            Text(String.format(Locale.ROOT,"%+.2f%%",value),style=MaterialTheme.typography.bodyMedium,color=if(value<0)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        val scale=s.results.flatMap{it.returns.values}.maxOfOrNull{kotlin.math.abs(it)}?.coerceAtLeast(1.0)?:1.0
+                        for((name,value) in r.returns){
+                            val label=when(name){"CASH"->"现金";"EMA7_14"->"EMA 7/14";"EMA_HYSTERESIS"->"EMA 滞回";"TREND_FILTER"->"趋势过滤";"TREND_VOL_FILTER"->"趋势波动";else->name}
+                            val color=when(name){"CASH"->MaterialTheme.colorScheme.onSurfaceVariant;"EMA7_14"->MaterialTheme.colorScheme.tertiary;else->MaterialTheme.colorScheme.primary}
+                            ResearchReturnBar(label,value,scale,color)
                         }
                     }
                       RepiPageControls(index,pages.size){resultPage=it}
