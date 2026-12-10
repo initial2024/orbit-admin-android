@@ -304,6 +304,7 @@ class MainActivity : FragmentActivity() {
         }
     }
     private var repiApiUi by mutableStateOf(RepiApiUi(false))
+    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiOfflineResearchStatus>?>(null)
     private val repiNetworkIo=Executors.newSingleThreadExecutor()
     private var repiNetworkGeneration=0L
     private fun showRepiPrivatePanel(){
@@ -314,6 +315,7 @@ class MainActivity : FragmentActivity() {
         repiPrivatePanel=true
     }
     private fun hideRepiPrivatePanel(){
+        repiImportedOffline=null
         cancelRepiVault()
         if(repiApiUi.busy){
             repiNetworkGeneration++
@@ -446,6 +448,39 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+    private val repiOfflineStatusPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val safe=pickerPending&&pickerReturnAllowed()
+        pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
+        if(!safe||!unlocked||!showRepi||!repiPrivatePanel){lock();return@registerForActivityResult}
+        updateRepiCapture()
+        if(uri==null||uri.scheme!="content"||!repiApi.signedIn())return@registerForActivityResult
+        val epoch=++repiNetworkGeneration
+        val sessionEpoch=repiApi.epoch()
+        repiApiUi=repiApiUi.copy(busy=true,message="正在本地校验研究成果…")
+        repiNetworkIo.execute{
+            val result=runCatching{
+                contentResolver.openInputStream(uri)?.use{RepiOfflineResearchStatus.readLocal(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
+            }
+            runOnUiThread{
+                if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
+                if(!repiApi.signedIn()||repiApi.epoch()!=sessionEpoch){
+                    repiImportedOffline=null
+                    repiApiUi=RepiApiUi(repiApi.origin!=null,signedIn=repiApi.signedIn(),message="会话已改变，请重新导入")
+                    return@runOnUiThread
+                }
+                val value=result.getOrNull()
+                if(value!=null)repiImportedOffline=sessionEpoch to value
+                repiApiUi=repiApiUi.copy(busy=false,message=if(value!=null)"已导入本地文件，来源未经主机验证" else "本地成果格式无效或超限；原报告保留")
+            }
+        }
+    }
+    private fun importRepiOfflineStatus(){
+        if(!unlocked||!showRepi||!repiPrivatePanel||!repiForeground||repiApiUi.busy||repiVaultBusy||!repiApi.signedIn()||pickerPending||documentPickerOutstanding)return
+        pickerPending=true;documentPickerOutstanding=true;pickerLaunchedAtMs=SystemClock.elapsedRealtime()
+        updateRepiCapture()
+        try{repiOfflineStatusPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))}
+        catch(_:Exception){pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L;repiApiUi=repiApiUi.copy(message="无法打开成果文件选择器");updateRepiCapture()}
+    }
     private val repiDatasetPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         val safe=pickerPending&&pickerReturnAllowed()
         pickerPending=false;documentPickerOutstanding=false;pickerLaunchedAtMs=0L
@@ -511,7 +546,10 @@ class MainActivity : FragmentActivity() {
         repiNotice="主机已返回历史研究报告 · 非实盘"
         hideRepiPrivatePanel()
     }
-    private fun repiLogout()=repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
+    private fun repiLogout(){
+        repiImportedOffline=null
+        repiNetwork({sessionEpoch->repiApi.logout(sessionEpoch);null to null},"已退出私人服务")
+    }
     private var repiRendered=false
     private var repiForeground=false
     private val repiGeneration=AtomicLong()
@@ -570,6 +608,7 @@ class MainActivity : FragmentActivity() {
         showRepi=true
     }
     private fun closeRepi(){
+        repiImportedOffline=null
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         repiRendered=false
         repiPrivatePanel=false
@@ -1575,7 +1614,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null})
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.

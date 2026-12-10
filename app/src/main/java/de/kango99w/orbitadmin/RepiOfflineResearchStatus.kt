@@ -5,6 +5,25 @@ import org.json.JSONObject
 internal data class RepiOfflineExperiment(val id:String,val symbol:String,val bars:Int,val folds:Int,val net:Double,val ema:Double,val hold:Double,val drawdown:Double,val positive:Int)
 internal data class RepiOfflineResearchStatus(val observed:Long,val planned:Int,val completed:Int,val pending:Int,val assetFolds:Int,val distinctBlocks:Int,val windows:Int,val review:Int,val bars:Int,val items:List<RepiOfflineExperiment>){
     companion object{
+        const val MAX_LOCAL_BYTES=256*1024
+        fun readLocal(input:java.io.InputStream,checkActive:()->Unit={}):RepiOfflineResearchStatus{
+            val raw=ByteArray(MAX_LOCAL_BYTES+1)
+            try{
+                var used=0
+                while(true){
+                    checkActive()
+                    val n=input.read(raw,used,minOf(8192,raw.size-used))
+                    if(n<0)break
+                    require(n>0);used+=n;require(used<=MAX_LOCAL_BYTES)
+                }
+                checkActive()
+                val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw,0,used)).toString()
+                val tokens=org.json.JSONTokener(text)
+                val obj=tokens.nextValue() as? JSONObject?:throw IllegalArgumentException("OBJECT_REQUIRED")
+                require(tokens.nextClean()=='\u0000')
+                return parse(obj)
+            }finally{raw.fill(0)}
+        }
         fun parse(j:JSONObject):RepiOfflineResearchStatus{
             require(j.getString("schema")=="repi.offline.research.status.v1"&&j.getString("execution")=="DISABLED"&&j.getString("scope")=="LOCAL_HISTORICAL_EXPLORATION")
             require(j.getString("worker_state")=="UNKNOWN"&&j.get("adjustment_verified")==false&&j.get("point_in_time_verified")==false)

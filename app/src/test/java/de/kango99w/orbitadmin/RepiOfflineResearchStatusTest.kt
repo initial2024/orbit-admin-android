@@ -12,6 +12,15 @@ class RepiOfflineResearchStatusTest{
         assertEquals(10.51,v.worstDrawdown,0.0)
         assertEquals(0,offlineResearchOverview(emptyList()).positive)
     }
+    @Test fun localImportRejectsOversizeTrailingAndWrongScope(){
+        fun read(s:String)=RepiOfflineResearchStatus.readLocal(s.byteInputStream())
+        val raw=fixture().toString()
+        assertEquals(1,read(raw).completed)
+        assertTrue(runCatching{read(raw+" {}")}.isFailure)
+        assertTrue(runCatching{read(raw+" ".repeat(RepiOfflineResearchStatus.MAX_LOCAL_BYTES))}.isFailure)
+        assertTrue(runCatching{read(fixture().put("execution","ENABLED").toString())}.isFailure)
+        assertTrue(runCatching{RepiOfflineResearchStatus.readLocal(raw.byteInputStream()){error("CANCELLED")}}.isFailure)
+    }
     @Test fun parseReadOnlyReceipt(){
         val s=RepiOfflineResearchStatus.parse(fixture())
         assertEquals(1,s.completed);assertEquals(18.48,s.items.single().net,0.0)

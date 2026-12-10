@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit){
     var savePassword by remember{mutableStateOf(false)}
     var reauth by remember{mutableStateOf(false)}
     var pendingJob by remember{mutableStateOf<String?>(null)}
@@ -87,7 +87,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 TextButton(enabled=!busy,onClick={reauth=true}){Text("重新验证")}
             }
             if(selectedTab==0){
-                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus)
+                RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported)
                 RepiCampaignPanel(state.campaign,busy,onCampaign)
             }
             if(selectedTab==1){

@@ -48,7 +48,10 @@ private fun ResearchReturnBar(label:String,value:Double,scale:Double,series:Colo
 }
 
 @Composable
-internal fun RepiOfflineResearchPanel(snapshot:RepiOfflineResearchStatus?,busy:Boolean,onRefresh:()->Unit){
+internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,busy:Boolean,onRefresh:()->Unit,imported:RepiOfflineResearchStatus?,onImport:()->Unit,onClear:()->Unit){
+    var localSelected by remember(imported){mutableStateOf(imported!=null)}
+    val local=localSelected&&imported!=null
+    val snapshot=if(local)imported else hostSnapshot
     var expanded by remember{mutableStateOf(true)}
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
@@ -59,12 +62,19 @@ internal fun RepiOfflineResearchPanel(snapshot:RepiOfflineResearchStatus?,busy:B
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             TextButton(onClick={expanded=!expanded}){Text(if(expanded)"研究成果报告 · 收起" else "研究成果报告 · 展开")}
             if(expanded){
-                Text("真实历史行情 · 模拟研究 · 仅读取主机成果",style=MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick=onRefresh,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("刷新研究成果")}
+                Text("历史模拟研究 · 不连接交易账户",style=MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    FilterChip(selected=!local,onClick={localSelected=false;page=0},label={Text("主机成果")})
+                    FilterChip(selected=local,onClick={localSelected=true;page=0},enabled=imported!=null,label={Text("本地文件")})
+                }
+                OutlinedButton(onClick={localSelected=false;onRefresh()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("刷新主机成果")}
+                OutlinedButton(onClick=onImport,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("导入成果 JSON · 仅本机")}
+                if(imported!=null)TextButton(onClick={onClear();localSelected=false;page=0},enabled=!busy){Text("清除本地报告")}
+                if(local)Text("本地导入 · 仅结构校验，来源及内容未经主机认证；不代表当前主机状态。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                 if(snapshot==null)Text("尚无有效回执。旧版主机可能尚未开放接口，不显示假数据。")
                 else{
                     val fmt=DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
-                    Text("主机成果观测："+fmt.format(Instant.ofEpochSecond(snapshot.observed)),style=MaterialTheme.typography.bodySmall)
+                    Text((if(local)"文件声明时间：" else "主机成果观测：")+fmt.format(Instant.ofEpochSecond(snapshot.observed)),style=MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         ResearchMetric("已完成实验","${snapshot.completed}/${snapshot.planned}",Modifier.weight(1f))
                         ResearchMetric("已验历史行情",snapshot.bars.toString()+" 根",Modifier.weight(1f))
