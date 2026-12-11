@@ -62,6 +62,7 @@ internal fun NativeAccountInternalWorkspace(
     var body by remember{mutableStateOf("")}
     var target by remember{mutableStateOf("")}
     var pendingSend by remember{mutableStateOf<JSONObject?>(null)}
+    var senderReconfirmation by remember{mutableStateOf(false)}
     var replacementDraft by remember{mutableStateOf<InternalDraft?>(null)}
     var discard by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
@@ -115,8 +116,19 @@ internal fun NativeAccountInternalWorkspace(
         quota=NativeAccountInternalProtocol.quota(api("quota"))?:throw IllegalStateException("额度响应无效")
     }
     suspend fun loadBoxes(){
-        boxes=NativeAccountInternalProtocol.boxes(api("mailboxes"))?:throw IllegalStateException("邮箱响应无效")
-        if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id?:""
+        val previous=boxes.firstOrNull{it.id==selected}
+        val fresh=NativeAccountInternalProtocol.boxes(api("mailboxes"))?:throw IllegalStateException("邮箱响应无效")
+        val current=fresh.firstOrNull{it.id==selected}
+        boxes=fresh
+        val protectDraft=target.isNotBlank()||subject.isNotBlank()||body.isNotBlank()||pendingSend!=null
+        if(protectDraft&&(current==null||previous!=null&&previous.address!=current.address)){
+            senderReconfirmation=true
+            // Do not substitute another sender or discard the draft.
+            page=emptyList();cursor=null;pageLoaded=false;detail=null
+        }else if(!protectDraft){
+            senderReconfirmation=false
+            if(current==null)selected=boxes.firstOrNull()?.id?:""
+        }
         if(boxes.none{it.id==friendBox})friendBox=boxes.firstOrNull()?.id?:""
     }
     suspend fun loadPage(append:Boolean=false){
@@ -152,7 +164,7 @@ internal fun NativeAccountInternalWorkspace(
     suspend fun refresh(){
         detail=null;quota=null;loadBoxes();updateQuota()
         when(tab){"inbox","sent"->loadPage();"friends"->loadFriends();"settings"->loadSettings()}
-        notice="已核实服务器状态"
+        notice=if(senderReconfirmation)"草稿原发件邮箱已变更或不可用，请重新选择。" else "已核实服务器状态"
     }
     fun run(work:suspend ()->Unit){
         if(busy||!isCurrent())return
@@ -193,6 +205,7 @@ internal fun NativeAccountInternalWorkspace(
     }
     fun send(){
         val existing=pendingSend
+        if(senderReconfirmation){notice="请先核实原发件邮箱，不能自动切换。";return}
         if(existing!=null){ask("send",existing,"核实并重试原内部邮件请求");return}
         val from=active?:return
         val to=NativeAccountInternalProtocol.address(target.trim())?:return
@@ -293,12 +306,13 @@ internal fun NativeAccountInternalWorkspace(
                                 }
                             }
                             "compose"->{
-                                AccountBoxPicker(boxes,selected,{selected=it},!busy&&pendingSend==null)
+                                AccountBoxPicker(boxes,selected,{selected=it;senderReconfirmation=false},!busy&&pendingSend==null&&writesEnabled)
+                                 if(senderReconfirmation)Text("草稿原发件邮箱已变更或不可用，请重新选择。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                                 val edit=!busy&&pendingSend==null&&writesEnabled
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=4,maxLines=10,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                Button(enabled=writesEnabled&&!busy&&(pendingSend!=null||(q!=null&&q.used<q.limit&&q.minute<1&&active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
+                                Button(enabled=writesEnabled&&!busy&&!senderReconfirmation&&(pendingSend!=null||(q!=null&&q.used<q.limit&&q.minute<1&&active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
                                 if(pendingSend==null&&q==null)Text("额度尚未核实，刷新成功后才能发送。",style=MaterialTheme.typography.labelSmall)
                                 if(pendingSend!=null){
                                     Text("尚未确认原请求，已锁定内容；重试保持原请求ID。",color=MaterialTheme.colorScheme.error)
@@ -371,14 +385,14 @@ internal fun NativeAccountInternalWorkspace(
             }},confirmButton={TextButton(enabled=!busy&&(password.isNotEmpty()||totp.length==6),onClick={
                 val pwd=password;val otp=totp
                 password="";totp="";action=null
-                if(!isCurrent()||!writesEnabled)return@TextButton
+                if(!isCurrent()||!writesEnabled||a.op=="send"&&senderReconfirmation)return@TextButton
                 if(a.op=="send")pendingSend=a.data
                 run {
                     val r=api(a.op,a.data,pwd,otp)
                     if(!NativeAccountInternalProtocol.receipt(a.op,r))throw IllegalStateException("回执不完整，未认定操作成功")
                     notice="已收到服务器确认"
                     when(a.op){
-                        "send"->{pendingSend=null;target="";subject="";body="";tab="sent";detail=null;page=emptyList();cursor=null;refresh()}
+                        "send"->{pendingSend=null;senderReconfirmation=false;target="";subject="";body="";tab="sent";detail=null;page=emptyList();cursor=null;refresh()}
                         "friends-match"->{match=r.optJSONObject("match")?.let{NativeAccountInternalProtocol.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
                         "friends-save","friends-request","friends-respond","friends-remove","friends-block"->loadFriends()
                         "profile-save","unblock"->loadSettings()
@@ -401,7 +415,7 @@ internal fun NativeAccountInternalWorkspace(
         title={Text("原发送结果未确认")},text={Text("放弃重试不会撤回可能已投递的邮件。再次发送新请求前必须核对发件箱。")},
         properties=DialogProperties(securePolicy=SecureFlagPolicy.SecureOn),
         confirmButton={TextButton(onClick={
-            val close=discardClose;discard=false;discardClose=false;pendingSend=null;subject="";body="";target=""
+            val close=discardClose;discard=false;discardClose=false;pendingSend=null;senderReconfirmation=false;subject="";body="";target=""
             if(close)onClose()else{tab="sent";detail=null;page=emptyList();cursor=null;run{refresh()}}
         }){Text("已了解")}},dismissButton={TextButton(onClick={discard=false;discardClose=false}){Text("保留原请求")}})
 }
