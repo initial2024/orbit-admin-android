@@ -823,6 +823,8 @@ class MainActivity : FragmentActivity() {
     private var pendingPairNonce: String? = null
     private var showNativeMail by mutableStateOf(true)
     private var showNativeAccountDetails by mutableStateOf(false)
+    private var accountFriendsEntry by mutableStateOf(false)
+    private var confirmAdminFriendsEntry by mutableStateOf(false)
     private var showHumanVerificationPrompt by mutableStateOf(false)
     private var humanVerificationFlow = false
     private var humanVerificationBaseline = emptySet<String>()
@@ -2321,6 +2323,7 @@ class MainActivity : FragmentActivity() {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showInternalMail=false
+        confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         // Clear overlays before switching security realms; never display admin
         // registration detail on an ordinary-account screen.
@@ -3711,8 +3714,9 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun openAccountOverview() {
+    private fun openAccountOverview(friendsFirst:Boolean=false) {
         if(!unlocked || workspace!=MailWorkspace.ORDINARY) return
+        accountFriendsEntry=friendsFirst
         showNativeAccountDetails=true
         refreshAccountOverview()
     }
@@ -3733,7 +3737,8 @@ class MainActivity : FragmentActivity() {
                 NativeInternalMailStatusPanel(device,
                     isCurrent={unlocked && workspace==MailWorkspace.ORDINARY && showNativeAccountDetails && nativeDeviceClient.currentId()==device},
                     fetch={nativeDeviceClient.fetch("/api/account/native-device/internal-mail/status")},
-                    operate={op,data,pwd,otp->if(device==null)NativeDeviceClient.Response(401,null,"NATIVE_INTERNAL_DEVICE_REQUIRED")else nativeDeviceClient.internalMail(op,data,device,pwd,otp)})
+                    operate={op,data,pwd,otp->if(device==null)NativeDeviceClient.Response(401,null,"NATIVE_INTERNAL_DEVICE_REQUIRED")else nativeDeviceClient.internalMail(op,data,device,pwd,otp)},
+                    openFriendsFirst=accountFriendsEntry)
             }
         )
     }
@@ -7127,12 +7132,25 @@ class MainActivity : FragmentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun NativeAdminContent() {
+        if(confirmAdminFriendsEntry&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN){
+            AlertDialog(onDismissRequest={confirmAdminFriendsEntry=false},
+                title={Text("切换到个人好友身份？")},
+                text={Text("好友中心使用当前签名设备绑定的普通账号及其已授权邮箱。管理员权限不会自动取得普通账号身份、好友数据或私人邮件。切换后仍需服务器核验，未开放时不会启用写入。")},
+                confirmButton={TextButton(enabled=!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
+                    confirmAdminFriendsEntry=false
+                    if(unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy){
+                        switchWorkspace(MailWorkspace.ORDINARY)
+                        openAccountOverview(friendsFirst=true)
+                    }
+                }){Text("切换并打开好友中心")}},
+                dismissButton={TextButton(onClick={confirmAdminFriendsEntry=false}){Text("取消")}})
+        }
         if(showInternalMail&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN){
             val epoch=remember{nativeAdminClient.requestEpoch()}
             val owner=remember{adminUsername}
             InternalMailPanel(load={path,body->nativeAdminClient.post(path,body,epoch)},
                 stillAuthorized={showInternalMail&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&owner==adminUsername&&epoch==nativeAdminClient.requestEpoch()},
-                onDismiss={showInternalMail=false},onUnauthorized={showInternalMail=false;lock()},onCreateMailbox={
+                onDismiss={showInternalMail=false},onUnauthorized={showInternalMail=false;lock()},onOpenFriends={confirmAdminFriendsEntry=true},onCreateMailbox={
                     if(unlocked&&adminAuthenticated&&!adminBusy&&workspace==MailWorkspace.ADMIN){
                         showInternalMail=false;adminCreateLocal="";adminCreateFailure="";adminCreatePrivate=true
                         adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty();adminCreateDomainQuery="";adminCreateDomainExpanded=false
@@ -7199,6 +7217,7 @@ class MainActivity : FragmentActivity() {
                             onDismissRequest={adminQuickMenuOpen=false}) {
                             DropdownMenuItem(text={Text("跨邮箱搜索")},onClick={adminQuickMenuOpen=false;showAdminMailSearch=true})
                             DropdownMenuItem(text={Text("内部邮件 · 自有域名")},onClick={adminQuickMenuOpen=false;showInternalMail=true})
+                            DropdownMenuItem(text={Text("好友中心 · 个人身份")},onClick={adminQuickMenuOpen=false;confirmAdminFriendsEntry=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
                             DropdownMenuItem(text={Text("字符图鉴")},
