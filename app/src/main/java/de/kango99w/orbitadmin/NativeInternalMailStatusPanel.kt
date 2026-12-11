@@ -53,7 +53,7 @@ internal fun NativeInternalMailStatusPanel(
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick={if(expanded)workspaceOpen=false;expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+        OutlinedButton(onClick={if(!workspaceOpen)expanded=!expanded},enabled=!workspaceOpen,modifier=Modifier.fillMaxWidth()){
             Text("内部邮件与好友 · 设备状态 "+if(expanded)"▴" else "▾")
         }
         if(expanded) {
