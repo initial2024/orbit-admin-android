@@ -22,13 +22,12 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
 
-private typealias P = NativeAccountInternalProtocol
 private data class InternalAction(val op:String,val data:JSONObject,val title:String)
 private fun dateLabel(time:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(time))
 private fun json(vararg pairs:Pair<String,Any>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second)}}
 
 @Composable
-private fun AccountBoxPicker(boxes:List<P.Box>,selected:String,onSelect:(String)->Unit,enabled:Boolean){
+private fun AccountBoxPicker(boxes:List<NativeAccountInternalProtocol.Box>,selected:String,onSelect:(String)->Unit,enabled:Boolean){
     var open by remember{mutableStateOf(false)}
     Box {
         OutlinedButton(onClick={open=true},enabled=enabled&&boxes.isNotEmpty(),modifier=Modifier.fillMaxWidth()){
@@ -47,13 +46,13 @@ internal fun NativeAccountInternalWorkspace(
     onClose:()->Unit
 ){
     val scope=rememberCoroutineScope()
-    var boxes by remember{mutableStateOf<List<P.Box>>(emptyList())}
+    var boxes by remember{mutableStateOf<List<NativeAccountInternalProtocol.Box>>(emptyList())}
     var selected by remember{mutableStateOf("")}
-    var quota by remember{mutableStateOf<P.Quota?>(null)}
+    var quota by remember{mutableStateOf<NativeAccountInternalProtocol.Quota?>(null)}
     var tab by remember{mutableStateOf("inbox")}
-    var page by remember{mutableStateOf<List<P.Mail>>(emptyList())}
+    var page by remember{mutableStateOf<List<NativeAccountInternalProtocol.Mail>>(emptyList())}
     var cursor by remember{mutableStateOf<JSONObject?>(null)}
-    var detail by remember{mutableStateOf<P.Mail?>(null)}
+    var detail by remember{mutableStateOf<NativeAccountInternalProtocol.Mail?>(null)}
     var subject by remember{mutableStateOf("")}
     var body by remember{mutableStateOf("")}
     var target by remember{mutableStateOf("")}
@@ -75,9 +74,9 @@ internal fun NativeAccountInternalWorkspace(
     var topics by remember{mutableIntStateOf(0)}
     var friendBox by remember{mutableStateOf("")}
     var friendLoaded by remember{mutableStateOf(false)}
-    var match by remember{mutableStateOf<P.Friend?>(null)}
-    var friends by remember{mutableStateOf<List<P.Friend>>(emptyList())}
-    var blocks by remember{mutableStateOf<List<P.Block>>(emptyList())}
+    var match by remember{mutableStateOf<NativeAccountInternalProtocol.Friend?>(null)}
+    var friends by remember{mutableStateOf<List<NativeAccountInternalProtocol.Friend>>(emptyList())}
+    var blocks by remember{mutableStateOf<List<NativeAccountInternalProtocol.Block>>(emptyList())}
     var reportReason by remember{mutableStateOf("spam")}
     var discardClose by remember{mutableStateOf(false)}
     val active=boxes.firstOrNull{it.id==selected}
@@ -96,35 +95,36 @@ internal fun NativeAccountInternalWorkspace(
             "DELIVERY_UNAVAILABLE","INTERNAL_QUOTA_OR_STATE_LIMIT"->"内部投递不可用，可能是额度、联系权限或邮箱状态限制。"
             else->when(res.status){401->"设备或账号授权失效。";429->"操作频率或额度已达到限制。";403->"服务器未授权此操作。";else->"未获得有效服务器回执（HTTP ${res.status}）。"}
         })
-        return P.envelope(res.value)?:throw IllegalStateException("服务器响应不符合约定")
+        return NativeAccountInternalProtocol.envelope(res.value)?:throw IllegalStateException("服务器响应不符合约定")
     }
-    suspend fun updateQuota(){quota=P.quota(api("quota"))?:throw IllegalStateException("额度响应无效")}
+    suspend fun updateQuota(){quota=NativeAccountInternalProtocol.quota(api("quota"))?:throw IllegalStateException("额度响应无效")}
     suspend fun loadBoxes(){
-        boxes=P.boxes(api("mailboxes"))?:throw IllegalStateException("邮箱响应无效")
+        boxes=NativeAccountInternalProtocol.boxes(api("mailboxes"))?:throw IllegalStateException("邮箱响应无效")
         if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id?:""
         if(boxes.none{it.id==friendBox})friendBox=boxes.firstOrNull()?.id?:""
     }
     suspend fun loadPage(append:Boolean=false){
-        val box=boxes.firstOrNull{it.id==selected}?:run{page=emptyList();cursor=null;return}
+        val box=boxes.firstOrNull{it.id==selected}
+        if(box==null){page=emptyList();cursor=null;return}
         val data=json("mailbox_id" to box.id)
         if(append){val c=cursor?:return;data.put("before_id",c.getString("before_id")).put("before_created_at",c.getLong("before_created_at"))}
-        val p=P.page(api(tab,data))?:throw IllegalStateException("邮件列表响应无效")
+        val p=NativeAccountInternalProtocol.page(api(tab,data))?:throw IllegalStateException("邮件列表响应无效")
         if(p.items.any{if(tab=="inbox")it.to!=box.address else it.from!=box.address})throw IllegalStateException("邮件归属不符")
         page=if(append)(page+p.items).distinctBy{it.id}.take(500)else p.items
         cursor=if(page.size>=500)null else p.cursor
     }
     suspend fun loadFriends(){
         friendLoaded=false
-        val s=P.discovery(api("friends-settings"))?:throw IllegalStateException("好友设置响应无效")
-        val f=P.friends(api("friends-list"))?:throw IllegalStateException("好友列表响应无效")
+        val s=NativeAccountInternalProtocol.discovery(api("friends-settings"))?:throw IllegalStateException("好友设置响应无效")
+        val f=NativeAccountInternalProtocol.friends(api("friends-list"))?:throw IllegalStateException("好友列表响应无效")
         discover=s.enabled;acknowledged=false;gender=s.gender;topics=s.topics
         friendBox=if(boxes.any{it.id==s.mailbox})s.mailbox else boxes.firstOrNull()?.id?:""
         friends=f;match=null;friendLoaded=true
     }
     suspend fun loadSettings(){
         profileLoaded=false
-        val p=P.profile(api("profile"))?:throw IllegalStateException("简介响应无效")
-        val b=P.blocks(api("blocks"))?:throw IllegalStateException("拉黑列表响应无效")
+        val p=NativeAccountInternalProtocol.profile(api("profile"))?:throw IllegalStateException("简介响应无效")
+        val b=NativeAccountInternalProtocol.blocks(api("blocks"))?:throw IllegalStateException("拉黑列表响应无效")
         name=p.name;bio=p.bio;strangers=p.strangers;share=p.share;blocks=b;profileLoaded=true
     }
     suspend fun refresh(){
@@ -150,10 +150,10 @@ internal fun NativeAccountInternalWorkspace(
         run{refresh()}
     }
     fun ask(op:String,data:JSONObject,title:String){
-        if(busy||!isCurrent()||op !in P.writes)return
+        if(busy||!isCurrent()||op !in NativeAccountInternalProtocol.writes)return
         password="";totp="";action=InternalAction(op,data,title)
     }
-    fun friendAction(op:String,f:P.Friend,title:String,accept:Boolean?=null){
+    fun friendAction(op:String,f:NativeAccountInternalProtocol.Friend,title:String,accept:Boolean?=null){
         val p=json("token" to f.token);if(accept!=null)p.put("accept",accept)
         ask(op,p,title)
     }
@@ -161,7 +161,7 @@ internal fun NativeAccountInternalWorkspace(
         val existing=pendingSend
         if(existing!=null){ask("send",existing,"核实并重试原内部邮件请求");return}
         val from=active?:return
-        val to=P.address(target.trim())?:return
+        val to=NativeAccountInternalProtocol.address(target.trim())?:return
         if(subject.isBlank()||body.isBlank()||to.equals(from.address,true))return
         val q=quota
         if(q==null||q.used>=q.limit||q.minute>=1){notice="当前额度未核实或已满，请先刷新";return}
@@ -178,6 +178,7 @@ internal fun NativeAccountInternalWorkspace(
                     TextButton(onClick={requestClose()},enabled=!busy){Text("关闭")}
                 }
                 Text("仅当前普通账号 · 独立额度 · 不消耗 Resend",style=MaterialTheme.typography.bodySmall)
+                Text("若曾在发送时退出或锁屏，请先核对发件箱，避免重复发送。",style=MaterialTheme.typography.labelSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     listOf("inbox" to "收件","sent" to "发件","compose" to "写信","friends" to "好友","settings" to "设置").forEach{(id,label)->
                         FilterChip(selected=tab==id,onClick={selectTab(id)},label={Text(label)},enabled=!busy&&(pendingSend==null||id=="compose"))
@@ -220,7 +221,7 @@ internal fun NativeAccountInternalWorkspace(
                                     page.forEach{mail->
                                         Card(onClick={run{
                                             val box=active?:return@run
-                                            val x=P.mail(api("read",json("mailbox_id" to box.id,"direction" to tab,"id" to mail.id)),true)
+                                            val x=NativeAccountInternalProtocol.mail(api("read",json("mailbox_id" to box.id,"direction" to tab,"id" to mail.id)),true)
                                                 ?:throw IllegalStateException("正文响应无效")
                                             if(x.id!=mail.id||(if(tab=="inbox")x.to else x.from)!=box.address)throw IllegalStateException("正文归属不符")
                                             detail=x
@@ -241,7 +242,7 @@ internal fun NativeAccountInternalWorkspace(
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=5,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                Button(enabled=!busy&&(pendingSend!=null||(active!=null&&P.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
+                                Button(enabled=!busy&&(pendingSend!=null||(active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
                                 if(pendingSend!=null){
                                     Text("尚未确认原请求，已锁定内容；重试保持原请求ID。",color=MaterialTheme.colorScheme.error)
                                     TextButton(enabled=!busy,onClick={discard=true}){Text("放弃重试并核对发件箱")}
@@ -255,16 +256,16 @@ internal fun NativeAccountInternalWorkspace(
                                     }
                                     AccountBoxPicker(boxes,friendBox,{friendBox=it},!busy)
                                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                        P.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=!busy)}
+                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=!busy)}
                                     }
-                                    P.topics.forEachIndexed{i,label->
+                                    NativeAccountInternalProtocol.topics.forEachIndexed{i,label->
                                         Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv()},enabled=!busy);Text(label)}
                                     }
-                                    Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=!busy&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。")}
+                                    Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=!busy&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。",modifier=Modifier.weight(1f))}
                                     Button(enabled=!busy&&(!discover||(acknowledged&&friendBox.isNotEmpty())),onClick={ask("friends-save",json("enabled" to discover,"mailbox_id" to friendBox,"topics" to topics,"gender" to gender,"acknowledged" to acknowledged),"保存好友发现设置")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
                                     OutlinedButton(enabled=!busy&&discover,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
                                     match?.let{f->
-                                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(P.genders[f.gender]?:"未公开");Text(P.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=!busy,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
+                                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=!busy,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
                                     }
                                     HorizontalDivider();Text("好友与申请",style=MaterialTheme.typography.titleMedium)
                                     if(friends.isEmpty())Text("暂无好友或申请")
@@ -314,11 +315,11 @@ internal fun NativeAccountInternalWorkspace(
                 if(a.op=="send")pendingSend=a.data
                 run {
                     val r=api(a.op,a.data,pwd,otp)
-                    if(!P.receipt(a.op,r))throw IllegalStateException("回执不完整，未认定操作成功")
+                    if(!NativeAccountInternalProtocol.receipt(a.op,r))throw IllegalStateException("回执不完整，未认定操作成功")
                     notice="已收到服务器确认"
                     when(a.op){
                         "send"->{pendingSend=null;target="";subject="";body="";tab="sent";detail=null;page=emptyList();cursor=null;refresh()}
-                        "friends-match"->{match=r.optJSONObject("match")?.let{P.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
+                        "friends-match"->{match=r.optJSONObject("match")?.let{NativeAccountInternalProtocol.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
                         "friends-save","friends-request","friends-respond","friends-remove","friends-block"->loadFriends()
                         "profile-save","unblock"->loadSettings()
                         "accept","block","report"->updateQuota()

@@ -1,0 +1,43 @@
+package de.kango99w.orbitadmin
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(AndroidJUnit4::class)
+class NativeAccountInternalWorkspaceUiTest {
+    @get:Rule val compose=createComposeRule()
+    @Test fun readAndComposeRequireExplicitStepUpBeforeSending(){
+        val calls=CopyOnWriteArrayList<String>()
+        val operate:(String,JSONObject,String,String)->NativeDeviceClient.Response={op,_,_,_->
+            calls.add(op)
+            val data=when(op){
+                "mailboxes"->"""{"kind":"orbit_account_internal","items":[{"id":"box-a","address":"a@example.test"}],"partial":false}"""
+                "quota"->"""{"kind":"orbit_account_internal","daily_limit":10,"effective_daily_limit":10,"minute_limit":1,"daily_used":0,"minute_used":0,"resend_used":0,"retention_days":3,"reset_at":1797033600000}"""
+                "inbox"->"""{"kind":"orbit_account_internal","items":[{"kind":"orbit_account_internal","id":"message-1","from":"b@example.test","to":"a@example.test","subject":"Fixture internal mail","created_at":1796990400000,"expires_at":1797249600000}],"partial":false}"""
+                "sent"->"""{"kind":"orbit_account_internal","items":[],"partial":false}"""
+                else->error("Unexpected mutation without explicit credentials")
+            }
+            NativeDeviceClient.Response(200,JSONObject(data))
+        }
+        compose.setContent{MaterialTheme{NativeAccountInternalWorkspace({true},operate,{})}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}
+        compose.onNodeWithText("内部收件地址").performTextInput("b@example.test")
+        compose.onNodeWithText("主题").performTextInput("hello")
+        compose.onNodeWithText("正文（纯文本）").performTextInput("fixture body")
+        compose.onNodeWithText("核实并发送").performScrollTo().performClick()
+        compose.onNodeWithText("账户二次验证").assertIsDisplayed()
+        compose.onNodeWithText("确认").assertIsNotEnabled()
+        compose.onNodeWithText("取消").performClick()
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+}
