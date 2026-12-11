@@ -85,7 +85,7 @@ internal object InternalMailProtocol {
     }
 }
 @Composable
-internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply,stillAuthorized:()->Boolean,onDismiss:()->Unit,onUnauthorized:()->Unit,onCreateMailbox:(()->Unit)?=null){
+internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply,stillAuthorized:()->Boolean,onDismiss:()->Unit,onUnauthorized:()->Unit,onCreateMailbox:(()->Unit)?=null,onOpenFriends:(()->Unit)?=null){
     val auth by rememberUpdatedState(stillAuthorized)
     val scope=rememberCoroutineScope()
     var boxes by remember{mutableStateOf<List<InternalMailProtocol.BoxItem>>(emptyList())}
@@ -208,6 +208,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                     FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={if(tab!=i){tab=i;detail=null;rows=emptyList();more=false;feedLoaded=false}},label={Text(label,maxLines=1)},modifier=Modifier.weight(1f))
                 }
             }
+            if(onOpenFriends!=null)TextButton(enabled=!busy&&pending==null&&subject.isBlank()&&body.isBlank()&&target.isBlank(),onClick={if(auth())onOpenFriends()}){Text("好友中心 · 切换个人身份")}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis)
             if(!available){Button(enabled=!busy,onClick={refreshBoxes()}){Text("重试连接")}}
