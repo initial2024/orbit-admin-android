@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -237,7 +238,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                             DropdownMenu(expanded=targetMenu,onDismissRequest={targetMenu=false},modifier=Modifier.widthIn(max=320.dp)){
                                 OutlinedTextField(targetQuery,{targetQuery=it.take(254)},label={Text("手动输入收件地址")},singleLine=true,modifier=Modifier.padding(8.dp))
                                 val matches=boxes.filter{it.address.contains(targetQuery.trim(),ignoreCase=true)}
-                                matches.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={targetMenu=false;target=b.id})}
+                                matches.forEach{b->DropdownMenuItem(text={Text(b.address)},modifier=Modifier.testTag("internal-recipient-"+b.id),onClick={targetMenu=false;target=b.id})}
                                 if(matches.isEmpty())Text("此地址不在已加载的授权邮箱中",Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall)
                                 if(moreBoxes)DropdownMenuItem(text={Text("加载更多授权邮箱")},onClick={targetMenu=false;refreshBoxes(true)})
                             }

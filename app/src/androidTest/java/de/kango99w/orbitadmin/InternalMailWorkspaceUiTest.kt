@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -53,7 +54,7 @@ class InternalMailWorkspaceUiTest {
         compose.onNodeWithText("此地址不在已加载的授权邮箱中").assertIsDisplayed()
         compose.onNodeWithText("手动输入收件地址").performTextClearance()
         compose.onNodeWithText("手动输入收件地址").performTextInput("b@example.test")
-        compose.onNodeWithText("b@example.test").performClick()
+        compose.onNodeWithTag("internal-recipient-mailbox-b").performClick()
         compose.onNodeWithText("b@example.test").assertIsDisplayed()
         assertTrue(requests.all{it.startsWith("/api/admin/internal-mail/")&&!it.endsWith("/send")})
     }
