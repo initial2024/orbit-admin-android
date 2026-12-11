@@ -159,4 +159,31 @@ class NativeAccountInternalWorkspaceUiTest {
         compose.onNodeWithText("刷新设备状态").performClick()
         compose.waitUntil(10000){attempts.get()==2&&compose.onAllNodesWithText("连接暂不可用，请刷新重试；未取得额度。").fetchSemanticsNodes().isNotEmpty()}
     }
+    @Test fun revokedDraftMailboxRequiresExplicitSenderSelection(){
+        val calls=CopyOnWriteArrayList<String>()
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        val base=fakeServer(calls)
+        compose.setContent { MaterialTheme {
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                if(op=="mailboxes"&&reads.incrementAndGet()>1){
+                    calls.add(op)
+                    NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","items":[{"id":"box-c","address":"c@example.test"}],"partial":false}"""))
+                }else base(op,p,pwd,otp)
+            },writesEnabled=true){}
+        } }
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}
+        compose.onNodeWithText("内部收件地址").performTextInput("b@example.test")
+        compose.onNodeWithText("主题").performTextInput("preserve draft")
+        compose.onNodeWithText("正文（纯文本）").performTextInput("fixture body")
+        compose.onNodeWithText("刷新",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("草稿原发件邮箱已变更或不可用，请重新选择。").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("preserve draft").assertExists()
+        compose.onNodeWithText("核实并发送").assertIsNotEnabled()
+        compose.onNodeWithText("没有可用邮箱").performScrollTo().performClick()
+        compose.onNodeWithText("c@example.test").performClick()
+        compose.onNodeWithText("核实并发送").performScrollTo().assertIsEnabled()
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
 }
