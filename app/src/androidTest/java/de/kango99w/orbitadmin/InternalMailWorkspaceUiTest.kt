@@ -6,6 +6,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -46,6 +48,13 @@ class InternalMailWorkspaceUiTest {
         compose.onNodeWithText("写信").performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("主题").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("主题").assertIsDisplayed()
+        compose.onNodeWithText("选择内部收件人").performClick()
+        compose.onNodeWithText("手动输入收件地址").performTextInput("unknown@example.test")
+        compose.onNodeWithText("此地址不在已加载的授权邮箱中").assertIsDisplayed()
+        compose.onNodeWithText("手动输入收件地址").performTextClearance()
+        compose.onNodeWithText("手动输入收件地址").performTextInput("b@example.test")
+        compose.onNodeWithText("b@example.test").performClick()
+        compose.onNodeWithText("b@example.test").assertIsDisplayed()
         assertTrue(requests.all{it.startsWith("/api/admin/internal-mail/")&&!it.endsWith("/send")})
     }
 }
