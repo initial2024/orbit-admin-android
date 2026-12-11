@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -136,7 +137,7 @@ internal fun RepiCostEvidenceLab(){
                 Text("三档均为用户输入；资金费收到填负数，无费用才显式填0。",style=MaterialTheme.typography.labelSmall)
             }
             Row{
-                Checkbox(checked=confirmed,onCheckedChange={confirmed=it;showReceipt=false;shareError=false})
+                Checkbox(checked=confirmed,onCheckedChange={confirmed=it;showReceipt=false;shareError=false},modifier=Modifier.testTag("repi_cost_confirm"))
                 Text("确认全部成本及品种口径",Modifier.padding(top=12.dp))
             }
             if(result!=null){
@@ -170,6 +171,6 @@ internal fun RepiCostEvidenceLab(){
 @Composable
 private fun CostField(label:String,value:String,onChange:(String)->Unit,modifier:Modifier,numeric:Boolean=true){
     OutlinedTextField(value=value,onValueChange={onChange(it.take(if(numeric)64 else 48))},
-        label={Text(label)},singleLine=true,modifier=modifier,
+        label={Text(label)},singleLine=true,modifier=modifier.testTag("repi_cost_"+label),
         keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Decimal else KeyboardType.Text))
 }

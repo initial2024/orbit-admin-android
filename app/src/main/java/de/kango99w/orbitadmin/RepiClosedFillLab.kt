@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -75,7 +76,7 @@ internal fun RepiClosedFillLab(){
     val receipt=calc.getOrNull()
     fun invalidate(){confirm=false;show=false;error=false}
     @Composable fun Field(i:Int,label:String,multi:Boolean=false){
-        OutlinedTextField(value=fields[i],onValueChange={raw->fields=fields.mapIndexed{j,v->if(j==i)raw.take(if(multi)40000 else 64) else v};invalidate()},label={Text(label)},singleLine=!multi,minLines=if(multi)3 else 1,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(value=fields[i],onValueChange={raw->fields=fields.mapIndexed{j,v->if(j==i)raw.take(if(multi)40000 else 64) else v};invalidate()},label={Text(label)},singleLine=!multi,minLines=if(multi)3 else 1,modifier=Modifier.fillMaxWidth().testTag("repi_fill_"+i))
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -89,7 +90,7 @@ internal fun RepiClosedFillLab(){
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){for(u in listOf("USD","USDT"))FilterChip(selected=currency==u,onClick={currency=u;invalidate()},label={Text(u)})}
             Field(0,"标的");Field(1,"平台");Field(2,"开仓成交（逐行）",true);Field(3,"平仓成交（逐行）",true);Field(4,"其他实际净成本")
             Field(5,"计划开仓价（可空）");Field(6,"计划退出价（可空）")
-            Row{Checkbox(checked=confirm,onCheckedChange={confirm=it;show=false;error=false});Text("确认完整成交与费用",Modifier.padding(top=12.dp))}
+            Row{Checkbox(checked=confirm,onCheckedChange={confirm=it;show=false;error=false},modifier=Modifier.testTag("repi_fill_confirm"));Text("确认完整成交与费用",Modifier.padding(top=12.dp))}
             if(receipt!=null){
                 val r=receipt.getJSONObject("result")
                 Text("实际净额 "+r.get("net").toString()+" "+currency,style=MaterialTheme.typography.titleMedium)
