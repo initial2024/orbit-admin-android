@@ -66,6 +66,18 @@ class RepiAssistantLabUiTest {
         rule.onNodeWithText("最小采集间隔 60 分钟",substring=true).assertExists()
         rule.onNodeWithText("历史日线研究不是实时报价。").assertExists()
     }
+    @Test fun failedCampaignReadShowsHistoricalCountsNotLiveWorker(){
+        val snapshot=RepiCampaign("WAITING",true,0,0,1000,990,4600,87400,emptyList(),emptyList(),280,3600,280)
+        rule.setContent{MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){
+            RepiCampaignPanel(snapshot,false,{},clock={1010L},readError="HTTP_503",checkedAt=1010L)
+        }}}
+        rule.onNodeWithText("最近刷新失败 · 历史回执",substring=true).assertExists()
+        rule.onNodeWithText("展开").performClick()
+        rule.onNodeWithText("当前进程未知（刷新失败）").assertExists()
+        rule.onNodeWithText("读取时检测到进程锁").assertDoesNotExist()
+        rule.onNodeWithText("已保存 0/280",substring=true).assertExists()
+    }
+
     @Test fun collapsedMonitorUpdatesOnReceiptAndForegroundResume(){
         val time=AtomicLong(1000L)
         val initial=RepiCampaign("WAITING",true,0,0,1000,1000,4600,87400,emptyList(),emptyList(),280,3600,280)
