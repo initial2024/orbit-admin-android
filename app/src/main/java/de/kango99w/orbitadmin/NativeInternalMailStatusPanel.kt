@@ -20,10 +20,12 @@ import java.util.Date
 @Composable
 internal fun NativeInternalMailStatusPanel(
     deviceId:String?, isCurrent:()->Boolean, fetch:()->NativeDeviceClient.Response,
-    operate:(String,JSONObject,String,String)->NativeDeviceClient.Response
+    operate:(String,JSONObject,String,String)->NativeDeviceClient.Response,
+    openFriendsFirst:Boolean=false
 ) {
-    var expanded by remember(deviceId){mutableStateOf(false)}
+    var expanded by remember(deviceId,openFriendsFirst){mutableStateOf(openFriendsFirst)}
     var workspaceOpen by remember(deviceId){mutableStateOf(false)}
+    var startTab by remember(deviceId){mutableStateOf("inbox")}
     var detailsExpanded by remember(deviceId){mutableStateOf(false)}
     var refresh by remember(deviceId){mutableIntStateOf(0)}
     var result by remember(deviceId){mutableStateOf<NativeInternalMailStatus?>(null)}
@@ -84,12 +86,13 @@ internal fun NativeInternalMailStatusPanel(
             }
             OutlinedButton(onClick={result=null;refresh++},enabled=deviceId!=null&&!loading&&!workspaceOpen&&isCurrent(),
                 modifier=Modifier.fillMaxWidth()){Text("刷新设备状态")}
-            OutlinedButton(onClick={workspaceOpen=true},enabled=deviceId!=null&&result!=null&&!loading&&!workspaceOpen&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
+            OutlinedButton(onClick={startTab="inbox";workspaceOpen=true},enabled=deviceId!=null&&result!=null&&!loading&&!workspaceOpen&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
+            OutlinedButton(onClick={startTab="friends";workspaceOpen=true},enabled=deviceId!=null&&result!=null&&!loading&&!workspaceOpen&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("进入好友中心")}
             if(result?.writesEnabled==false) Text("当前只读。",style=MaterialTheme.typography.labelSmall)
         }
     }
     if(workspaceOpen&&deviceId!=null&&isCurrent()) {
-        NativeAccountInternalWorkspace(isCurrent,operate,writesEnabled=result?.writesEnabled==true){
+        NativeAccountInternalWorkspace(isCurrent,operate,writesEnabled=result?.writesEnabled==true,initialTab=startTab){
             workspaceOpen=false
             result=null
             refresh++
