@@ -32,7 +32,7 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     fun at(t:Long?)=t?.let{formatter.format(Instant.ofEpochSecond(it))}?:"—"
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{"${it.completed}/112 · "+it.statusLabel(now)}?:"尚无主机回执")
+            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{"${it.completed}/${it.targetCap} · "+it.statusLabel(now)}?:"尚无主机回执")
             if(expanded){
                 Text("独立美股及ETF研究 · 不执行交易",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("刷新长期训练结果")}
@@ -47,12 +47,16 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                     Text(s.statusLabel(now),style=MaterialTheme.typography.titleMedium)
                     Text(if(!fresh)"历史回执 · 不代表当前进程或CPU状态" else if(s.active)"回执读取时检测到进程锁" else "回执读取时未检测到进程",
                         color=if(fresh)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator(progress={s.completed/112f},modifier=Modifier.fillMaxWidth())
-                    Text("已完成 ${s.completed}/112 · ${s.bars} 根日线")
+                    LinearProgressIndicator(progress={s.completed/s.targetCap.toFloat()},modifier=Modifier.fillMaxWidth())
+                    Text("已完成 ${s.completed}/${s.targetCap} · ${s.bars} 根日线")
                     Text("累计测试折：${s.results.sumOf{it.folds}}（跨标的不是独立时间窗口）",style=MaterialTheme.typography.bodySmall)
                     Text("当前标的："+(s.attempts.firstOrNull{it.state=="ATTEMPTED"}?.symbol?:"—"))
                     Text("计划下次 ${at(s.next)} · 截止 ${at(s.deadline)}")
-                    Text("读取于 ${at(s.observed)}；回执更新于 ${at(s.updated)}",style=MaterialTheme.typography.bodySmall)
+                    Text("读取于 "+at(s.observed)+"；回执更新于 "+at(s.updated),style=MaterialTheme.typography.bodySmall)
+                    Text("回执年龄："+(s.receiptAgeSeconds(now)?.toString()?:"未知")+" 秒 · 最后状态更新时间距今："+(s.updateAgeSeconds(now)?.toString()?:"未知")+" 秒",style=MaterialTheme.typography.bodySmall)
+                    Text("最小采集间隔 "+s.intervalSeconds/60+" 分钟 · 未尝试 "+(s.pending?.toString()?:"未确认"),style=MaterialTheme.typography.bodySmall)
+                    if(s.overdue(now))Text("计划采集已超期；刷新只读，不会重新采集。",color=MaterialTheme.colorScheme.error)
+                    Text("历史日线研究不是实时报价。",style=MaterialTheme.typography.labelSmall)
                     TextButton(onClick={showSteps=!showSteps}){Text("采集与回测步骤（${s.attempts.size}）")}
                     if(showSteps){
                         val page=s.attempts.asReversed().chunked(6)

@@ -20,4 +20,20 @@ class RepiCampaignTest {
         assertTrue(runCatching{RepiCampaign.parse(j.put("bars",480))}.isFailure)
         assertTrue(runCatching{RepiCampaign.parse(JSONObject(raw).put("execution","ENABLED"))}.isFailure)
     }
+    @Test fun hourlyMonitorBeyondLegacyLimit(){
+        val a=org.json.JSONArray();val r=org.json.JSONArray()
+        for(i in 0 until 113){
+            a.put(JSONObject().put("symbol","S"+i).put("state","SAVED").put("at_unix",1000+i))
+            r.put(JSONObject().put("symbol","S"+i).put("bars",479).put("folds",4).put("policy_returns",JSONObject().put("CASH",0)))
+        }
+        val j=JSONObject().put("schema","repi.campaign.dashboard.v1").put("execution","DISABLED").put("state","WAITING")
+            .put("worker_active",true).put("completed_symbols",113).put("bars",113*479).put("observed_unix",1200)
+            .put("updated_unix",1100).put("next_unix",800).put("target_cap",280).put("pending_symbols",167)
+            .put("capacity",JSONObject().put("minimum_interval_seconds",3600)).put("attempts",a).put("results",r)
+        val s=RepiCampaign.parse(j)
+        assertEquals(280,s.targetCap);assertEquals(113,s.completed);assertEquals(167,s.pending)
+        assertEquals(3600,s.intervalSeconds);assertEquals(100L,s.updateAgeSeconds(1200));assertTrue(s.overdue(1200))
+        assertTrue(s.receiptFresh(1200))
+        assertTrue(runCatching{RepiCampaign.parse(j.put("pending_symbols",168))}.isFailure)
+    }
 }

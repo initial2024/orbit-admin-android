@@ -303,7 +303,15 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
                                     if(report.source.startsWith("Bybit V5 public spot API")){
                                         Text("xStocks / USDT · 非原股报价",style=MaterialTheme.typography.titleSmall)
                                         if(r.quote.isEmpty())Text("公共盘口不可验证，不显示替代报价。")
-                                        else r.quote.forEach{Text("${it.first}：${it.second}",style=MaterialTheme.typography.bodySmall)}
+                                        else {
+                                            val responseTime=r.quote.firstOrNull{it.first=="接口响应时间（非成交时间）"}?.second
+                                            var quoteNow by remember{mutableStateOf(Instant.now())}
+                                            LaunchedEffect(responseTime){while(true){quoteNow=Instant.now();kotlinx.coroutines.delay(1000)}}
+                                            val age=responseTime?.let{runCatching{Duration.between(Instant.parse(it),quoteNow).seconds}.getOrNull()}
+                                            val label=when{age==null||age<0->"报价时效未知或设备时钟异常";age>15->"旧报价：不得作为当前可成交价格";else->"近期接口响应，成交时间仍未验证"}
+                                            Text(label+" · "+(age?.takeIf{it>=0}?.toString()?:"未知")+" 秒",color=if(age!=null&&age in 0..15)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                                            r.quote.forEach{Text(it.first+"："+it.second,style=MaterialTheme.typography.bodySmall)}
+                                        }
                                         Text("历史公共快照，非账户可成交保证。",style=MaterialTheme.typography.labelSmall)
                                     }
                                     if(r.tape.isNotEmpty())Text("模拟数据 ${r.tape.size} 根 · 图表仅显示最近40根")
