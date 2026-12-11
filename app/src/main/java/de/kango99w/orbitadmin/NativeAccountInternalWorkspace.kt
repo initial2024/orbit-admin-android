@@ -25,6 +25,7 @@ import java.util.Date
 import java.util.UUID
 
 private data class InternalAction(val op:String,val data:JSONObject,val title:String)
+private data class InternalDraft(val target:String,val subject:String,val body:String)
 private fun dateLabel(time:Long)=DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(time))
 private fun json(vararg pairs:Pair<String,Any>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second)}}
 
@@ -61,6 +62,7 @@ internal fun NativeAccountInternalWorkspace(
     var body by remember{mutableStateOf("")}
     var target by remember{mutableStateOf("")}
     var pendingSend by remember{mutableStateOf<JSONObject?>(null)}
+    var replacementDraft by remember{mutableStateOf<InternalDraft?>(null)}
     var discard by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var notice by remember{mutableStateOf("等待核实授权邮箱")}
@@ -86,11 +88,12 @@ internal fun NativeAccountInternalWorkspace(
     var discardDraftClose by remember{mutableStateOf(false)}
     var showDeliveryDetails by remember{mutableStateOf(false)}
     val active=boxes.firstOrNull{it.id==selected}
+    val hasDraft=target.isNotBlank()||subject.isNotBlank()||body.isNotBlank()
     fun requestClose(){
         if(busy)return
         when {
             pendingSend!=null -> discardClose=true
-            target.isNotBlank()||subject.isNotBlank()||body.isNotBlank() -> discardDraftClose=true
+            hasDraft -> discardDraftClose=true
             else -> onClose()
         }
     }
@@ -168,6 +171,15 @@ internal fun NativeAccountInternalWorkspace(
             "compose"->run{updateQuota()}
         }
     }
+    fun applyDraft(next:InternalDraft){
+        if(busy||!writesEnabled||pendingSend!=null||!isCurrent())return
+        target=next.target;subject=next.subject;body=next.body
+        selectTab("compose")
+    }
+    fun startDraft(next:InternalDraft){
+        if(busy||!writesEnabled||pendingSend!=null||!isCurrent())return
+        if(hasDraft)replacementDraft=next else applyDraft(next)
+    }
     fun ask(op:String,data:JSONObject,title:String){
         if(busy||!writesEnabled||!isCurrent()||op !in NativeAccountInternalProtocol.writes)return
         password="";totp="";action=InternalAction(op,data,title)
@@ -225,7 +237,8 @@ internal fun NativeAccountInternalWorkspace(
                     if((tab=="inbox"||tab=="sent")&&detail==null){
                         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
                             item {
-                                AccountBoxPicker(boxes,selected,{selected=it;run{loadPage()}},!busy)
+                                AccountBoxPicker(boxes,selected,{selected=it;run{loadPage()}},!busy&&!hasDraft)
+                                if(hasDraft)Text("已有草稿，返回写信可编辑或切换发件邮箱。",style=MaterialTheme.typography.labelSmall)
                             }
                             if(pageLoaded&&page.isEmpty())item { Text("暂无内部邮件") }
                             items(page,key={it.id}){mail->
@@ -261,8 +274,8 @@ internal fun NativeAccountInternalWorkspace(
                                     HorizontalDivider()
                                     Text(m.body?:"",style=MaterialTheme.typography.bodyLarge)
                                     if(writesEnabled)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        OutlinedButton(enabled=!busy,onClick={target=if(tab=="inbox")m.from else m.to;subject=("Re: "+m.subject).take(200);body="";tab="compose";detail=null}){Text("回复")}
-                                        OutlinedButton(enabled=!busy,onClick={target="";subject=("Fwd: "+m.subject).take(200);body=("转发自 "+m.from+"\n"+(m.body?:"")).take(5000);tab="compose";detail=null}){Text("转发")}
+                                        OutlinedButton(enabled=!busy,onClick={startDraft(InternalDraft(if(tab=="inbox")m.from else m.to,("Re: "+m.subject).take(200),""))}){Text("回复")}
+                                        OutlinedButton(enabled=!busy,onClick={startDraft(InternalDraft("",("Fwd: "+m.subject).take(200),("转发自 "+m.from+"\n"+(m.body?:"")).take(5000)))}){Text("转发")}
                                     }
                                     if(writesEnabled&&tab=="inbox"){
                                         OutlinedButton(enabled=!busy,onClick={ask("accept",json("message_id" to m.id),"允许此账户联系？")}){Text("接受联系")}
@@ -315,7 +328,7 @@ internal fun NativeAccountInternalWorkspace(
                                             Text(f.name,style=MaterialTheme.typography.titleMedium)
                                             Text(if(f.state=="accepted")"已互相接受" else if(f.incoming==true)"收到申请" else "等待对方同意")
                                             if(f.bio.isNotBlank())Text(f.bio)
-                                            f.address?.let{addr->Text(addr);TextButton(enabled=canEdit,onClick={target=addr;subject="";body="";tab="compose"}){Text("写信")}}
+                                            f.address?.let{addr->Text(addr);TextButton(enabled=canEdit,onClick={startDraft(InternalDraft(addr,"",""))}){Text("写信")}}
                                             if(f.state=="pending"&&f.incoming==true){
                                                 Row{TextButton(enabled=canEdit,onClick={friendAction("friends-respond",f,"同意后双方可查看所选邮箱，确定？",true)}){Text("同意")}
                                                     TextButton(enabled=canEdit,onClick={friendAction("friends-respond",f,"拒绝好友申请？",false)}){Text("拒绝")}}
@@ -369,6 +382,11 @@ internal fun NativeAccountInternalWorkspace(
                 }
             }){Text("确认")}},dismissButton={TextButton(onClick={action=null;password="";totp=""}){Text("取消")}})
     }
+    replacementDraft?.let{next->AlertDialog(onDismissRequest={replacementDraft=null},
+        properties=DialogProperties(securePolicy=SecureFlagPolicy.SecureOn),
+        title={Text("替换现有草稿？")},text={Text("继续将替换尚未发送的内容。可以保留原草稿并返回编辑。")},
+        confirmButton={TextButton(onClick={replacementDraft=null;applyDraft(next)}){Text("替换草稿")}},
+        dismissButton={TextButton(onClick={replacementDraft=null;selectTab("compose")}){Text("保留原草稿")}})}
     if(discardDraftClose)AlertDialog(onDismissRequest={discardDraftClose=false},
         title={Text("尚有未发送的草稿")},text={Text("关闭后将丢弃本次草稿。草稿不会写入设备存储。")},
         confirmButton={TextButton(onClick={discardDraftClose=false;onClose()}){Text("丢弃并关闭")}},
