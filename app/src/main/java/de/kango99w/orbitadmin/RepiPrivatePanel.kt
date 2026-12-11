@@ -1,7 +1,6 @@
 package de.kango99w.orbitadmin
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -9,6 +8,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -37,6 +37,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     var datasetExpanded by remember{mutableStateOf(false)}
     var securityExpanded by remember{mutableStateOf(false)}
     var advancedMarket by remember{mutableStateOf(false)}
+    var reservedExpanded by remember{mutableStateOf(false)}
     var syncExpanded by remember{mutableStateOf(false)}
     val scroll=rememberScrollState()
     val busy=state.busy||vaultBusy
@@ -68,6 +69,12 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             onStress()
         }
     }
+    var jobInitialRead by remember(selectedTab,state.signedIn,foreground,reauth){mutableStateOf(false)}
+    LaunchedEffect(selectedTab,state.signedIn,foreground,reauth,busy,jobInitialRead){
+        if(selectedTab==1&&state.signedIn&&foreground&&!reauth&&!busy&&!jobInitialRead){
+            kotlinx.coroutines.delay(400);jobInitialRead=true;onJob(null,null,null)
+        }
+    }
     LaunchedEffect(selectedTab){scroll.scrollTo(0)}
     if(trustConfirm)AlertDialog(onDismissRequest={trustConfirm=false},title={Text("信任此私人设备7天？")},text={Text("仅近期密码+动态码认证后登记。密钥由本机Android Keystore保存；不保存动态码或会话Cookie。到期不自动延长。")},confirmButton={TextButton(enabled=!busy,onClick={trustConfirm=false;onEnrollTrust()}){Text("确认登记")}},dismissButton={TextButton(onClick={trustConfirm=false}){Text("取消")}})
     if(forgetConfirm)AlertDialog(onDismissRequest={forgetConfirm=false},title={Text("清除本机设备凭据？")},text={Text("本机将无法使用该密钥；不代表服务器已撤销登记。可在完整认证后管理服务器设备。")},confirmButton={TextButton(onClick={forgetConfirm=false;onForgetTrust()}){Text("清除")}},dismissButton={TextButton(onClick={forgetConfirm=false}){Text("取消")}})
@@ -83,9 +90,9 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
         }
         if(state.configured&&state.signedIn&&!reauth){
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("成果","训练","行情","额度与安全","自动化（预留）").forEachIndexed{i,label->
-                    FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label)})
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                listOf("成果","训练","行情","设置").forEachIndexed{i,label->
+                    FilterChip(selected=selectedTab==i,onClick={selectedTab=i},label={Text(label,maxLines=1)},modifier=Modifier.weight(1f))
                 }
             }
             Text("历史模拟研究 · 真实交易禁用",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -94,7 +101,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
         HorizontalDivider()
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom=12.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp)){
-        if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message)
+        if(state.message.isNotBlank())Text(if(state.message.contains("REPI_LOGIN_REJECTED")) "认证未通过，请核对密码和动态验证码；已有会话仍需服务器核验。" else state.message,style=MaterialTheme.typography.bodySmall)
         if(vaultNotice.isNotBlank())Text(vaultNotice)
         if(!state.configured){
             Text("尚未配置已批准的私人服务地址。离线报告仍可使用。")
@@ -146,6 +153,15 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground)
             }
             if(selectedTab==1){
+            Card(Modifier.fillMaxWidth()){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    Text("离线研究批次",style=MaterialTheme.typography.titleMedium)
+                    Text(state.offlineStatus?.let{"${it.completed}/${it.planned} 项 · ${it.bars} 根 · ${it.assetFolds} 个测试折"}?:"尚未取得主机离线成果",style=MaterialTheme.typography.bodyMedium)
+                    Text("主机定时批次独立运行；此处只读回执，不代表实时进程。独立验证窗口仍为0。",style=MaterialTheme.typography.labelSmall)
+                    TextButton(enabled=!busy,onClick=onOfflineStatus){Text("读取批次成果")}
+                }
+            }
+            Text("私人服务手动训练",style=MaterialTheme.typography.titleMedium)
             Text("仅固定研究任务；使用已确认上传的数据集或管理员准备的数据集。关闭页面不会停止主机任务。",style=MaterialTheme.typography.bodySmall)
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                 Switch(checked=autoRefresh,onCheckedChange={autoRefresh=it},enabled=!busy)
@@ -282,10 +298,9 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             Text("仅读取已完成的 CPU 滚动验证结果，不启动训练、不调用行情API。",style=MaterialTheme.typography.bodySmall)
             }
             }
-            if(selectedTab==4){
-                RepiAutomationReservedPanel()
-            }
             if(selectedTab==3){
+                OrbitSectionHeader("自动化（预留）",reservedExpanded,{reservedExpanded=!reservedExpanded},subtitle="仅研究规划")
+                if(reservedExpanded)RepiAutomationReservedPanel()
                 Text("历史数据额度 · Market History",style=MaterialTheme.typography.titleMedium)
                 OutlinedButton(enabled=!busy,onClick=onHistoryBudget,modifier=Modifier.fillMaxWidth()){Text("刷新月度额度与数据库存")}
                 state.historyBudget?.let{ h->
