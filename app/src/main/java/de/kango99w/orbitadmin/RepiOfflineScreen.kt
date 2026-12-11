@@ -217,7 +217,7 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
     var selectedFiling by remember{mutableStateOf<RepiSecFiling?>(null)}
     var secOpenError by remember{mutableStateOf(false)}
     var lab by remember{mutableStateOf(false)}
-    var labTab by remember{mutableStateOf("盈亏")}
+    var labTab by remember{mutableStateOf("成本凭据")}
     var replay by remember(report){mutableStateOf(false)}
     if(replay&&report!=null){
         RepiReplayScreen(report){replay=false}
@@ -241,10 +241,10 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
         TextButton(onClick={lab=!lab},modifier=Modifier.fillMaxWidth()){Text(if(lab)"返回报告" else "风险情景实验室")}
         if(lab){
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                for(t in listOf("盈亏","分批退出","估值","模拟策略"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
+                for(t in listOf("成本凭据","盈亏","分批退出","估值","模拟策略"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp)){
-                item{when(labTab){"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report,paperRuns,onPaperRecord,onPaperExport,onPaperClear,paperControl,onPaperReview,onPaperPromote,onPaperRollback,paperCheckpoints,onPaperImportCheckpoint,onPaperRestoreCheckpoint,onPaperDismissCheckpoint);else->RepiRiskLab()}}
+                item{when(labTab){"成本凭据"->RepiCostEvidenceLab();"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report,paperRuns,onPaperRecord,onPaperExport,onPaperClear,paperControl,onPaperReview,onPaperPromote,onPaperRollback,paperCheckpoints,onPaperImportCheckpoint,onPaperRestoreCheckpoint,onPaperDismissCheckpoint);else->RepiRiskLab()}}
             }
         }else if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
