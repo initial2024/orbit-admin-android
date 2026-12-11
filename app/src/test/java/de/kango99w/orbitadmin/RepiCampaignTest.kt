@@ -36,4 +36,17 @@ class RepiCampaignTest {
         assertTrue(s.receiptFresh(1200))
         assertTrue(runCatching{RepiCampaign.parse(j.put("pending_symbols",168))}.isFailure)
     }
+    @Test fun progressCountsSeparateFailuresAndUnknownCurrentWorker(){
+        val attempts=listOf(RepiCampaignAttempt("AAPL","SAVED",900,""),
+            RepiCampaignAttempt("MU","BLOCKED",910,"TIMEOUT"),
+            RepiCampaignAttempt("QQQ","ATTEMPTED",920,""))
+        val s=RepiCampaign("WAITING",true,1,479,1000,990,1500,3000,attempts,emptyList(),280,3600,277)
+        assertEquals(1,s.failedAttempts)
+        assertEquals(2,s.finishedAttempts)
+        assertEquals(1,s.unresolvedAttempts)
+        assertEquals("1/280 · 失败 1",s.completionLabel())
+        assertEquals("读取时检测到进程锁",s.workerLabel(1000))
+        assertEquals("当前进程未知（旧回执）",s.workerLabel(1121))
+        assertEquals("当前进程未知（旧回执）",s.workerLabel(999))
+    }
 }
