@@ -107,6 +107,7 @@ internal fun NativeAccountInternalWorkspace(
             "NATIVE_INTERNAL_STEP_UP"->"二次验证未通过，请使用当前账号密码或有效动态验证码。"
             "NATIVE_INTERNAL_MAIL_DISABLED","NATIVE_INTERNAL_MAIL_WRITE_DISABLED"->"服务器尚未开放此项原生功能。"
             "NATIVE_INTERNAL_STATE_UNCONFIRMED"->"未获得可靠回执。请核对服务器记录；不要直接新建重复请求。"
+            "REPORT_LIMIT_OR_RESTRICTION"->"举报额度已达上限或暂受限制；不会自动重试。"
             "DELIVERY_UNAVAILABLE","INTERNAL_QUOTA_OR_STATE_LIMIT"->"内部投递不可用，可能是额度、联系权限或邮箱状态限制。"
             else->when(res.status){401->"设备或账号授权失效。";429->"操作频率或额度已达到限制。";403->"服务器未授权此操作。";else->"未获得有效服务器回执（HTTP ${res.status}）。"}
         })
@@ -241,6 +242,12 @@ internal fun NativeAccountInternalWorkspace(
                     TextButton(onClick={showDeliveryDetails=!showDeliveryDetails}){Text(if(showDeliveryDetails)"收起" else "详情")}
                 }
                 if(showDeliveryDetails){
+                    Text("每日举报上限："+(q?.reports?.toString()?:"未核实"),style=MaterialTheme.typography.labelSmall)
+                    for((label,policy) in listOf("内部发信" to q?.senderPolicy,"举报" to q?.reporterPolicy)){
+                        if(policy!=null){
+                            Text("$label：已确认记录 ${policy.count}"+(if(policy.warning)" · 警告" else "")+(if(policy.until>0)" · 限制至 "+dateLabel(policy.until) else ""),style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     if(q!=null)Text("重置（本地时间）：${dateLabel(q.reset)}",style=MaterialTheme.typography.labelSmall)
                     Text("若曾在发送时退出或锁屏，请先核对发件箱，避免重复发送。",style=MaterialTheme.typography.labelSmall)
                 }
@@ -266,6 +273,7 @@ internal fun NativeAccountInternalWorkspace(
                                         ?:throw IllegalStateException("正文响应无效")
                                     if(message.id!=mail.id||(if(tab=="inbox")message.to else message.from)!=box.address)
                                         throw IllegalStateException("正文归属不符")
+                                    reportReason="spam"
                                     detail=message
                                 }},enabled=!busy,modifier=Modifier.fillMaxWidth()){
                                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -297,12 +305,15 @@ internal fun NativeAccountInternalWorkspace(
                                     if(writesEnabled&&tab=="inbox"){
                                         OutlinedButton(enabled=!busy,onClick={ask("accept",json("message_id" to m.id),"允许此账户联系？")}){Text("接受联系")}
                                         OutlinedButton(enabled=!busy,onClick={ask("block",json("message_id" to m.id),"拉黑此账户及其邮箱？")}){Text("拉黑")}
+                                        Text("举报原因 · 仅有充分证据时自动处理",style=MaterialTheme.typography.titleSmall)
+                                        Text("举报已记录不代表违规成立；拉黑可立即限制联系。",style=MaterialTheme.typography.bodySmall)
                                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                                             listOf("spam" to "垃圾邮件","harassment" to "骚扰","fraud" to "欺诈","other" to "其他").forEach{(v,label)->
                                                 FilterChip(selected=reportReason==v,onClick={reportReason=v},label={Text(label)},enabled=!busy)
                                             }
                                         }
-                                        OutlinedButton(enabled=!busy,onClick={ask("report",json("message_id" to m.id,"reason" to reportReason),"仅举报真实违规内容，确认？")}){Text("举报")}
+                                        OutlinedButton(enabled=!busy&&quota?.reports!=0,onClick={ask("report",json("message_id" to m.id,"reason" to reportReason),"仅举报真实违规内容，确认？")}){Text("举报")}
+                                        if(quota?.reports==0)Text("服务器当前限制举报。",style=MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -397,7 +408,12 @@ internal fun NativeAccountInternalWorkspace(
                         "friends-match"->{match=r.optJSONObject("match")?.let{NativeAccountInternalProtocol.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
                         "friends-save","friends-request","friends-respond","friends-remove","friends-block"->loadFriends()
                         "profile-save","unblock"->loadSettings()
-                        "accept","block","report"->updateQuota()
+                        "accept","block"->updateQuota()
+                        "report"->{
+                            val feedback=NativeAccountInternalProtocol.reportFeedback(r)?:throw IllegalStateException("举报回执未确认")
+                            notice=feedback
+                            try{updateQuota()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){notice=feedback+"；额度刷新未确认。"}
+                        }
                     }
                 }
             }){Text("确认")}},dismissButton={TextButton(onClick={action=null;password="";totp=""}){Text("取消")}})
