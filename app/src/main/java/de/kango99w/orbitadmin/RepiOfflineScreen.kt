@@ -241,10 +241,10 @@ internal fun RepiNativeScreen(mode:OrbitAppearanceMode,notice:String,reports:Lis
         TextButton(onClick={lab=!lab},modifier=Modifier.fillMaxWidth()){Text(if(lab)"返回报告" else "风险情景实验室")}
         if(lab){
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                for(t in listOf("成本凭据","盈亏","分批退出","估值","模拟策略"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
+                for(t in listOf("成本凭据","成交复核","盈亏","分批退出","估值","模拟策略"))FilterChip(selected=labTab==t,onClick={labTab=t},label={Text(t)})
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(12.dp)){
-                item{when(labTab){"成本凭据"->RepiCostEvidenceLab();"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report,paperRuns,onPaperRecord,onPaperExport,onPaperClear,paperControl,onPaperReview,onPaperPromote,onPaperRollback,paperCheckpoints,onPaperImportCheckpoint,onPaperRestoreCheckpoint,onPaperDismissCheckpoint);else->RepiRiskLab()}}
+                item{when(labTab){"成本凭据"->RepiCostEvidenceLab();"成交复核"->RepiClosedFillLab();"估值"->RepiValuationLab();"分批退出"->RepiExitLab();"模拟策略"->RepiPaperLab(report,paperRuns,onPaperRecord,onPaperExport,onPaperClear,paperControl,onPaperReview,onPaperPromote,onPaperRollback,paperCheckpoints,onPaperImportCheckpoint,onPaperRestoreCheckpoint,onPaperDismissCheckpoint);else->RepiRiskLab()}}
             }
         }else if(report==null){
             Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
