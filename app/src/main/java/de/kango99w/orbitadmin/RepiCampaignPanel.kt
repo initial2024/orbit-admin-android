@@ -13,7 +13,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true){
+internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true,clock:()->Long={Instant.now().epochSecond}){
     var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
@@ -21,9 +21,16 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
-    var now by remember{mutableStateOf(Instant.now().epochSecond)}
-    LaunchedEffect(expanded){
-        while(expanded){now=Instant.now().epochSecond;delay(15000)}
+    val currentClock by rememberUpdatedState(clock)
+    var now by remember{mutableStateOf(clock())}
+    // The collapsed summary must age too, and a newly fetched receipt or
+    // foreground resume must immediately use the current device clock.
+    LaunchedEffect(snapshot?.observed,foreground){
+        now=currentClock()
+        while(foreground&&snapshot!=null){
+            delay(15000)
+            now=currentClock()
+        }
     }
     LaunchedEffect(auto,expanded,busy,foreground){
         if(auto&&expanded&&!busy&&foreground){delay(30000);refresh()}

@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -61,5 +63,20 @@ class RepiAssistantLabUiTest {
         rule.onNodeWithText("已完成 113/280",substring=true).assertExists()
         rule.onNodeWithText("最小采集间隔 60 分钟",substring=true).assertExists()
         rule.onNodeWithText("历史日线研究不是实时报价。").assertExists()
+    }
+    @Test fun collapsedMonitorUpdatesOnReceiptAndForegroundResume(){
+        val time=AtomicLong(1000L)
+        val initial=RepiCampaign("WAITING",true,0,0,1000,1000,4600,87400,emptyList(),emptyList(),280,3600,280)
+        val snapshot=mutableStateOf(initial)
+        val foreground=mutableStateOf(true)
+        rule.setContent{MaterialTheme{RepiCampaignPanel(snapshot.value,false,{},foreground.value,clock={time.get()})}}
+        rule.onNodeWithText("0/280 · 等待下一时段",substring=true).assertExists()
+        // A refresh while collapsed must use its new observation clock.
+        rule.runOnIdle{time.set(1100L);snapshot.value=initial.copy(observed=1100L)}
+        rule.onNodeWithText("0/280 · 等待下一时段",substring=true).assertExists()
+        rule.runOnIdle{foreground.value=false}
+        rule.runOnIdle{time.set(1221L);foreground.value=true}
+        rule.onNodeWithText("0/280 · 回执已过期或设备时间异常",substring=true).assertExists()
+        rule.onNodeWithText("刷新长期训练结果").assertDoesNotExist()
     }
 }
