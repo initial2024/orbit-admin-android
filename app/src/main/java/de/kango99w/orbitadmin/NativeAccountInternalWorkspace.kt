@@ -1,6 +1,8 @@
 package de.kango99w.orbitadmin
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +45,7 @@ private fun AccountBoxPicker(boxes:List<NativeAccountInternalProtocol.Box>,selec
 internal fun NativeAccountInternalWorkspace(
     isCurrent:()->Boolean,
     operate:(String,JSONObject,String,String)->NativeDeviceClient.Response,
+    writesEnabled:Boolean,
     onClose:()->Unit
 ){
     val scope=rememberCoroutineScope()
@@ -52,6 +55,7 @@ internal fun NativeAccountInternalWorkspace(
     var tab by remember{mutableStateOf("inbox")}
     var page by remember{mutableStateOf<List<NativeAccountInternalProtocol.Mail>>(emptyList())}
     var cursor by remember{mutableStateOf<JSONObject?>(null)}
+    var pageLoaded by remember{mutableStateOf(false)}
     var detail by remember{mutableStateOf<NativeAccountInternalProtocol.Mail?>(null)}
     var subject by remember{mutableStateOf("")}
     var body by remember{mutableStateOf("")}
@@ -105,13 +109,19 @@ internal fun NativeAccountInternalWorkspace(
     }
     suspend fun loadPage(append:Boolean=false){
         val box=boxes.firstOrNull{it.id==selected}
-        if(box==null){page=emptyList();cursor=null;return}
+        if(!append){
+            pageLoaded=false
+            page=emptyList()
+            cursor=null
+        }
+        if(box==null)return
         val data=json("mailbox_id" to box.id)
         if(append){val c=cursor?:return;data.put("before_id",c.getString("before_id")).put("before_created_at",c.getLong("before_created_at"))}
         val p=NativeAccountInternalProtocol.page(api(tab,data))?:throw IllegalStateException("邮件列表响应无效")
         if(p.items.any{if(tab=="inbox")it.to!=box.address else it.from!=box.address})throw IllegalStateException("邮件归属不符")
-        page=if(append)(page+p.items).distinctBy{it.id}.take(500)else p.items
-        cursor=if(page.size>=500)null else p.cursor
+        page=if(append)(page+p.items).distinctBy{it.id}else p.items
+        cursor=p.cursor
+        pageLoaded=true
     }
     suspend fun loadFriends(){
         friendLoaded=false
@@ -144,13 +154,16 @@ internal fun NativeAccountInternalWorkspace(
     }
     fun selectTab(next:String){
         if(busy||pendingSend!=null&&next!="compose")return
-        tab=next;detail=null;page=emptyList();cursor=null
-        if(next=="friends"){friendLoaded=false;friends=emptyList();match=null}
-        if(next=="settings"){profileLoaded=false;blocks=emptyList()}
-        run{refresh()}
+        tab=next;detail=null;page=emptyList();cursor=null;pageLoaded=false
+        when(next){
+            "inbox","sent"->run{loadPage()}
+            "friends"->run{loadFriends()}
+            "settings"->run{loadSettings()}
+            "compose"->run{updateQuota()}
+        }
     }
     fun ask(op:String,data:JSONObject,title:String){
-        if(busy||!isCurrent()||op !in NativeAccountInternalProtocol.writes)return
+        if(busy||!writesEnabled||!isCurrent()||op !in NativeAccountInternalProtocol.writes)return
         password="";totp="";action=InternalAction(op,data,title)
     }
     fun friendAction(op:String,f:NativeAccountInternalProtocol.Friend,title:String,accept:Boolean?=null){
@@ -181,19 +194,51 @@ internal fun NativeAccountInternalWorkspace(
                 Text("若曾在发送时退出或锁屏，请先核对发件箱，避免重复发送。",style=MaterialTheme.typography.labelSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     listOf("inbox" to "收件","sent" to "发件","compose" to "写信","friends" to "好友","settings" to "设置").forEach{(id,label)->
-                        FilterChip(selected=tab==id,onClick={selectTab(id)},label={Text(label)},enabled=!busy&&(pendingSend==null||id=="compose"))
+                        FilterChip(
+                            selected=tab==id,onClick={selectTab(id)},label={Text(label)},
+                            enabled=!busy&&(pendingSend==null||id=="compose")&&(id!="compose"||writesEnabled)
+                        )
                     }
                 }
                 val q=quota
                 if(q!=null)Text("今日 ${q.used}/${q.limit} · 每分钟 ${q.minute}/1 · 重置 ${dateLabel(q.reset)}",style=MaterialTheme.typography.labelSmall)
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(notice,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
-                OutlinedButton(onClick={run{refresh()}},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("刷新")}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Text(notice,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
+                    TextButton(onClick={run{refresh()}},enabled=!busy){Text("刷新")}
+                }
+                if(!writesEnabled)Text("当前只读",style=MaterialTheme.typography.labelSmall)
                 key(tab){
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    if((tab=="inbox"||tab=="sent")&&detail==null){
+                        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            item {
+                                AccountBoxPicker(boxes,selected,{selected=it;run{loadPage()}},!busy)
+                            }
+                            if(pageLoaded&&page.isEmpty())item { Text("暂无内部邮件") }
+                            items(page,key={it.id}){mail->
+                                Card(onClick={run{
+                                    val box=boxes.firstOrNull{it.id==selected}?:return@run
+                                    val data=json("mailbox_id" to box.id,"direction" to tab,"id" to mail.id)
+                                    val message=NativeAccountInternalProtocol.mail(api("read",data),true)
+                                        ?:throw IllegalStateException("正文响应无效")
+                                    if(message.id!=mail.id||(if(tab=="inbox")message.to else message.from)!=box.address)
+                                        throw IllegalStateException("正文归属不符")
+                                    detail=message
+                                }},enabled=!busy,modifier=Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                        Text(if(tab=="inbox")mail.from else mail.to,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
+                                        Text(mail.subject,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                        Text(dateLabel(mail.created),style=MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            if(cursor!=null)item {
+                                OutlinedButton(enabled=!busy,onClick={run{loadPage(true)}},modifier=Modifier.fillMaxWidth()){Text("加载更多")}
+                            }
+                        }
+                    }else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         when(tab){
                             "inbox","sent"->{
-                                AccountBoxPicker(boxes,selected,{selected=it;detail=null;page=emptyList();cursor=null;run{loadPage()}},!busy)
                                 val m=detail
                                 if(m!=null){
                                     TextButton(onClick={detail=null},enabled=!busy){Text("返回列表")}
@@ -202,11 +247,11 @@ internal fun NativeAccountInternalWorkspace(
                                     if(m.intro.isNotBlank())Text("发件人简介：${m.intro}",style=MaterialTheme.typography.bodySmall)
                                     HorizontalDivider()
                                     Text(m.body?:"",style=MaterialTheme.typography.bodyLarge)
-                                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    if(writesEnabled)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                         OutlinedButton(enabled=!busy,onClick={target=if(tab=="inbox")m.from else m.to;subject=("Re: "+m.subject).take(200);body="";tab="compose";detail=null}){Text("回复")}
                                         OutlinedButton(enabled=!busy,onClick={target="";subject=("Fwd: "+m.subject).take(200);body=("转发自 "+m.from+"\n"+(m.body?:"")).take(5000);tab="compose";detail=null}){Text("转发")}
                                     }
-                                    if(tab=="inbox"){
+                                    if(writesEnabled&&tab=="inbox"){
                                         OutlinedButton(enabled=!busy,onClick={ask("accept",json("message_id" to m.id),"允许此账户联系？")}){Text("接受联系")}
                                         OutlinedButton(enabled=!busy,onClick={ask("block",json("message_id" to m.id),"拉黑此账户及其邮箱？")}){Text("拉黑")}
                                         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
@@ -216,32 +261,14 @@ internal fun NativeAccountInternalWorkspace(
                                         }
                                         OutlinedButton(enabled=!busy,onClick={ask("report",json("message_id" to m.id,"reason" to reportReason),"仅举报真实违规内容，确认？")}){Text("举报")}
                                     }
-                                }else{
-                                    if(page.isEmpty())Text("暂无已核实的内部邮件")
-                                    page.forEach{mail->
-                                        Card(onClick={run{
-                                            val box=active?:return@run
-                                            val x=NativeAccountInternalProtocol.mail(api("read",json("mailbox_id" to box.id,"direction" to tab,"id" to mail.id)),true)
-                                                ?:throw IllegalStateException("正文响应无效")
-                                            if(x.id!=mail.id||(if(tab=="inbox")x.to else x.from)!=box.address)throw IllegalStateException("正文归属不符")
-                                            detail=x
-                                        }},enabled=!busy,modifier=Modifier.fillMaxWidth()){
-                                            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                                Text(if(tab=="inbox")mail.from else mail.to,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
-                                                Text(mail.subject,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                                Text(dateLabel(mail.created),style=MaterialTheme.typography.labelSmall)
-                                            }
-                                        }
-                                    }
-                                    if(cursor!=null)OutlinedButton(enabled=!busy,onClick={run{loadPage(true)}},modifier=Modifier.fillMaxWidth()){Text("加载更多")}
                                 }
                             }
                             "compose"->{
                                 AccountBoxPicker(boxes,selected,{selected=it},!busy&&pendingSend==null)
                                 val edit=!busy&&pendingSend==null
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},enabled=edit,modifier=Modifier.fillMaxWidth())
-                                OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=5,enabled=edit,modifier=Modifier.fillMaxWidth())
+                                OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
+                                OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=4,maxLines=10,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 Button(enabled=!busy&&(pendingSend!=null||(active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
                                 if(pendingSend!=null){
                                     Text("尚未确认原请求，已锁定内容；重试保持原请求ID。",color=MaterialTheme.colorScheme.error)
@@ -250,22 +277,23 @@ internal fun NativeAccountInternalWorkspace(
                             }
                             "friends"->{
                                 if(friendLoaded){
+                                    val canEdit=!busy&&writesEnabled
                                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false},enabled=!busy)
+                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false},enabled=canEdit)
                                         Text("自愿参与好友发现")
                                     }
                                     AccountBoxPicker(boxes,friendBox,{friendBox=it},!busy)
                                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=!busy)}
+                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=canEdit)}
                                     }
                                     NativeAccountInternalProtocol.topics.forEachIndexed{i,label->
-                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv()},enabled=!busy);Text(label)}
+                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv()},enabled=canEdit);Text(label)}
                                     }
-                                    Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=!busy&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。",modifier=Modifier.weight(1f))}
-                                    Button(enabled=!busy&&(!discover||(acknowledged&&friendBox.isNotEmpty())),onClick={ask("friends-save",json("enabled" to discover,"mailbox_id" to friendBox,"topics" to topics,"gender" to gender,"acknowledged" to acknowledged),"保存好友发现设置")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
-                                    OutlinedButton(enabled=!busy&&discover,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
+                                    Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=canEdit&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。",modifier=Modifier.weight(1f))}
+                                    Button(enabled=canEdit&&(!discover||(acknowledged&&friendBox.isNotEmpty())),onClick={ask("friends-save",json("enabled" to discover,"mailbox_id" to friendBox,"topics" to topics,"gender" to gender,"acknowledged" to acknowledged),"保存好友发现设置")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
+                                    OutlinedButton(enabled=canEdit&&discover,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
                                     match?.let{f->
-                                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=!busy,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
+                                        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=canEdit,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
                                     }
                                     HorizontalDivider();Text("好友与申请",style=MaterialTheme.typography.titleMedium)
                                     if(friends.isEmpty())Text("暂无好友或申请")
@@ -274,26 +302,27 @@ internal fun NativeAccountInternalWorkspace(
                                             Text(f.name,style=MaterialTheme.typography.titleMedium)
                                             Text(if(f.state=="accepted")"已互相接受" else if(f.incoming==true)"收到申请" else "等待对方同意")
                                             if(f.bio.isNotBlank())Text(f.bio)
-                                            f.address?.let{addr->Text(addr);TextButton(enabled=!busy,onClick={target=addr;subject="";body="";tab="compose"}){Text("写信")}}
+                                            f.address?.let{addr->Text(addr);TextButton(enabled=canEdit,onClick={target=addr;subject="";body="";tab="compose"}){Text("写信")}}
                                             if(f.state=="pending"&&f.incoming==true){
-                                                Row{TextButton(enabled=!busy,onClick={friendAction("friends-respond",f,"同意后双方可查看所选邮箱，确定？",true)}){Text("同意")}
-                                                    TextButton(enabled=!busy,onClick={friendAction("friends-respond",f,"拒绝好友申请？",false)}){Text("拒绝")}}
-                                            }else TextButton(enabled=!busy,onClick={friendAction("friends-remove",f,"移除好友或撤回申请？")}){Text(if(f.state=="accepted")"移除好友" else "撤回申请")}
-                                            TextButton(enabled=!busy,onClick={friendAction("friends-block",f,"拉黑此账号及所有邮箱？")}){Text("拉黑")}
+                                                Row{TextButton(enabled=canEdit,onClick={friendAction("friends-respond",f,"同意后双方可查看所选邮箱，确定？",true)}){Text("同意")}
+                                                    TextButton(enabled=canEdit,onClick={friendAction("friends-respond",f,"拒绝好友申请？",false)}){Text("拒绝")}}
+                                            }else TextButton(enabled=canEdit,onClick={friendAction("friends-remove",f,"移除好友或撤回申请？")}){Text(if(f.state=="accepted")"移除好友" else "撤回申请")}
+                                            TextButton(enabled=canEdit,onClick={friendAction("friends-block",f,"拉黑此账号及所有邮箱？")}){Text("拉黑")}
                                         }}
                                     }
                                 }else Text("请先刷新好友设置")
                             }
                             "settings"->{
                                 if(profileLoaded){
-                                    OutlinedTextField(name,{name=it.take(32)},label={Text("昵称")},enabled=!busy,modifier=Modifier.fillMaxWidth())
-                                    OutlinedTextField(bio,{bio=it.take(160)},label={Text("简介")},enabled=!busy,modifier=Modifier.fillMaxWidth())
-                                    Row{Checkbox(strangers,{strangers=it},enabled=!busy);Text("允许陌生账户首次联系")}
-                                    Row{Checkbox(share,{share=it},enabled=!busy);Text("向收件人分享简介")}
-                                    Button(enabled=!busy,onClick={ask("profile-save",json("nickname" to name,"bio" to bio,"allow_strangers" to strangers,"share_intro" to share),"保存简介及联系偏好")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
+                                    val canEdit=!busy&&writesEnabled
+                                    OutlinedTextField(name,{name=it.take(32)},label={Text("昵称")},enabled=canEdit,modifier=Modifier.fillMaxWidth())
+                                    OutlinedTextField(bio,{bio=it.take(160)},label={Text("简介")},enabled=canEdit,modifier=Modifier.fillMaxWidth())
+                                    Row{Checkbox(strangers,{strangers=it},enabled=canEdit);Text("允许陌生账户首次联系")}
+                                    Row{Checkbox(share,{share=it},enabled=canEdit);Text("向收件人分享简介")}
+                                    Button(enabled=canEdit,onClick={ask("profile-save",json("nickname" to name,"bio" to bio,"allow_strangers" to strangers,"share_intro" to share),"保存简介及联系偏好")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
                                     HorizontalDivider();Text("拉黑管理",style=MaterialTheme.typography.titleMedium)
                                     if(blocks.isEmpty())Text("尚未拉黑账户")
-                                    blocks.forEach{b->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("账户 · "+dateLabel(b.created));TextButton(enabled=!busy,onClick={ask("unblock",json("block_id" to b.id),"解除拉黑？")}){Text("解除")}}}
+                                    blocks.forEach{b->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("账户 · "+dateLabel(b.created));TextButton(enabled=canEdit,onClick={ask("unblock",json("block_id" to b.id),"解除拉黑？")}){Text("解除")}}}
                                 }else Text("请先刷新账号设置")
                             }
                         }

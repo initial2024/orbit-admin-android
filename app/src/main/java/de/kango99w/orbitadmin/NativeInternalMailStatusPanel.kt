@@ -69,8 +69,10 @@ internal fun NativeInternalMailStatusPanel(
             OutlinedButton(onClick={refresh++},enabled=deviceId!=null&&!loading&&isCurrent(),
                 modifier=Modifier.fillMaxWidth()){Text("刷新设备状态")}
             OutlinedButton(onClick={workspaceOpen=true},enabled=deviceId!=null&&result!=null&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
-            Text("写操作需服务器另行启用并通过账户二次验证。",style=MaterialTheme.typography.labelSmall)
+            if(result?.writesEnabled==false) Text("当前只读。",style=MaterialTheme.typography.labelSmall)
         }
     }
-    if(workspaceOpen&&deviceId!=null&&isCurrent())NativeAccountInternalWorkspace(isCurrent,operate){workspaceOpen=false}
+    if(workspaceOpen&&deviceId!=null&&isCurrent()) {
+        NativeAccountInternalWorkspace(isCurrent,operate,writesEnabled=result?.writesEnabled==true){workspaceOpen=false}
+    }
 }

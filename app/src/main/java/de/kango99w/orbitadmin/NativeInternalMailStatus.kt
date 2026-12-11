@@ -2,10 +2,10 @@ package de.kango99w.orbitadmin
 
 import org.json.JSONObject
 
-/** A signed, read-only snapshot; never implies permission to send or match friends. */
+/** The write flag describes server availability. Each mutation still requires account verification. */
 internal data class NativeInternalMailStatus(
     val mailboxCount:Int,val dailyUsed:Int,val baseDailyLimit:Int,
-    val retentionDays:Int,val discoveryEnabled:Boolean,val observedAt:Long,val resetAt:Long
+    val retentionDays:Int,val discoveryEnabled:Boolean,val observedAt:Long,val resetAt:Long,val writesEnabled:Boolean
 ) {
     companion object {
         private fun integer(o:JSONObject,key:String,max:Long):Long? {
@@ -24,7 +24,10 @@ internal data class NativeInternalMailStatus(
             val observed=integer(o,"observed_at",4102444800000L)?.takeIf { it>=946684800000L } ?: return null
             val reset=integer(o,"reset_at",4102444800000L) ?: return null
             if(reset!=(observed/86400000L+1)*86400000L) return null
-            return NativeInternalMailStatus(count,used,limit,ttl,enabled,observed,reset)
+            val writesEnabled=if(o.has("writes_enabled")) {
+                o.opt("writes_enabled") as? Boolean ?: return null
+            } else false
+            return NativeInternalMailStatus(count,used,limit,ttl,enabled,observed,reset,writesEnabled)
         }
     }
 }

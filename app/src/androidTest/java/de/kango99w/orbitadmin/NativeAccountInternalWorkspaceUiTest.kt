@@ -14,9 +14,22 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(AndroidJUnit4::class)
 class NativeAccountInternalWorkspaceUiTest {
     @get:Rule val compose=createComposeRule()
-    @Test fun readAndComposeRequireExplicitStepUpBeforeSending(){
+    @Test fun readOnlyServerDoesNotRequestCredentials(){
         val calls=CopyOnWriteArrayList<String>()
-        val operate:(String,JSONObject,String,String)->NativeDeviceClient.Response={op,_,_,_->
+        compose.setContent {
+            MaterialTheme {
+                NativeAccountInternalWorkspace({true},fakeServer(calls),writesEnabled=false){}
+            }
+        }
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").assertIsNotEnabled()
+        compose.onNodeWithText("当前只读").assertIsDisplayed()
+        compose.onNodeWithText("账户二次验证").assertDoesNotExist()
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
+    private fun fakeServer(calls:CopyOnWriteArrayList<String>):(String,JSONObject,String,String)->NativeDeviceClient.Response =
+        {op,_,_,_->
             calls.add(op)
             val data=when(op){
                 "mailboxes"->"""{"kind":"orbit_account_internal","items":[{"id":"box-a","address":"a@example.test"}],"partial":false}"""
@@ -27,7 +40,9 @@ class NativeAccountInternalWorkspaceUiTest {
             }
             NativeDeviceClient.Response(200,JSONObject(data))
         }
-        compose.setContent{MaterialTheme{NativeAccountInternalWorkspace({true},operate,{})}}
+    @Test fun readAndComposeRequireExplicitStepUpBeforeSending(){
+        val calls=CopyOnWriteArrayList<String>()
+        compose.setContent{MaterialTheme{NativeAccountInternalWorkspace({true},fakeServer(calls),writesEnabled=true){}}}
         compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("写信").performClick()
         compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}

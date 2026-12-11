@@ -14,6 +14,9 @@ class NativeInternalMailStatusTest {
         assertEquals(2,p!!.mailboxCount)
         assertEquals(3,p.dailyUsed)
         assertFalse(p.discoveryEnabled)
+        assertFalse(p.writesEnabled)
+        assertTrue(NativeInternalMailStatus.parse(good().put("writes_enabled",true))!!.writesEnabled)
+        assertNull(NativeInternalMailStatus.parse(good().put("writes_enabled","true")))
     }
     @Test fun rejectsWrongKindAndWriteClaims(){
         for((k,v) in listOf("kind" to "orbit_internal","read_only" to false,
