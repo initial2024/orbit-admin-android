@@ -492,8 +492,8 @@ class MainActivity : FragmentActivity() {
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
-                repiApiUi=if(!repiApi.signedIn())RepiApiUi(true,message="会话已失效，请重新认证")
-                else repiApiUi.copy(busy=false,campaign=value,message=if(value!=null)"已读取长期研究回执" else "长期研究回执未确认：$reason")
+                val signed=repiApi.signedIn()&&sessionEpoch==repiApi.epoch()
+                repiApiUi=repiApiUi.withCampaignRead(value,reason,signed,java.time.Instant.now().epochSecond)
             }
         }
     }
