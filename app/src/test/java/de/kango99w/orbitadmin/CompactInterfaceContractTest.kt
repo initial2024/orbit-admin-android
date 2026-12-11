@@ -21,7 +21,10 @@ class CompactInterfaceContractTest {
         assertTrue(s.contains("目前没有实验超过买入持有基准"))
         assertTrue(s.contains("RepiPageControls"))
         val c=source("RepiCampaignPanel")
-        assertTrue(c.contains("auto&&expanded&&!busy&&foreground"))
+        assertTrue(c.contains("if(!expanded||busy||!foreground)return@LaunchedEffect"))
+        assertTrue(c.contains("if(auto){"))
+        assertTrue(c.contains("while(true)"))
+        assertTrue(c.contains("delay(if(readError==null)30000L else 60000L)"))
     }
     @Test fun compactHeaderHasTouchTargetAndAccessState(){
         val s=source("OrbitSectionHeader")

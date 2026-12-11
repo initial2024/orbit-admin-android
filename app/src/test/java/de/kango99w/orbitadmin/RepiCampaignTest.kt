@@ -3,6 +3,28 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 class RepiCampaignTest {
+    @Test fun failedOrOlderReadRetainsVerifiedReceiptWithoutClaimingCurrentStatus(){
+        val s=RepiCampaign("WAITING",true,0,0,1000,990,4600,87400,emptyList(),emptyList(),280,3600,280)
+        val state=RepiApiUi(configured=true,signedIn=true,busy=true,campaign=s)
+        val failed=state.withCampaignRead(null,"HTTP_503",true,1010)
+        assertEquals(s,failed.campaign)
+        assertEquals("HTTP_503",failed.campaignError)
+        assertEquals(1010L,failed.campaignCheckedAt)
+        assertFalse(failed.busy)
+        val older=failed.withCampaignRead(s.copy(observed=999),"",true,1020)
+        assertEquals(s,older.campaign)
+        assertEquals("STALE_RESPONSE",older.campaignError)
+        val recovered=older.withCampaignRead(s.copy(observed=1030),"",true,1030)
+        assertEquals(1030L,recovered.campaign?.observed)
+        assertNull(recovered.campaignError)
+        val lost=recovered.withCampaignRead(s,"AUTH_REQUIRED",false,1040)
+        assertFalse(lost.signedIn)
+        assertNull(lost.campaign)
+        assertNull(lost.campaignError)
+        assertNull(lost.campaignCheckedAt)
+        assertEquals("NETWORK_OR_RESPONSE_ERROR",state.withCampaignRead(null,"untrusted text",true,1010).campaignError)
+    }
+
     @Test fun staleAndInconsistentReceiptsNeverClaimLiveExecution(){
         val s=RepiCampaign("RUNNING",true,0,0,1000,null,null,null,emptyList(),emptyList())
         assertTrue(s.receiptFresh(1120))
