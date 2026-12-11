@@ -3719,6 +3719,7 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeAccountDetailDialog() {
+        val device = nativeDeviceClient.currentId()
         NativeAccountOverviewDialog(
             data=accountOverview,loading=accountOverviewBusy,
             error=accountOverviewError,
@@ -3727,6 +3728,11 @@ class MainActivity : FragmentActivity() {
             onClosure={
                 showNativeAccountDetails=false
                 showNativeClosureInfo=true
+            },
+            internalMailStatus={
+                NativeInternalMailStatusPanel(device,
+                    isCurrent={unlocked && workspace==MailWorkspace.ORDINARY && showNativeAccountDetails && nativeDeviceClient.currentId()==device},
+                    fetch={nativeDeviceClient.fetch("/api/account/native-device/internal-mail/status")})
             }
         )
     }
