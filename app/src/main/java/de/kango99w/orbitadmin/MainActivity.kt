@@ -2440,6 +2440,7 @@ class MainActivity : FragmentActivity() {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showInternalMail=false
+        confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         showTools = false
         if (section == MailSection.SETTINGS) {
@@ -5607,6 +5608,7 @@ class MainActivity : FragmentActivity() {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showInternalMail=false
+        confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         if (!unlocked || adminBusy || adminPasskeyBusy || adminSystemCredentialBusy || !adminAuthenticated) return
         val generation = adminGeneration.incrementAndGet()
@@ -5894,6 +5896,7 @@ class MainActivity : FragmentActivity() {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showInternalMail=false
+        confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
             pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
@@ -8118,7 +8121,7 @@ class MainActivity : FragmentActivity() {
                 OrbitSectionHeader("账户与装扮",accountExpanded,{accountExpanded=!accountExpanded})
                 if(accountExpanded){
                 OutlinedButton(onClick={openSection(MailSection.DECOR)},modifier=Modifier.fillMaxWidth()){Text("装扮与幸运字形")}
-                OutlinedButton(onClick=::openAccountOverview,
+                OutlinedButton(onClick={openAccountOverview()},
                     modifier=Modifier.fillMaxWidth()) {
                     Text("账号详情 · 会员额度 · 注销")
                 }
@@ -8702,6 +8705,7 @@ class MainActivity : FragmentActivity() {
         showOrdinaryMailSearch=false
         showAdminMailSearch=false
         showInternalMail=false
+        confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         nativeListValidator = null
         SensitiveMailClipboard.clearOwned(this)
