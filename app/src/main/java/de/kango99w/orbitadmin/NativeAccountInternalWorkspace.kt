@@ -47,13 +47,14 @@ internal fun NativeAccountInternalWorkspace(
     isCurrent:()->Boolean,
     operate:(String,JSONObject,String,String)->NativeDeviceClient.Response,
     writesEnabled:Boolean,
+    initialTab:String="inbox",
     onClose:()->Unit
 ){
     val scope=rememberCoroutineScope()
     var boxes by remember{mutableStateOf<List<NativeAccountInternalProtocol.Box>>(emptyList())}
     var selected by remember{mutableStateOf("")}
     var quota by remember{mutableStateOf<NativeAccountInternalProtocol.Quota?>(null)}
-    var tab by remember{mutableStateOf("inbox")}
+    var tab by remember{mutableStateOf(if(initialTab=="friends")"friends" else "inbox")}
     var page by remember{mutableStateOf<List<NativeAccountInternalProtocol.Mail>>(emptyList())}
     var cursor by remember{mutableStateOf<JSONObject?>(null)}
     var pageLoaded by remember{mutableStateOf(false)}
