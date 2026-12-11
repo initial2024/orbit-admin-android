@@ -89,7 +89,8 @@ fun NativeMailboxQuotaSummary(data: NativeAccountOverview?, loading: Boolean) {
 @Composable
 fun NativeAccountOverviewDialog(
     data: NativeAccountOverview?, loading: Boolean, error: String,
-    onRefresh: () -> Unit, onDismiss: () -> Unit, onClosure: () -> Unit
+    onRefresh: () -> Unit, onDismiss: () -> Unit, onClosure: () -> Unit,
+    internalMailStatus: (@Composable () -> Unit)? = null
 ) {
     var showQuota by remember { mutableStateOf(false) }
     var showBenefits by remember { mutableStateOf(false) }
@@ -171,6 +172,8 @@ fun NativeAccountOverviewDialog(
                         style=MaterialTheme.typography.labelSmall,
                         color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                // Independent signed device status, never attributed to web identity.
+                internalMailStatus?.invoke()
             }
         },
         confirmButton={TextButton(onClick=onRefresh,enabled=!loading){Text("刷新")}},
