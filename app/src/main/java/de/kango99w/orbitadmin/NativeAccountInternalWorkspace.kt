@@ -110,7 +110,10 @@ internal fun NativeAccountInternalWorkspace(
         })
         return NativeAccountInternalProtocol.envelope(res.value)?:throw IllegalStateException("服务器响应不符合约定")
     }
-    suspend fun updateQuota(){quota=NativeAccountInternalProtocol.quota(api("quota"))?:throw IllegalStateException("额度响应无效")}
+    suspend fun updateQuota(){
+        quota=null
+        quota=NativeAccountInternalProtocol.quota(api("quota"))?:throw IllegalStateException("额度响应无效")
+    }
     suspend fun loadBoxes(){
         boxes=NativeAccountInternalProtocol.boxes(api("mailboxes"))?:throw IllegalStateException("邮箱响应无效")
         if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id?:""
@@ -147,7 +150,7 @@ internal fun NativeAccountInternalWorkspace(
         name=p.name;bio=p.bio;strangers=p.strangers;share=p.share;blocks=b;profileLoaded=true
     }
     suspend fun refresh(){
-        detail=null;loadBoxes();updateQuota()
+        detail=null;quota=null;loadBoxes();updateQuota()
         when(tab){"inbox","sent"->loadPage();"friends"->loadFriends();"settings"->loadSettings()}
         notice="已核实服务器状态"
     }
@@ -295,7 +298,8 @@ internal fun NativeAccountInternalWorkspace(
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=4,maxLines=10,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                Button(enabled=writesEnabled&&!busy&&(pendingSend!=null||(active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
+                                Button(enabled=writesEnabled&&!busy&&(pendingSend!=null||(q!=null&&q.used<q.limit&&q.minute<1&&active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
+                                if(pendingSend==null&&q==null)Text("额度尚未核实，刷新成功后才能发送。",style=MaterialTheme.typography.labelSmall)
                                 if(pendingSend!=null){
                                     Text("尚未确认原请求，已锁定内容；重试保持原请求ID。",color=MaterialTheme.colorScheme.error)
                                     TextButton(enabled=!busy,onClick={discard=true}){Text("放弃重试并核对发件箱")}
@@ -367,6 +371,7 @@ internal fun NativeAccountInternalWorkspace(
             }},confirmButton={TextButton(enabled=!busy&&(password.isNotEmpty()||totp.length==6),onClick={
                 val pwd=password;val otp=totp
                 password="";totp="";action=null
+                if(!isCurrent()||!writesEnabled)return@TextButton
                 if(a.op=="send")pendingSend=a.data
                 run {
                     val r=api(a.op,a.data,pwd,otp)
