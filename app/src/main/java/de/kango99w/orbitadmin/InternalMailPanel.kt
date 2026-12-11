@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -84,7 +85,7 @@ internal object InternalMailProtocol {
     }
 }
 @Composable
-internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply,stillAuthorized:()->Boolean,onDismiss:()->Unit,onUnauthorized:()->Unit){
+internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply,stillAuthorized:()->Boolean,onDismiss:()->Unit,onUnauthorized:()->Unit,onCreateMailbox:(()->Unit)?=null){
     val auth by rememberUpdatedState(stillAuthorized)
     val scope=rememberCoroutineScope()
     var boxes by remember{mutableStateOf<List<InternalMailProtocol.BoxItem>>(emptyList())}
@@ -109,6 +110,8 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
     var discard by remember{mutableStateOf(false)}
     var boxMenu by remember{mutableStateOf(false)}
     var targetMenu by remember{mutableStateOf(false)}
+    var boxQuery by remember{mutableStateOf("")}
+    var targetQuery by remember{mutableStateOf("")}
     val active=boxes.firstOrNull{it.id==selected}
     val destination=boxes.firstOrNull{it.id==target}
     val direction=if(tab==0)"inbox" else "sent"
@@ -210,9 +213,17 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
             if(!available){Button(enabled=!busy,onClick={refreshBoxes()}){Text("重试连接")}}
             else{
                 Box{
-                    OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text((if(tab==2)"发件： " else "")+(active?.address?:"选择内部邮箱")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
-                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false;lastReceipt=null}})}}
+                    OutlinedButton(enabled=!busy&&pending==null,onClick={boxQuery="";boxMenu=true},modifier=Modifier.fillMaxWidth()){Text((if(tab==2)"发件： " else "")+(active?.address?:"选择内部邮箱")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
+                    DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false},modifier=Modifier.widthIn(max=320.dp)){
+                        OutlinedTextField(boxQuery,{boxQuery=it.take(254)},label={Text("输入或搜索邮箱")},singleLine=true,modifier=Modifier.padding(8.dp))
+                        val matches=boxes.filter{it.address.contains(boxQuery.trim(),ignoreCase=true)}
+                        matches.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false;lastReceipt=null}})}
+                        if(matches.isEmpty())Text("没有匹配的已授权邮箱",Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall)
+                        if(moreBoxes)DropdownMenuItem(text={Text("加载更多授权邮箱")},onClick={boxMenu=false;refreshBoxes(true)})
+                        DropdownMenuItem(text={Text("重新读取邮箱")},onClick={boxMenu=false;refreshBoxes()})
+                    }
                 }
+                if(onCreateMailbox!=null)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("仅已授权固定邮箱",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall);TextButton(enabled=!busy&&pending==null,onClick={onCreateMailbox()}){Text("＋ 新建邮箱")}}
                 if(moreBoxes)TextButton(enabled=!busy&&pending==null,onClick={refreshBoxes(true)}){Text("加载更多可用邮箱")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(quota?.let{"今日 ${it.daily}/100 · 60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
@@ -223,8 +234,14 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(tab==2){
                         Box{
-                            OutlinedButton(enabled=!busy&&pending==null,onClick={targetMenu=true},modifier=Modifier.fillMaxWidth()){Text(destination?.address?:"选择内部收件人")}
-                            DropdownMenu(expanded=targetMenu,onDismissRequest={targetMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={targetMenu=false;target=b.id})}}
+                            OutlinedButton(enabled=!busy&&pending==null,onClick={targetQuery="";targetMenu=true},modifier=Modifier.fillMaxWidth()){Text(destination?.address?:"选择内部收件人")}
+                            DropdownMenu(expanded=targetMenu,onDismissRequest={targetMenu=false},modifier=Modifier.widthIn(max=320.dp)){
+                                OutlinedTextField(targetQuery,{targetQuery=it.take(254)},label={Text("手动输入收件地址")},singleLine=true,modifier=Modifier.padding(8.dp))
+                                val matches=boxes.filter{it.address.contains(targetQuery.trim(),ignoreCase=true)}
+                                matches.forEach{b->DropdownMenuItem(text={Text(b.address)},modifier=Modifier.testTag("internal-recipient-"+b.id),onClick={targetMenu=false;target=b.id})}
+                                if(matches.isEmpty())Text("此地址不在已加载的授权邮箱中",Modifier.padding(12.dp),style=MaterialTheme.typography.bodySmall)
+                                if(moreBoxes)DropdownMenuItem(text={Text("加载更多授权邮箱")},onClick={targetMenu=false;refreshBoxes(true)})
+                            }
                         }
                         OutlinedTextField(subject,{subject=it.take(200)},enabled=!busy&&pending==null,label={Text("主题")},singleLine=true,modifier=Modifier.fillMaxWidth())
                         OutlinedTextField(body,{body=it.take(20000)},enabled=!busy&&pending==null,label={Text("正文 · 纯文本")},minLines=5,maxLines=12,modifier=Modifier.fillMaxWidth())
