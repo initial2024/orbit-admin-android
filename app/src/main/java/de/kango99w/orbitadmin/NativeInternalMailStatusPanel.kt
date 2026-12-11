@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -23,15 +24,24 @@ internal fun NativeInternalMailStatusPanel(
 ) {
     var expanded by remember(deviceId){mutableStateOf(false)}
     var workspaceOpen by remember(deviceId){mutableStateOf(false)}
+    var detailsExpanded by remember(deviceId){mutableStateOf(false)}
     var refresh by remember(deviceId){mutableIntStateOf(0)}
     var result by remember(deviceId){mutableStateOf<NativeInternalMailStatus?>(null)}
     var loading by remember(deviceId){mutableStateOf(false)}
     var error by remember(deviceId){mutableStateOf("")}
     LaunchedEffect(deviceId,expanded,refresh) {
-        result=null;error="";loading=false
+        result=null;error="";loading=false;detailsExpanded=false
         if(!expanded || deviceId==null || !isCurrent()) return@LaunchedEffect
         loading=true
-        val response=withContext(Dispatchers.IO){fetch()}
+        val response=try {
+            withContext(Dispatchers.IO){fetch()}
+        } catch(e:kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch(_:Exception) {
+            if(isCurrent())error="连接暂不可用，请刷新重试；未取得额度。"
+            loading=false
+            return@LaunchedEffect
+        }
         if(!isCurrent()) { loading=false; return@LaunchedEffect }
         loading=false
         result=if(response.status==200) NativeInternalMailStatus.parse(response.value) else null
@@ -43,7 +53,7 @@ internal fun NativeInternalMailStatusPanel(
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+        OutlinedButton(onClick={if(!workspaceOpen)expanded=!expanded},enabled=!workspaceOpen,modifier=Modifier.fillMaxWidth()){
             Text("内部邮件与好友 · 设备状态 "+if(expanded)"▴" else "▾")
         }
         if(expanded) {
@@ -55,24 +65,34 @@ internal fun NativeInternalMailStatusPanel(
             else {
                 val snapshot=result
                 if(snapshot!=null) {
-                    Text("可用内部邮箱："+snapshot.mailboxCount)
                     Text("今日已发送 "+snapshot.dailyUsed+" / 基础额度 "+snapshot.baseDailyLimit)
-                    Text("实际额度可能受治理限制；不表示一定可发送。")
-                    Text("好友发现："+if(snapshot.discoveryEnabled)"已开启" else "未开启")
-                    Text("内部消息可见期 "+snapshot.retentionDays+" 天 · 不消耗 Resend")
-                    Text("UTC 日额度重置："+DateFormat.getDateTimeInstance().format(Date(snapshot.resetAt)),
+                    Text("可用内部邮箱："+snapshot.mailboxCount+" · 不消耗 Resend",
                         style=MaterialTheme.typography.bodySmall)
-                    Text("核验时间："+DateFormat.getDateTimeInstance().format(Date(snapshot.observedAt)),
-                        style=MaterialTheme.typography.bodySmall)
+                    Text("基础额度不是实际可用额度。",style=MaterialTheme.typography.labelSmall)
+                    TextButton(onClick={detailsExpanded=!detailsExpanded}){
+                        Text(if(detailsExpanded)"收起状态详情" else "查看状态详情")
+                    }
+                    if(detailsExpanded){
+                        Text("好友发现："+if(snapshot.discoveryEnabled)"已开启" else "未开启")
+                        Text("内部消息可见期 "+snapshot.retentionDays+" 天")
+                        Text("额度重置（本地时间）："+DateFormat.getDateTimeInstance().format(Date(snapshot.resetAt)),
+                            style=MaterialTheme.typography.bodySmall)
+                        Text("核验时间（本地）："+DateFormat.getDateTimeInstance().format(Date(snapshot.observedAt)),
+                            style=MaterialTheme.typography.bodySmall)
+                    }
                 } else if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall)
             }
-            OutlinedButton(onClick={refresh++},enabled=deviceId!=null&&!loading&&isCurrent(),
+            OutlinedButton(onClick={result=null;refresh++},enabled=deviceId!=null&&!loading&&!workspaceOpen&&isCurrent(),
                 modifier=Modifier.fillMaxWidth()){Text("刷新设备状态")}
-            OutlinedButton(onClick={workspaceOpen=true},enabled=deviceId!=null&&result!=null&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
+            OutlinedButton(onClick={workspaceOpen=true},enabled=deviceId!=null&&result!=null&&!loading&&!workspaceOpen&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
             if(result?.writesEnabled==false) Text("当前只读。",style=MaterialTheme.typography.labelSmall)
         }
     }
     if(workspaceOpen&&deviceId!=null&&isCurrent()) {
-        NativeAccountInternalWorkspace(isCurrent,operate,writesEnabled=result?.writesEnabled==true){workspaceOpen=false}
+        NativeAccountInternalWorkspace(isCurrent,operate,writesEnabled=result?.writesEnabled==true){
+            workspaceOpen=false
+            result=null
+            refresh++
+        }
     }
 }
