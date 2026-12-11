@@ -1,4 +1,4 @@
-name: Orbit v0.9.45 stable candidate (UNSIGNED preflight)
+name: Orbit v0.9.46 stable candidate (UNSIGNED preflight)
 on:
   push:
     branches: ["fix/avenqir-native-passkey-v0933-20261124"]
@@ -42,8 +42,8 @@ jobs:
         run: |
           set -euo pipefail
           grep -F 'applicationId = "de.kango99w.orbitadmin"' app/build.gradle.kts
-          grep -F 'versionCode = 62' app/build.gradle.kts
-          grep -F 'versionName = "0.9.45"' app/build.gradle.kts
+          grep -F 'versionCode = 63' app/build.gradle.kts
+          grep -F 'versionName = "0.9.46"' app/build.gradle.kts
           grep -F 'isMinifyEnabled = true' app/build.gradle.kts
           grep -F 'isShrinkResources = true' app/build.gradle.kts
           test -z "${ORBIT_RELEASE_KEYSTORE_FILE:-}"
@@ -83,15 +83,15 @@ jobs:
           test -s "$DEBUG"
           test -n "$RELEASE" && test -s "$RELEASE"
           "$AAPT" dump badging "$RELEASE" | grep -F "package: name='de.kango99w.orbitadmin'"
-          "$AAPT" dump badging "$RELEASE" | grep -F "versionCode='62' versionName='0.9.45'"
+          "$AAPT" dump badging "$RELEASE" | grep -F "versionCode='63' versionName='0.9.46'"
           DEBUG_SIZE="$(wc -c < "$DEBUG")"
           RELEASE_SIZE="$(wc -c < "$RELEASE")"
           test "$RELEASE_SIZE" -lt "$((DEBUG_SIZE * 80 / 100))"
           {
-            echo "## Orbit Mail + AVENQIR stable 0.9.45 candidate"
+            echo "## Orbit Mail + AVENQIR stable 0.9.46 candidate"
             echo "Commit: $GITHUB_SHA"
             echo "Original package: de.kango99w.orbitadmin"
-            echo "versionCode: 62; versionName: 0.9.45"
+            echo "versionCode: 63; versionName: 0.9.46"
             echo "Debug bytes: $DEBUG_SIZE; R8 unsigned release bytes: $RELEASE_SIZE"
             echo "Unit tests and release variant compiles: PASS"
             echo "Signing: NOT PERFORMED. DO NOT DISTRIBUTE UNSIGNED APK."

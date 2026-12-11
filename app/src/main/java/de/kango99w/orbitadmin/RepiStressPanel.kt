@@ -55,7 +55,7 @@ internal data class RepiStressStatus(val baselineObserved:Long,val observed:Long
 
 @Composable
 internal fun RepiStressPanel(status:RepiStressStatus?,baseline:RepiOfflineResearchStatus?,busy:Boolean,onRead:()->Unit){
-    var expanded by remember{mutableStateOf(true)}
+    var expanded by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf(0)}
     val valid=status?.takeIf{baseline!=null&&it.matches(baseline)}
     Card(Modifier.fillMaxWidth()){
@@ -67,7 +67,7 @@ internal fun RepiStressPanel(status:RepiStressStatus?,baseline:RepiOfflineResear
                 if(valid==null)Text("需取得与主机基准报告一致的压力回执；不展示推测值。",style=MaterialTheme.typography.bodySmall)
                 else if(valid.items.isEmpty())Text("暂无已复核实验。",style=MaterialTheme.typography.bodySmall)
                 else{
-                    val pages=valid.items.chunked(2);val index=page.coerceIn(0,pages.lastIndex)
+                    val pages=valid.items.chunked(1);val index=page.coerceIn(0,pages.lastIndex)
                     val scale=valid.items.flatMap{it.scenarios}.maxOf{maxOf(abs(it.net),abs(it.ema),abs(it.hold))}.coerceAtLeast(1.0)
                     pages[index].forEach{r->
                         Text(r.symbol+" · "+r.folds+"折",style=MaterialTheme.typography.titleSmall)

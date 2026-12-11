@@ -7210,9 +7210,21 @@ class MainActivity : FragmentActivity() {
             }
             HorizontalDivider()
             if(adminAuthenticated && adminPane=="mailboxes" && adminSelectedMailbox==null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.weight(1f)){OrbitSectionHeader("管理快捷入口",adminQuickActionsExpanded,{adminQuickActionsExpanded=!adminQuickActionsExpanded})}
-                    TextButton(enabled=!adminBusy,onClick={showInternalMail=true}){Text("内部邮件")}
+                Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Surface(Modifier.weight(1f),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceVariant){
+                        Column(Modifier.padding(horizontal=12.dp,vertical=8.dp)){
+                            Text("外部邮件",style=MaterialTheme.typography.titleSmall,maxLines=1)
+                            Text("真实收信",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Button(enabled=!adminBusy,onClick={showInternalMail=true},modifier=Modifier.weight(1f)){
+                        Icon(painterResource(R.drawable.ic_mail),contentDescription=null,modifier=Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("内部邮件",maxLines=1)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal=12.dp)){
+                    OrbitSectionHeader("管理快捷入口",adminQuickActionsExpanded,{adminQuickActionsExpanded=!adminQuickActionsExpanded})
                 }
                 if(adminQuickActionsExpanded) Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled=!adminBusy,onClick={openAdminNativePane("security")},modifier=Modifier.weight(1f)) { Text("通行密钥") }

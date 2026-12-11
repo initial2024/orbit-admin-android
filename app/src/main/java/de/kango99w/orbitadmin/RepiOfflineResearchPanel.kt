@@ -56,9 +56,9 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
     var backupExpanded by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
-    var showChart by remember{mutableStateOf(true)}
+    var showChart by remember{mutableStateOf(false)}
     var metricsExpanded by remember{mutableStateOf(false)}
-    var comparisonExpanded by remember{mutableStateOf(true)}
+    var comparisonExpanded by remember{mutableStateOf(false)}
     val modelColor=MaterialTheme.colorScheme.primary
     val emaColor=MaterialTheme.colorScheme.tertiary
     val holdColor=MaterialTheme.colorScheme.secondary
@@ -67,7 +67,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Column(Modifier.weight(1f)){
                     Text("研究成果",style=MaterialTheme.typography.headlineSmall)
-                    Text("PERFORMANCE / HISTORICAL",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(snapshot?.let{"${it.completed}/${it.planned} 项 · ${it.bars} 根行情"}?:"等待主机回执",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick={expanded=!expanded}){Text(if(expanded)"收起" else "展开")}
             }
@@ -135,12 +135,12 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
                             }
                         }
                         val ordered=when(order){1->snapshot.items.sortedByDescending{it.net};2->snapshot.items.sortedByDescending{it.drawdown};else->snapshot.items}
-                        val pages=ordered.chunked(3)
+                        val pages=ordered.chunked(if(showChart)1 else 4)
                         val index=page.coerceIn(0,pages.lastIndex)
                         val scale=snapshot.items.maxOf{maxOf(abs(it.net),abs(it.ema),abs(it.hold))}.coerceAtLeast(1.0)
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            FilterChip(selected=!showChart,onClick={showChart=false},label={Text("成绩表")})
-                            FilterChip(selected=showChart,onClick={showChart=true},label={Text("收益对比图")})
+                            FilterChip(selected=!showChart,onClick={showChart=false;page=0},label={Text("成绩表")})
+                            FilterChip(selected=showChart,onClick={showChart=true;page=0},label={Text("收益对比图")})
                         }
                         if(showChart){
                         Text("历史回测收益对比",style=MaterialTheme.typography.titleMedium)

@@ -1,6 +1,8 @@
 package de.kango99w.orbitadmin
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -97,6 +99,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
     var rows by remember{mutableStateOf<List<InternalMailProtocol.Item>>(emptyList())}
     var more by remember{mutableStateOf(false)}
     var feedLoaded by remember{mutableStateOf(false)}
+    var refreshRevision by remember{mutableIntStateOf(0)}
     var lastReceipt by remember{mutableStateOf<String?>(null)}
     var detail by remember{mutableStateOf<InternalMailProtocol.Item?>(null)}
     var subject by remember{mutableStateOf("")}
@@ -127,7 +130,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         if(append&&!moreBoxes)return
         val payload=JSONObject()
         if(tail!=null)payload.put("after_address",tail.address).put("after_id",tail.id)
-        if(!append){rows=emptyList();more=false;detail=null;quota=null;moreBoxes=false}
+        if(!append){rows=emptyList();more=false;feedLoaded=false;detail=null;quota=null;moreBoxes=false}
         request("mailboxes",payload){r->
             val value=if(r.status==200)InternalMailProtocol.boxes(r.value) else null
             val incoming=value?.first
@@ -140,6 +143,7 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                 if(boxes.none{it.id==selected})selected=boxes.firstOrNull()?.id.orEmpty()
                 if(boxes.none{it.id==target})target=""
                 note="已核验 ${boxes.size} 个内部邮箱"+if(moreBoxes)" · 可加载更多" else ""
+                if(!append)refreshRevision++
             }
         }
     }
@@ -178,7 +182,13 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         }
     }
     LaunchedEffect(Unit){refreshBoxes();while(auth())delay(500);onDismiss()}
-    LaunchedEffect(available,selected,tab){
+    var quotaAttempted by remember(available,refreshRevision,lastReceipt){mutableStateOf(false)}
+    LaunchedEffect(available,busy,quotaAttempted,tab){
+        if(available&&!busy&&!quotaAttempted&&tab!=2&&quota==null){
+            delay(350);quotaAttempted=true;refreshQuota()
+        }
+    }
+    LaunchedEffect(available,selected,tab,refreshRevision){
         if(available&&active!=null&&pending==null){
             if(tab==2)refreshQuota() else refreshFeed()
         }
@@ -187,25 +197,29 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
       Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text("内部邮件",style=MaterialTheme.typography.titleLarge);Text("自有域名 · 不经过外部发信服务",style=MaterialTheme.typography.labelSmall)}
+                Column(Modifier.weight(1f)){Text("内部邮件",style=MaterialTheme.typography.titleLarge);Text("自有邮箱 · 独立投递",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 TextButton(enabled=!busy&&pending==null,onClick=onDismiss){Text("返回")}
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                listOf("内部收件","内部发件","写内部邮件").forEachIndexed{i,label->FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={if(tab!=i){tab=i;detail=null;rows=emptyList();more=false;feedLoaded=false}},label={Text(label)})}
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                listOf("收件箱","发件箱","写信").forEachIndexed{i,label->
+                    FilterChip(selected=tab==i,enabled=!busy&&pending==null,onClick={if(tab!=i){tab=i;detail=null;rows=emptyList();more=false;feedLoaded=false}},label={Text(label,maxLines=1)},modifier=Modifier.weight(1f))
+                }
             }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(note,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=3,overflow=TextOverflow.Ellipsis)
             if(!available){Button(enabled=!busy,onClick={refreshBoxes()}){Text("重试连接")}}
             else{
                 Box{
-                    OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text(active?.address?:"选择内部邮箱")}
+                    OutlinedButton(enabled=!busy&&pending==null,onClick={boxMenu=true},modifier=Modifier.fillMaxWidth()){Text((if(tab==2)"发件： " else "")+(active?.address?:"选择内部邮箱")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
                     DropdownMenu(expanded=boxMenu,onDismissRequest={boxMenu=false}){boxes.forEach{b->DropdownMenuItem(text={Text(b.address)},onClick={boxMenu=false;if(selected!=b.id){selected=b.id;detail=null;rows=emptyList();more=false;feedLoaded=false;lastReceipt=null}})}}
                 }
                 if(moreBoxes)TextButton(enabled=!busy&&pending==null,onClick={refreshBoxes(true)}){Text("加载更多可用邮箱")}
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    Text(quota?.let{"今日 ${it.daily}/100 · 近60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
-                    TextButton(enabled=!busy,onClick={refreshQuota()}){Text("额度")}
+                    Text(quota?.let{"今日 ${it.daily}/100 · 60秒 ${it.minute}/5"}?:"内部额度 · 未查询",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                    Text("Resend 0",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                    TextButton(enabled=!busy,onClick={refreshQuota()}){Text("更新") }
                 }
+                if(tab==2||detail!=null){
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(tab==2){
                         Box{
@@ -229,29 +243,40 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                         val replyTo=boxes.firstOrNull{it.address==if(tab==0)v.from else v.to}
                         TextButton(enabled=!busy&&replyTo!=null,onClick={target=replyTo?.id.orEmpty();subject=("Re: "+v.subject).take(200);body="";detail=null;tab=2}){Text("内部回复")}
                         TextButton(enabled=!busy,onClick={target="";subject=("Fwd: "+v.subject).take(200);body=("内部转发 · 原发件人 "+v.from+"\n\n"+v.text.orEmpty()).take(20000);detail=null;tab=2}){Text("内部转发")}
-                    }else{
-                        OutlinedButton(enabled=!busy&&active!=null,onClick={refreshFeed()},modifier=Modifier.fillMaxWidth()){Text("刷新"+if(tab==0)"内部收件" else "内部发件")}
-                        if(tab==1&&lastReceipt!=null)Text("投递已确认 · "+lastReceipt+" · Resend 用量不变",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                        if(rows.isEmpty())Text(if(busy)"正在读取…" else if(feedLoaded)"暂无内部邮件" else "未取得列表，请刷新重试",style=MaterialTheme.typography.bodySmall)
-                        for(v in rows){
+                    }
+                }
+                }else{
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                        item{
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Text(if(tab==0)"内部收件箱" else "内部发件箱",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                                TextButton(enabled=!busy&&active!=null,onClick={refreshFeed()}){Text("刷新")}
+                            }
+                            if(tab==1&&lastReceipt!=null)Text("投递已确认 · "+lastReceipt+" · Resend 用量不变",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+                            if(rows.isEmpty())Text(if(busy)"正在读取…" else if(feedLoaded)"暂无内部邮件" else "未取得列表，请刷新重试",style=MaterialTheme.typography.bodySmall)
+                        }
+                        items(rows,key={it.id}){v->
                             Card(modifier=Modifier.fillMaxWidth(),onClick={
                                 val b=active
                                 if(b!=null)request("read",JSONObject().put("mailbox_id",b.id).put("direction",direction).put("id",v.id)){r->
                                     detail=if(r.status==200)InternalMailProtocol.item(r.value,true)?.takeIf{it.id==v.id&&it.from==v.from&&it.to==v.to}else null
                                     if(detail==null)note="详情不可用或回执不匹配"
                                 }
-                            },enabled=!busy){
-                                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                    Text(if(tab==0)v.from else v.to,style=MaterialTheme.typography.labelMedium)
-                                    Text(v.subject,style=MaterialTheme.typography.titleSmall)
-                                    Text("Orbit 内部 · "+java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
+                            },enabled=!busy,colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
+                                Column(Modifier.padding(horizontal=12.dp,vertical=9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        Text(if(tab==0)v.from else v.to,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        Text(java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
+                                    }
+                                    Text(v.subject,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 }
                             }
+                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                         }
-                        if(more)OutlinedButton(enabled=!busy,onClick={refreshFeed(true)},modifier=Modifier.fillMaxWidth()){Text("加载更早的内部邮件")}
+                        if(more)item{OutlinedButton(enabled=!busy,onClick={refreshFeed(true)},modifier=Modifier.fillMaxWidth()){Text("加载更早的内部邮件")}}
                     }
                 }
-                Text("仅限已授权内部邮箱 · 保留7天 · 不消耗 Resend",style=MaterialTheme.typography.labelSmall)
+                Text("仅授权邮箱 · 保留7天 · 无外部投递",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
       }

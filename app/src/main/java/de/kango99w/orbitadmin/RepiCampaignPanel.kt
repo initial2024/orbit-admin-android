@@ -17,7 +17,7 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
-    var showResults by remember{mutableStateOf(true)}
+    var showResults by remember{mutableStateOf(false)}
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
@@ -62,7 +62,7 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                     }
                     TextButton(onClick={showResults=!showResults}){Text("各标的回测成绩（${s.results.size}）")}
                     if(showResults){
-                      val pages=s.results.chunked(4)
+                      val pages=s.results.chunked(1)
                       val index=resultPage.coerceIn(0,(pages.size-1).coerceAtLeast(0))
                       for(r in pages.getOrNull(index).orEmpty()){
                         HorizontalDivider()
