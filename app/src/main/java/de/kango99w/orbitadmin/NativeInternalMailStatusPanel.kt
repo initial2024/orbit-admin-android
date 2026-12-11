@@ -11,15 +11,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
 /** Explicit foreground read only. No persistence, polling, browser-cookie fallback or account merge. */
 @Composable
 internal fun NativeInternalMailStatusPanel(
-    deviceId:String?, isCurrent:()->Boolean, fetch:()->NativeDeviceClient.Response
+    deviceId:String?, isCurrent:()->Boolean, fetch:()->NativeDeviceClient.Response,
+    operate:(String,JSONObject,String,String)->NativeDeviceClient.Response
 ) {
     var expanded by remember(deviceId){mutableStateOf(false)}
+    var workspaceOpen by remember(deviceId){mutableStateOf(false)}
     var refresh by remember(deviceId){mutableIntStateOf(0)}
     var result by remember(deviceId){mutableStateOf<NativeInternalMailStatus?>(null)}
     var loading by remember(deviceId){mutableStateOf(false)}
@@ -65,8 +68,9 @@ internal fun NativeInternalMailStatusPanel(
             }
             OutlinedButton(onClick={refresh++},enabled=deviceId!=null&&!loading&&isCurrent(),
                 modifier=Modifier.fillMaxWidth()){Text("刷新设备状态")}
-            Text("此版本为只读状态；好友申请、匹配及发送尚未开放原生入口。",
-                style=MaterialTheme.typography.labelSmall)
+            OutlinedButton(onClick={workspaceOpen=true},enabled=deviceId!=null&&result!=null&&isCurrent(),modifier=Modifier.fillMaxWidth()){Text("打开原生内部邮件与好友")}
+            Text("写操作需服务器另行启用并通过账户二次验证。",style=MaterialTheme.typography.labelSmall)
         }
     }
+    if(workspaceOpen&&deviceId!=null&&isCurrent())NativeAccountInternalWorkspace(isCurrent,operate){workspaceOpen=false}
 }

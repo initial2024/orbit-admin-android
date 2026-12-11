@@ -3732,7 +3732,8 @@ class MainActivity : FragmentActivity() {
             internalMailStatus={
                 NativeInternalMailStatusPanel(device,
                     isCurrent={unlocked && workspace==MailWorkspace.ORDINARY && showNativeAccountDetails && nativeDeviceClient.currentId()==device},
-                    fetch={nativeDeviceClient.fetch("/api/account/native-device/internal-mail/status")})
+                    fetch={nativeDeviceClient.fetch("/api/account/native-device/internal-mail/status")},
+                    operate={op,data,pwd,otp->if(device==null)NativeDeviceClient.Response(401,null,"NATIVE_INTERNAL_DEVICE_REQUIRED")else nativeDeviceClient.internalMail(op,data,device,pwd,otp)})
             }
         )
     }
