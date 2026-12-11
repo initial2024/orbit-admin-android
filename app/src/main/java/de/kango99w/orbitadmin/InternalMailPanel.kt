@@ -182,6 +182,12 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
         }
     }
     LaunchedEffect(Unit){refreshBoxes();while(auth())delay(500);onDismiss()}
+    var quotaAttempted by remember(available,refreshRevision,lastReceipt){mutableStateOf(false)}
+    LaunchedEffect(available,busy,quotaAttempted,tab){
+        if(available&&!busy&&!quotaAttempted&&tab!=2&&quota==null){
+            delay(350);quotaAttempted=true;refreshQuota()
+        }
+    }
     LaunchedEffect(available,selected,tab,refreshRevision){
         if(available&&active!=null&&pending==null){
             if(tab==2)refreshQuota() else refreshFeed()
