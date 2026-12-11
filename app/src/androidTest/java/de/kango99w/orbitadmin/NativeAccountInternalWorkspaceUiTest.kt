@@ -77,6 +77,28 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
 
+    @Test fun deviceDetailsAreFoldedAndRefreshRevalidates(){
+        val attempts=java.util.concurrent.atomic.AtomicInteger()
+        val stamp=1796990400000L
+        val status=JSONObject("""{"kind":"orbit_native_internal_status","schema":1,"mailbox_count":2,"daily_used":3,"base_daily_limit":10,"retention_days":3,"resend_used":0,"discovery_enabled":false,"read_only":true,"effective_limit_verified":false}""")
+            .put("observed_at",stamp).put("reset_at",(stamp/86400000L+1)*86400000L)
+        compose.setContent { MaterialTheme {
+            NativeInternalMailStatusPanel("fixture-device",{true},{
+                attempts.incrementAndGet()
+                NativeDeviceClient.Response(200,status)
+            },fakeServer(CopyOnWriteArrayList()))
+        } }
+        compose.onNodeWithText("内部邮件与好友 · 设备状态",substring=true).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("查看状态详情").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("今日已发送 3 / 基础额度 10").assertIsDisplayed()
+        compose.onNodeWithText("额度重置（本地时间）：",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("查看状态详情").performClick()
+        compose.onNodeWithText("额度重置（本地时间）：",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("刷新设备状态").performClick()
+        compose.waitUntil(10000){attempts.get()==2&&compose.onAllNodesWithText("查看状态详情").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("额度重置（本地时间）：",substring=true).assertDoesNotExist()
+    }
+
     @Test fun statusTransportFailureRemainsRetryable(){
         val attempts=java.util.concurrent.atomic.AtomicInteger()
         compose.setContent { MaterialTheme {
