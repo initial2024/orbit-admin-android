@@ -150,7 +150,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 }
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiStressPanel(state.costStress,state.offlineStatus,busy,onStress)
-                RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground)
+                RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground,readError=state.campaignError,checkedAt=state.campaignCheckedAt)
             }
             if(selectedTab==1){
             Card(Modifier.fillMaxWidth()){
@@ -267,6 +267,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
             if(tokenSource){
                 Text("Bybit 公共现货研究 · NVDAX 等预设标的")
+                Text("此入口仅查询公共现货研究报告。账户持仓、成交与手续费查询及51标的历史训练监控尚未接入此客户端；不将服务器单次验收显示为已连接账户。",style=MaterialTheme.typography.bodySmall)
                 Text("与 NVDA 原股价格不同；公共列表状态不代表你的账户可交易。访问拒绝时直接停止，不使用其他来源替代。",style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     listOf(5,15,30,60,240).forEach{i->FilterChip(selected=i==tokenInterval,enabled=!busy,onClick={tokenInterval=i},label={Text("${i}m")})}
