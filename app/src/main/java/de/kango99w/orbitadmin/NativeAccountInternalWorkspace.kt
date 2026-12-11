@@ -83,10 +83,16 @@ internal fun NativeAccountInternalWorkspace(
     var blocks by remember{mutableStateOf<List<NativeAccountInternalProtocol.Block>>(emptyList())}
     var reportReason by remember{mutableStateOf("spam")}
     var discardClose by remember{mutableStateOf(false)}
+    var discardDraftClose by remember{mutableStateOf(false)}
+    var showDeliveryDetails by remember{mutableStateOf(false)}
     val active=boxes.firstOrNull{it.id==selected}
     fun requestClose(){
         if(busy)return
-        if(pendingSend!=null)discardClose=true else onClose()
+        when {
+            pendingSend!=null -> discardClose=true
+            target.isNotBlank()||subject.isNotBlank()||body.isNotBlank() -> discardDraftClose=true
+            else -> onClose()
+        }
     }
     suspend fun api(op:String,payload:JSONObject=JSONObject(),pwd:String="",otp:String=""):JSONObject {
         if(!isCurrent())throw IllegalStateException("设备授权已切换")
@@ -191,7 +197,6 @@ internal fun NativeAccountInternalWorkspace(
                     TextButton(onClick={requestClose()},enabled=!busy){Text("关闭")}
                 }
                 Text("仅当前普通账号 · 独立额度 · 不消耗 Resend",style=MaterialTheme.typography.bodySmall)
-                Text("若曾在发送时退出或锁屏，请先核对发件箱，避免重复发送。",style=MaterialTheme.typography.labelSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     listOf("inbox" to "收件","sent" to "发件","compose" to "写信","friends" to "好友","settings" to "设置").forEach{(id,label)->
                         FilterChip(
@@ -201,7 +206,15 @@ internal fun NativeAccountInternalWorkspace(
                     }
                 }
                 val q=quota
-                if(q!=null)Text("今日 ${q.used}/${q.limit} · 每分钟 ${q.minute}/1 · 重置 ${dateLabel(q.reset)}",style=MaterialTheme.typography.labelSmall)
+                Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                    Text(if(q!=null)"今日 ${q.used}/${q.limit} · 每分钟 ${q.minute}/1" else "额度尚未核实",
+                        Modifier.weight(1f),style=MaterialTheme.typography.labelSmall)
+                    TextButton(onClick={showDeliveryDetails=!showDeliveryDetails}){Text(if(showDeliveryDetails)"收起" else "详情")}
+                }
+                if(showDeliveryDetails){
+                    if(q!=null)Text("重置（本地时间）：${dateLabel(q.reset)}",style=MaterialTheme.typography.labelSmall)
+                    Text("若曾在发送时退出或锁屏，请先核对发件箱，避免重复发送。",style=MaterialTheme.typography.labelSmall)
+                }
                 if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
                     Text(notice,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary)
@@ -265,11 +278,11 @@ internal fun NativeAccountInternalWorkspace(
                             }
                             "compose"->{
                                 AccountBoxPicker(boxes,selected,{selected=it},!busy&&pendingSend==null)
-                                val edit=!busy&&pendingSend==null
+                                val edit=!busy&&pendingSend==null&&writesEnabled
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
                                 OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=4,maxLines=10,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                Button(enabled=!busy&&(pendingSend!=null||(active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
+                                Button(enabled=writesEnabled&&!busy&&(pendingSend!=null||(active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
                                 if(pendingSend!=null){
                                     Text("尚未确认原请求，已锁定内容；重试保持原请求ID。",color=MaterialTheme.colorScheme.error)
                                     TextButton(enabled=!busy,onClick={discard=true}){Text("放弃重试并核对发件箱")}
@@ -356,6 +369,10 @@ internal fun NativeAccountInternalWorkspace(
                 }
             }){Text("确认")}},dismissButton={TextButton(onClick={action=null;password="";totp=""}){Text("取消")}})
     }
+    if(discardDraftClose)AlertDialog(onDismissRequest={discardDraftClose=false},
+        title={Text("尚有未发送的草稿")},text={Text("关闭后将丢弃本次草稿。草稿不会写入设备存储。")},
+        confirmButton={TextButton(onClick={discardDraftClose=false;onClose()}){Text("丢弃并关闭")}},
+        dismissButton={TextButton(onClick={discardDraftClose=false}){Text("继续编辑")}})
     if(discard||discardClose)AlertDialog(onDismissRequest={discard=false;discardClose=false},
         title={Text("原发送结果未确认")},text={Text("放弃重试不会撤回可能已投递的邮件。再次发送新请求前必须核对发件箱。")},
         confirmButton={TextButton(onClick={
