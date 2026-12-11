@@ -272,14 +272,33 @@ class NativeDeviceClient(context: Context) {
         finally{payload.remove("current_password");payload.remove("totp_code")}
     }
 
+    internal fun internalMail(op:String,payload:JSONObject,device:String,password:String="",totp:String=""):Response {
+        if(op !in NativeAccountInternalProtocol.ops || currentId()!=device)
+            return Response(401,null,"NATIVE_INTERNAL_DEVICE_OR_ROUTE")
+        val body=if(op in NativeAccountInternalProtocol.writes){
+            if(password.length>256||!totp.matches(Regex("^(?:[0-9]{6})?$"))||
+                (password.isEmpty()&&totp.isEmpty()))return Response(400,null,"NATIVE_INTERNAL_STEP_UP")
+            JSONObject().put("payload",payload).put("current_password",password).put("totp_code",totp)
+        }else{
+            if(password.isNotEmpty()||totp.isNotEmpty())return Response(400,null,"NATIVE_INTERNAL_READ_INPUT")
+            payload
+        }
+        return try {
+            val response=signedJsonMutation(NativeAccountInternalProtocol.prefix+op,body,device)
+            if(currentId()!=device)Response(401,null,"NATIVE_INTERNAL_STATE_UNCONFIRMED")else response
+        } finally { if(op in NativeAccountInternalProtocol.writes){body.remove("current_password");body.remove("totp_code")} }
+    }
+
     private fun signedJsonMutation(path:String,payload:JSONObject,expectedDevice:String?=null):Response {
         check(Looper.myLooper()!=Looper.getMainLooper())
-        if(path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
+        val internalOp=NativeAccountInternalProtocol.operation(path)
+        if(internalOp==null&&path !in setOf("/api/account/native-device/push/register","/api/account/native-device/push/revoke",
             "/api/account/native-device/transfers/create","/api/account/native-device/transfers/delete","/api/account/native-device/mail/delete","/api/account/native-device/mail-search"))return Response(400,null,"NATIVE_PATH_INVALID")
+        if(internalOp!=null&&expectedDevice==null)return Response(401,null,"NATIVE_INTERNAL_DEVICE_REQUIRED")
         val id = currentId() ?: return Response(401, null, "NATIVE_DEVICE_NOT_PAIRED")
         if(expectedDevice!=null&&id!=expectedDevice)return Response(401,null,"NATIVE_DEVICE_CHANGED")
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.isEmpty() || bytes.size > 4800) return Response(400, null, "PUSH_BODY_TOO_LARGE")
+        if (bytes.isEmpty() || bytes.size > (if(internalOp!=null)32768 else 4800)) { bytes.fill(0); return Response(400, null, "NATIVE_BODY_TOO_LARGE") }
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
         val stamp = System.currentTimeMillis()
@@ -309,7 +328,7 @@ class NativeDeviceClient(context: Context) {
             val stream = if (code in 200..299) connection.inputStream
                          else connection.errorStream
             val result = stream?.use { input ->
-                val limit = if(path=="/api/account/native-device/mail-search"&&code==200)256_000 else 8192
+                val limit = if((internalOp!=null||path=="/api/account/native-device/mail-search")&&code in 200..299)256_000 else 8192
                 val buffer = ByteArray(limit + 1)
                 var count = 0
                 while (count < buffer.size) {
@@ -322,7 +341,7 @@ class NativeDeviceClient(context: Context) {
             }
             Response(code, result, if (code in 200..299) null else result?.optString("error", "HTTP_$code"))
         } catch (_: Exception) {
-            Response(503, null, if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else if(path.endsWith("/mail/delete")) "NATIVE_MAIL_DELETE_UNCONFIRMED" else if(path.endsWith("/mail-search")) "NATIVE_SEARCH_NETWORK_UNAVAILABLE" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
+            Response(503, null, if(internalOp!=null) "NATIVE_INTERNAL_STATE_UNCONFIRMED" else if(path.contains("/transfers/")) "NATIVE_TRANSFER_NETWORK_UNCONFIRMED" else if(path.endsWith("/mail/delete")) "NATIVE_MAIL_DELETE_UNCONFIRMED" else if(path.endsWith("/mail-search")) "NATIVE_SEARCH_NETWORK_UNAVAILABLE" else "NATIVE_PUSH_NETWORK_UNAVAILABLE")
         } finally {
             bytes.fill(0)
             connection?.disconnect()
