@@ -7125,7 +7125,13 @@ class MainActivity : FragmentActivity() {
             val owner=remember{adminUsername}
             InternalMailPanel(load={path,body->nativeAdminClient.post(path,body,epoch)},
                 stillAuthorized={showInternalMail&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN&&owner==adminUsername&&epoch==nativeAdminClient.requestEpoch()},
-                onDismiss={showInternalMail=false},onUnauthorized={showInternalMail=false;lock()})
+                onDismiss={showInternalMail=false},onUnauthorized={showInternalMail=false;lock()},onCreateMailbox={
+                    if(unlocked&&adminAuthenticated&&!adminBusy&&workspace==MailWorkspace.ADMIN){
+                        showInternalMail=false;adminCreateLocal="";adminCreateFailure="";adminCreatePrivate=true
+                        adminCreateDomain=adminPrivateDomainOptions.firstOrNull()?.domain.orEmpty();adminCreateDomainQuery="";adminCreateDomainExpanded=false
+                        openNativeAdminCreateDialog()
+                    }
+                })
         }
         if(showAdminMailSearch && unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN && activeSection==MailSection.ADMIN){
             val epoch=remember{nativeAdminClient.requestEpoch()}
