@@ -13,9 +13,9 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true,clock:()->Long={Instant.now().epochSecond}){
+internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true,clock:()->Long={Instant.now().epochSecond},readError:String?=null,checkedAt:Long?=null){
     var expanded by remember{mutableStateOf(false)}
-    var auto by remember{mutableStateOf(false)}
+    var auto by remember{mutableStateOf(true)}
     var showSteps by remember{mutableStateOf(false)}
     var showResults by remember{mutableStateOf(false)}
     var stepPage by remember { mutableStateOf(0) }
@@ -32,28 +32,46 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
             now=currentClock()
         }
     }
-    LaunchedEffect(auto,expanded,busy,foreground){
-        if(auto&&expanded&&!busy&&foreground){delay(30000);refresh()}
+    val currentSnapshot by rememberUpdatedState(snapshot)
+    var initialRead by remember(expanded,foreground){mutableStateOf(false)}
+    // The read loop must continue even if the callback is refused by a busy
+    // network gate and therefore does not trigger recomposition.
+    LaunchedEffect(auto,expanded,busy,foreground,readError){
+        if(!expanded||busy||!foreground)return@LaunchedEffect
+        if(!initialRead){
+            initialRead=true
+            if(currentSnapshot?.receiptFresh(currentClock())!=true||readError!=null)refresh()
+        }
+        if(auto){
+            while(true){
+                delay(if(readError==null)30000L else 60000L)
+                refresh()
+            }
+        }
     }
     val formatter=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())}
     fun at(t:Long?)=t?.let{formatter.format(Instant.ofEpochSecond(it))}?:"—"
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{it.completionLabel()+" · "+it.statusLabel(now)}?:"尚无主机回执")
+            OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{it.completionLabel()+" · "+(if(readError!=null)"最近刷新失败 · 历史回执" else it.statusLabel(now))}?:if(readError!=null)"读取未确认" else "尚无主机回执")
             if(expanded){
                 Text("主机历史研究 · 只读监控 · 不执行交易",style=MaterialTheme.typography.bodySmall)
                 Text("自动训练由主机独立运行；刷新仅查询状态，不启动、重启或增加采集。",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("刷新长期训练结果")}
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Switch(checked=auto,onCheckedChange={auto=it})
-                    Text("自动刷新状态（30秒，仅当前界面）",Modifier.padding(start=8.dp))
+                    Text("自动刷新状态（30秒，失败后60秒，仅当前界面）",Modifier.padding(start=8.dp))
+                }
+                if(readError!=null){
+                    Text("最近刷新失败：$readError",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    Text("最近尝试 "+at(checkedAt)+"；保留的回执仅代表历史观测，不确认当前进程。",style=MaterialTheme.typography.bodySmall)
                 }
                 if(snapshot==null)Text("尚未取得有效主机回执。请刷新；不会展示缓存为实时结果。")
                 else {
                     val s=snapshot
-                    val fresh=s.receiptFresh(now)
-                    Text(s.statusLabel(now),style=MaterialTheme.typography.titleMedium)
-                    Text(s.workerLabel(now),
+                    val fresh=readError==null&&s.receiptFresh(now)
+                    Text(if(readError!=null)"历史回执 · 当前状态未确认" else s.statusLabel(now),style=MaterialTheme.typography.titleMedium)
+                    Text(if(readError!=null)"当前进程未知（刷新失败）" else s.workerLabel(now),
                         color=if(fresh)MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     LinearProgressIndicator(progress={s.completed/s.targetCap.toFloat()},modifier=Modifier.fillMaxWidth())
                     Text("已保存 ${s.completed}/${s.targetCap} · ${s.bars} 根日线")
