@@ -78,6 +78,31 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
 
+    @Test fun failedQuotaRefreshBlocksNewSendUntilRevalidated(){
+        val calls=CopyOnWriteArrayList<String>()
+        val count=java.util.concurrent.atomic.AtomicInteger()
+        val base=fakeServer(calls)
+        compose.setContent { MaterialTheme {
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                if(op=="quota"&&count.incrementAndGet()==2){
+                    calls.add(op)
+                    NativeDeviceClient.Response(503,JSONObject())
+                }else base(op,p,pwd,otp)
+            },writesEnabled=true){}
+        } }
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("额度尚未核实，刷新成功后才能发送。").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("内部收件地址").performTextInput("b@example.test")
+        compose.onNodeWithText("主题").performTextInput("fixture subject")
+        compose.onNodeWithText("正文（纯文本）").performTextInput("fixture body")
+        compose.onNodeWithText("核实并发送").assertIsNotEnabled()
+        compose.onNodeWithText("刷新",substring=false).performClick()
+        compose.waitUntil(10000){count.get()==3&&compose.onAllNodesWithText("已核实服务器状态").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("核实并发送").assertIsEnabled()
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
     @Test fun replyCannotSilentlyReplaceUnsentDraft(){
         val calls=CopyOnWriteArrayList<String>()
         compose.setContent { MaterialTheme {
