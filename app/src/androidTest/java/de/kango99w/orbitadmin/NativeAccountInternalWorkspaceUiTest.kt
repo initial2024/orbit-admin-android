@@ -28,6 +28,25 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
 
+    @Test fun directFriendEntryUsesOnlyAuthorizedReads(){
+        val calls=CopyOnWriteArrayList<String>()
+        val base=fakeServer(calls)
+        compose.setContent{MaterialTheme{
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                when(op){
+                    "friends-settings"->{calls.add(op);NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","settings":{"enabled":false,"mailbox_id":"","topics":0,"gender":"undisclosed"}}"""))}
+                    "friends-list"->{calls.add(op);NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","items":[],"partial":false}"""))}
+                    else->base(op,p,pwd,otp)
+                }
+            },writesEnabled=false,initialTab="friends"){}
+        }}
+        compose.waitUntil(10000){compose.onAllNodesWithText("暂无好友或申请").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("匹配好友").assertIsNotEnabled()
+        assertTrue(calls.contains("friends-settings")&&calls.contains("friends-list"))
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+        assertTrue("inbox" !in calls)
+    }
+
     private fun fakeServer(calls:CopyOnWriteArrayList<String>):(String,JSONObject,String,String)->NativeDeviceClient.Response =
         {op,_,_,_->
             calls.add(op)
