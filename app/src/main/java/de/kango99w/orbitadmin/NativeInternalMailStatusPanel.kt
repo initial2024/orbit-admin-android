@@ -31,7 +31,15 @@ internal fun NativeInternalMailStatusPanel(
         result=null;error="";loading=false
         if(!expanded || deviceId==null || !isCurrent()) return@LaunchedEffect
         loading=true
-        val response=withContext(Dispatchers.IO){fetch()}
+        val response=try {
+            withContext(Dispatchers.IO){fetch()}
+        } catch(e:kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch(_:Exception) {
+            if(isCurrent())error="连接暂不可用，请刷新重试；未取得额度。"
+            loading=false
+            return@LaunchedEffect
+        }
         if(!isCurrent()) { loading=false; return@LaunchedEffect }
         loading=false
         result=if(response.status==200) NativeInternalMailStatus.parse(response.value) else null
@@ -43,7 +51,7 @@ internal fun NativeInternalMailStatusPanel(
         }
     }
     Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        OutlinedButton(onClick={expanded=!expanded},modifier=Modifier.fillMaxWidth()){
+        OutlinedButton(onClick={if(expanded)workspaceOpen=false;expanded=!expanded},modifier=Modifier.fillMaxWidth()){
             Text("内部邮件与好友 · 设备状态 "+if(expanded)"▴" else "▾")
         }
         if(expanded) {
@@ -60,9 +68,9 @@ internal fun NativeInternalMailStatusPanel(
                     Text("实际额度可能受治理限制；不表示一定可发送。")
                     Text("好友发现："+if(snapshot.discoveryEnabled)"已开启" else "未开启")
                     Text("内部消息可见期 "+snapshot.retentionDays+" 天 · 不消耗 Resend")
-                    Text("UTC 日额度重置："+DateFormat.getDateTimeInstance().format(Date(snapshot.resetAt)),
+                    Text("额度重置（本地时间）："+DateFormat.getDateTimeInstance().format(Date(snapshot.resetAt)),
                         style=MaterialTheme.typography.bodySmall)
-                    Text("核验时间："+DateFormat.getDateTimeInstance().format(Date(snapshot.observedAt)),
+                    Text("核验时间（本地）："+DateFormat.getDateTimeInstance().format(Date(snapshot.observedAt)),
                         style=MaterialTheme.typography.bodySmall)
                 } else if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall)
             }
