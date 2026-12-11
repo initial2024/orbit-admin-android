@@ -60,7 +60,9 @@ class RepiAssistantLabUiTest {
         rule.setContent{MaterialTheme{Column(Modifier.verticalScroll(rememberScrollState())){RepiCampaignPanel(snapshot,false,{})}}}
         rule.onNodeWithText("113/280",substring=true).assertExists()
         rule.onNodeWithText("展开").performClick()
-        rule.onNodeWithText("已完成 113/280",substring=true).assertExists()
+        rule.onNodeWithText("已保存 113/280",substring=true).assertExists()
+        rule.onNodeWithText("已尝试 113 · 失败 0 · 未结束 0").assertExists()
+        rule.onNodeWithText("自动训练由主机独立运行；刷新仅查询状态，不启动、重启或增加采集。").assertExists()
         rule.onNodeWithText("最小采集间隔 60 分钟",substring=true).assertExists()
         rule.onNodeWithText("历史日线研究不是实时报价。").assertExists()
     }
@@ -70,13 +72,13 @@ class RepiAssistantLabUiTest {
         val snapshot=mutableStateOf(initial)
         val foreground=mutableStateOf(true)
         rule.setContent{MaterialTheme{RepiCampaignPanel(snapshot.value,false,{},foreground.value,clock={time.get()})}}
-        rule.onNodeWithText("0/280 · 等待下一时段",substring=true).assertExists()
+        rule.onNodeWithText("0/280 · 失败 0 · 等待下一时段",substring=true).assertExists()
         // A refresh while collapsed must use its new observation clock.
         rule.runOnIdle{time.set(1100L);snapshot.value=initial.copy(observed=1100L)}
-        rule.onNodeWithText("0/280 · 等待下一时段",substring=true).assertExists()
+        rule.onNodeWithText("0/280 · 失败 0 · 等待下一时段",substring=true).assertExists()
         rule.runOnIdle{foreground.value=false}
         rule.runOnIdle{time.set(1221L);foreground.value=true}
-        rule.onNodeWithText("0/280 · 回执已过期或设备时间异常",substring=true).assertExists()
+        rule.onNodeWithText("0/280 · 失败 0 · 回执已过期或设备时间异常",substring=true).assertExists()
         rule.onNodeWithText("刷新长期训练结果").assertDoesNotExist()
     }
 }
