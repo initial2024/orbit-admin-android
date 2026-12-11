@@ -55,4 +55,40 @@ class NativeAccountInternalWorkspaceUiTest {
         compose.onNodeWithText("取消").performClick()
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
+
+    @Test fun draftCloseRequiresConfirmationAndNoWrite(){
+        val calls=CopyOnWriteArrayList<String>()
+        val closed=java.util.concurrent.atomic.AtomicInteger()
+        compose.setContent { MaterialTheme {
+            NativeAccountInternalWorkspace({true},fakeServer(calls),writesEnabled=true){closed.incrementAndGet()}
+        } }
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}
+        compose.onNodeWithText("主题").performTextInput("unsent fixture")
+        compose.onNodeWithText("关闭",exact=true).performClick()
+        compose.onNodeWithText("尚有未发送的草稿").assertIsDisplayed()
+        compose.onNodeWithText("继续编辑").performClick()
+        compose.onNodeWithText("unsent fixture").assertExists()
+        assertTrue(closed.get()==0)
+        compose.onNodeWithText("关闭",exact=true).performClick()
+        compose.onNodeWithText("丢弃并关闭").performClick()
+        assertTrue(closed.get()==1)
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
+    @Test fun statusTransportFailureRemainsRetryable(){
+        val attempts=java.util.concurrent.atomic.AtomicInteger()
+        compose.setContent { MaterialTheme {
+            NativeInternalMailStatusPanel("fixture-device",{true},{
+                attempts.incrementAndGet()
+                throw java.io.IOException("synthetic connection failure")
+            },fakeServer(CopyOnWriteArrayList()))
+        } }
+        compose.onNodeWithText("内部邮件与好友 · 设备状态",substring=true).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("连接暂不可用，请刷新重试；未取得额度。").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("打开原生内部邮件与好友").assertIsNotEnabled()
+        compose.onNodeWithText("刷新设备状态").performClick()
+        compose.waitUntil(10000){attempts.get()==2&&compose.onAllNodesWithText("连接暂不可用，请刷新重试；未取得额度。").fetchSemanticsNodes().isNotEmpty()}
+    }
 }
