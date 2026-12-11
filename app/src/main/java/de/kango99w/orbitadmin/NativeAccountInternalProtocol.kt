@@ -23,7 +23,8 @@ internal object NativeAccountInternalProtocol {
     data class Friend(val token:String,val name:String,val bio:String,val gender:String,val topics:Int,val state:String?,val incoming:Boolean?,val address:String?)
     data class Profile(val name:String,val bio:String,val strangers:Boolean,val share:Boolean)
     data class Discovery(val enabled:Boolean,val mailbox:String,val topics:Int,val gender:String)
-    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long)
+    data class Moderation(val count:Int,val warning:Boolean,val until:Long,val limit:Int)
+    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long,val reports:Int?=null,val senderPolicy:Moderation?=null,val reporterPolicy:Moderation?=null)
     data class Block(val id:String,val created:Long)
     data class Page(val items:List<Mail>,val cursor:JSONObject?)
     private fun rows(j:JSONObject,limit:Int):List<JSONObject>?{
@@ -39,8 +40,20 @@ internal object NativeAccountInternalProtocol {
     fun quota(j:JSONObject):Quota?{
         if(envelope(j)==null||int(j.opt("daily_limit"),10,10)==null||int(j.opt("minute_limit"),1,1)==null||
             int(j.opt("resend_used"),0,0)==null||int(j.opt("retention_days"),3,3)==null)return null
-        return Quota(int(j.opt("daily_used"),0,10)?:return null,int(j.opt("effective_daily_limit"),0,10)?:return null,
-            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null)
+        val limit=int(j.opt("effective_daily_limit"),0,10)?:return null
+        val reports=if(j.has("report_daily_limit"))int(j.opt("report_daily_limit"),0,5)?:return null else null
+        fun policy(key:String,max:Int):Moderation? {
+            val p=j.optJSONObject(key)?:return null
+            if(int(p.opt("policy_version"),1,1)==null)return null
+            val until=if((p.opt("restricted_until") as? Number)?.toDouble()==0.0)0L else time(p.opt("restricted_until"))?:return null
+            return Moderation(int(p.opt("confirmed_count"),0,Int.MAX_VALUE)?:return null,
+                p.opt("warning") as? Boolean?:return null,until,int(p.opt("daily_limit"),0,max)?:return null)
+        }
+        val sender=if(j.has("sender_policy"))policy("sender_policy",10)?:return null else null
+        val reporter=if(j.has("reporter_policy"))policy("reporter_policy",5)?:return null else null
+        if(sender!=null&&sender.limit!=limit||reporter!=null&&reporter.limit!=reports)return null
+        return Quota(int(j.opt("daily_used"),0,10)?:return null,limit,
+            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null,reports,sender,reporter)
     }
     fun mail(j:JSONObject,detail:Boolean):Mail?{
         if(envelope(j)==null)return null
@@ -93,6 +106,19 @@ internal object NativeAccountInternalProtocol {
         val list=rows(j,200)?.map{Block(id(it.opt("id"))?:return null,time(it.opt("created_at"))?:return null)}?:return null
         return list.takeIf{it.map{b->b.id}.distinct().size==it.size}
     }
+    fun reportFeedback(j:JSONObject):String?{
+        if(envelope(j)==null)return null
+        return when(j.opt("status")){
+            "already_reported"->"该邮件已举报，不重复计入。"
+            "report_recorded"->when(j.opt("review")){
+                "confirmed_bulk_pattern"->"举报已记录；服务器确认重复群发证据。"
+                "unconfirmed"->"举报已记录；证据尚不足，不自动处罚。"
+                null->"举报已记录；审核结果尚未提供。"
+                else->null
+            }
+            else->null
+        }
+    }
     fun receipt(op:String,j:JSONObject):Boolean{
         if(envelope(j)==null)return false
         return when(op){
@@ -107,7 +133,7 @@ internal object NativeAccountInternalProtocol {
             "friends-block","block" -> j.opt("status")=="blocked"
             "accept" -> j.opt("status")=="accepted"
             "unblock" -> j.opt("status")=="unblocked"
-            "report" -> j.opt("status") in setOf("report_recorded","already_reported")
+            "report" -> reportFeedback(j)!=null
             else -> false
         }
     }
