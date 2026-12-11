@@ -35,6 +35,7 @@ class NativeAccountInternalWorkspaceUiTest {
                 "mailboxes"->"""{"kind":"orbit_account_internal","items":[{"id":"box-a","address":"a@example.test"}],"partial":false}"""
                 "quota"->"""{"kind":"orbit_account_internal","daily_limit":10,"effective_daily_limit":10,"minute_limit":1,"daily_used":0,"minute_used":0,"resend_used":0,"retention_days":3,"reset_at":1797033600000}"""
                 "inbox"->"""{"kind":"orbit_account_internal","items":[{"kind":"orbit_account_internal","id":"message-1","from":"b@example.test","to":"a@example.test","subject":"Fixture internal mail","created_at":1796990400000,"expires_at":1797249600000}],"partial":false}"""
+                "read"->"""{"kind":"orbit_account_internal","id":"message-1","from":"b@example.test","to":"a@example.test","subject":"Fixture internal mail","text":"Fixture body","created_at":1796990400000,"expires_at":1797249600000}"""
                 "sent"->"""{"kind":"orbit_account_internal","items":[],"partial":false}"""
                 else->error("Unexpected mutation without explicit credentials")
             }
@@ -74,6 +75,26 @@ class NativeAccountInternalWorkspaceUiTest {
         compose.onNodeWithText("关闭",substring=false).performClick()
         compose.onNodeWithText("丢弃并关闭").performClick()
         assertTrue(closed.get()==1)
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
+    @Test fun replyCannotSilentlyReplaceUnsentDraft(){
+        val calls=CopyOnWriteArrayList<String>()
+        compose.setContent { MaterialTheme {
+            NativeAccountInternalWorkspace({true},fakeServer(calls),writesEnabled=true){}
+        } }
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}
+        compose.onNodeWithText("主题").performTextInput("keep original draft")
+        compose.onNodeWithText("收件",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Fixture internal mail").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("回复",substring=false).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("回复",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("替换现有草稿？").assertIsDisplayed()
+        compose.onNodeWithText("保留原草稿").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("keep original draft").fetchSemanticsNodes().isNotEmpty()}
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
 
