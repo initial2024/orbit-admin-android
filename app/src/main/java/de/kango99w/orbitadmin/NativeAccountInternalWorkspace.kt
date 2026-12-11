@@ -394,10 +394,12 @@ internal fun NativeAccountInternalWorkspace(
         dismissButton={TextButton(onClick={replacementDraft=null;selectTab("compose")}){Text("保留原草稿")}})}
     if(discardDraftClose)AlertDialog(onDismissRequest={discardDraftClose=false},
         title={Text("尚有未发送的草稿")},text={Text("关闭后将丢弃本次草稿。草稿不会写入设备存储。")},
+        properties=DialogProperties(securePolicy=SecureFlagPolicy.SecureOn),
         confirmButton={TextButton(onClick={discardDraftClose=false;onClose()}){Text("丢弃并关闭")}},
         dismissButton={TextButton(onClick={discardDraftClose=false}){Text("继续编辑")}})
     if(discard||discardClose)AlertDialog(onDismissRequest={discard=false;discardClose=false},
         title={Text("原发送结果未确认")},text={Text("放弃重试不会撤回可能已投递的邮件。再次发送新请求前必须核对发件箱。")},
+        properties=DialogProperties(securePolicy=SecureFlagPolicy.SecureOn),
         confirmButton={TextButton(onClick={
             val close=discardClose;discard=false;discardClose=false;pendingSend=null;subject="";body="";target=""
             if(close)onClose()else{tab="sent";detail=null;page=emptyList();cursor=null;run{refresh()}}
