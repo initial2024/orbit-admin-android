@@ -5,6 +5,15 @@ import org.json.JSONObject
 internal data class RepiCampaignAttempt(val symbol:String,val state:String,val at:Long,val code:String)
 internal data class RepiCampaignResult(val symbol:String,val bars:Int,val folds:Int,val returns:Map<String,Double>,val warning:Boolean)
 internal data class RepiCampaign(val state:String,val active:Boolean,val completed:Int,val bars:Int,val observed:Long,val updated:Long?,val next:Long?,val deadline:Long?,val attempts:List<RepiCampaignAttempt>,val results:List<RepiCampaignResult>,val targetCap:Int=112,val intervalSeconds:Int=10800,val pending:Int?=null) {
+    val failedAttempts:Int get()=attempts.count{it.state=="BLOCKED"}
+    val finishedAttempts:Int get()=attempts.count{it.state!="ATTEMPTED"}
+    val unresolvedAttempts:Int get()=attempts.count{it.state=="ATTEMPTED"}
+    fun workerLabel(now:Long):String=when{
+        !receiptFresh(now)->"当前进程未知（旧回执）"
+        active->"读取时检测到进程锁"
+        else->"读取时未检测到进程"
+    }
+    fun completionLabel():String="$completed/$targetCap · 失败 $failedAttempts"
     fun receiptAgeSeconds(now:Long):Long? = if(now>=observed)now-observed else null
     fun receiptFresh(now:Long):Boolean = receiptAgeSeconds(now)?.let{it<=120}==true
     fun updateAgeSeconds(now:Long):Long? = updated?.takeIf{it<=now}?.let{now-it}
