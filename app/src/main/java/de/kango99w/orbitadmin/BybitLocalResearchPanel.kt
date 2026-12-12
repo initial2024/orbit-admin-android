@@ -11,18 +11,19 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-internal fun BybitLocalResearchPanel(report:BybitResearchSnapshot?,busy:Boolean,onImport:()->Unit,onClear:()->Unit){
+internal fun BybitLocalResearchPanel(report:BybitResearchSnapshot?,busy:Boolean,onImport:()->Unit,onClear:()->Unit,fromHost:Boolean=false,syncFailed:Boolean=false){
     var expanded by remember{mutableStateOf(false)}
     val fmt=remember{DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())}
     fun pct(v:Double)=String.format(Locale.ROOT,"%+.4f%%",v/100)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            OrbitSectionHeader("Bybit 历史成果",expanded,{expanded=!expanded},subtitle=report?.let{"本地文件 · "+it.saved+"/51"}?:"待导入 · 非实时")
+            OrbitSectionHeader("Bybit 历史成果",expanded,{expanded=!expanded},subtitle=report?.let{(if(!fromHost)"本地文件 · " else if(syncFailed)"同步失败 · 上次回执 " else "认证主机 · ")+it.saved+"/51"}?:"待导入 · 非实时")
             if(expanded){
-                Text("仅结构校验，来源未经主机认证；不是实时行情、账户状态或交易信号。",style=MaterialTheme.typography.bodySmall)
+                if(fromHost)Text("私人会话同步 · 历史模拟，不含账户和实时行情。",style=MaterialTheme.typography.bodySmall)
+                else Text("仅结构校验，来源未经主机认证；不是实时行情、账户状态或交易信号。",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onImport,modifier=Modifier.fillMaxWidth()){Text("导入 Bybit 成果 JSON")}
                 if(report!=null){
-                    Text("文件报告时间："+fmt.format(Instant.ofEpochSecond(report.observed)))
+                    Text((if(fromHost)"主机观测时间：" else "文件报告时间：")+fmt.format(Instant.ofEpochSecond(report.observed)))
                     Text("行情截止："+fmt.format(Instant.ofEpochMilli(report.cutoffMs)))
                     Text("采集 "+report.campaign+" · 研究 "+report.training)
                     Text("数据集 "+report.saved+"/51 · 尝试 "+report.attempted+" · 跳过 "+report.skipped)
@@ -38,7 +39,7 @@ internal fun BybitLocalResearchPanel(report:BybitResearchSnapshot?,busy:Boolean,
                         }
                     }
                     Text("按品种等权的每观测收益，不是累计收益；未计资金费或实际成交费用。",style=MaterialTheme.typography.bodySmall)
-                    TextButton(enabled=!busy,onClick=onClear){Text("清除本地 Bybit 报告")}
+                    if(!fromHost)TextButton(enabled=!busy,onClick=onClear){Text("清除本地 Bybit 报告")}
                 }
             }
         }

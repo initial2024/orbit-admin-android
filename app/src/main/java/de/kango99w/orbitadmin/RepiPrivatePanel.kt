@@ -159,7 +159,14 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiStressPanel(state.costStress,state.offlineStatus,busy,onStress)
                 RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground,readError=state.campaignError,checkedAt=state.campaignCheckedAt)
-                BybitLocalResearchPanel(importedBybit,busy,onImportOffline,onClearBybit)
+                if(state.bybitReceipt!=null){
+                    BybitLocalResearchPanel(state.bybitReceipt,busy,onImportOffline,onClearBybit,
+                        fromHost=true,syncFailed=state.bybitSyncFailed)
+                }else if(state.bybitSyncFailed){
+                    Text("Bybit 主机成果未核实",style=MaterialTheme.typography.bodySmall)
+                }
+                if(state.bybitReceipt==null || importedBybit!=null)
+                    BybitLocalResearchPanel(importedBybit,busy,onImportOffline,onClearBybit)
             }
             if(selectedTab==1){
             Card(Modifier.fillMaxWidth()){

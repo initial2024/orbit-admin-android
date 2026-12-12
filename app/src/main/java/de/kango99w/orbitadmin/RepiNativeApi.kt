@@ -16,7 +16,22 @@ internal data class RepiQuota(val minuteUsed:Int,val minuteLimit:Int,val dayUsed
     fun allows(count:Int)=!cooldown&&count in 1..8&&minuteLimit-minuteUsed>=count&&dayLimit-dayUsed>=count
     fun display()="本机服务端保守额度估计：分钟 $minuteUsed/$minuteLimit · 日 $dayUsed/$dayLimit"+if(cooldown)" · 冷却中" else ""
 }
-internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null,val costStress:RepiStressStatus?=null,val campaignCheckedAt:Long?=null,val campaignError:String?=null)
+internal data class RepiApiUi(val configured:Boolean,val signedIn:Boolean=false,val busy:Boolean=false,val message:String="",val quota:RepiQuota?=null,val job:RepiCpuJob?=null,val jobHistory:List<RepiCpuJobSummary>?=null,val dataset:RepiDatasetReceipt?=null,val automation:RepiAutoStatus?=null,val campaign:RepiCampaign?=null,val historyBudget:RepiHistoryBudget?=null,val offlineStatus:RepiOfflineResearchStatus?=null,val offlineCheckedAt:Long?=null,val offlineError:String?=null,val costStress:RepiStressStatus?=null,val campaignCheckedAt:Long?=null,val campaignError:String?=null,val bybitReceipt:BybitResearchSnapshot?=null,val bybitSyncFailed:Boolean=false)
+internal data class RepiOfflineSync(val research:RepiOfflineResearchStatus,val bybit:BybitResearchSnapshot?,val invalid:Boolean)
+
+internal fun RepiApiUi.withBybitRead(value:BybitResearchSnapshot?,failed:Boolean):RepiApiUi {
+    if(!signedIn)return copy(bybitReceipt=null,bybitSyncFailed=false)
+    val old=bybitReceipt
+    if(failed)return copy(bybitSyncFailed=true)
+    // No extension on older hosts. Never infer a signed result from an import.
+    if(value==null)return copy(bybitReceipt=null,bybitSyncFailed=false)
+    if(old!=null && (value.observed<old.observed || value.cutoffMs<old.cutoffMs ||
+        value.saved<old.saved || value.attempted<old.attempted || value.skipped<old.skipped ||
+        value.reserved<old.reserved || (value.observed==old.observed && value!=old) ||
+        (old.campaign=="BLOCKED" && value.campaign!="BLOCKED")))return copy(bybitSyncFailed=true)
+    return copy(bybitReceipt=value,bybitSyncFailed=false)
+}
+
 internal fun RepiApiUi.withOfflineRead(value:RepiOfflineResearchStatus?,reason:String,signed:Boolean,now:Long):RepiApiUi{
     if(!signed)return RepiApiUi(configured,message="会话已失效，请重新认证")
     val accepted=value!=null&&(offlineStatus==null||value.observed>=offlineStatus.observed)
@@ -76,6 +91,7 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val endpoint=origin?:throw RepiApiFailure("PRIVATE_ORIGIN_NOT_CONFIGURED")
         val req=Request.Builder().url(endpoint+path).header("Accept","application/json")
             .header("Cache-Control","no-store")
+        if(token!=null && path=="/api/research/offline-status")req.header("X-Repi-Results","bybit-v1")
         if(token!=null)req.header("Cookie","__Host-repi_session=$token")
         if(ceremony!=null)req.header("Cookie","__Host-repi_ceremony=$ceremony")
         if(raw!=null)req.header("Origin",endpoint).post(raw.toRequestBody("application/json".toMediaType()))
@@ -275,9 +291,12 @@ internal class RepiNativeApi(configuredOrigin:String) {
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){String.format(java.util.Locale.ROOT,"%02x",it.toInt() and 255)}
         return RepiDatasetReceipt.parse(call("/api/cpu-datasets",null,t,g,raw).json,digest)
     }
-    fun offlineStatus(expected:Long=epoch()):RepiOfflineResearchStatus{
+    fun offlineStatus(expected:Long=epoch()):RepiOfflineSync{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")
-        return RepiOfflineResearchStatus.parse(call("/api/research/offline-status",null,t,g).json)
+        val reply=call("/api/research/offline-status",null,t,g).json
+        val extension=reply.remove("bybit_status")
+        val bybit=if(extension is JSONObject)runCatching{BybitResearchSnapshot.parse(extension)}.getOrNull() else null
+        return RepiOfflineSync(RepiOfflineResearchStatus.parse(reply),bybit,extension!=null&&bybit==null)
     }
     fun stressStatus(expected:Long=epoch()):RepiStressStatus{
         val (g,t)=ticket(expected);if(t==null)throw RepiApiFailure("AUTH_REQUIRED")

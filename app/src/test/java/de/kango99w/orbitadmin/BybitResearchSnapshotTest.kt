@@ -17,6 +17,19 @@ class BybitResearchSnapshotTest {
         }
         return JSONObject().put("schema",BybitResearchSnapshot.SCHEMA).put("execution","DISABLED").put("scope","ASSIST_ONLY").put("observed_unix",now).put("cutoff_ms",1797037200000L).put("campaign_status","BLOCKED").put("candidate_count",51).put("attempted",22).put("saved",21).put("skipped",0).put("reserved_requests",82).put("request_ceiling",142).put("verified_datasets",21).put("training_status","EXPLORATORY").put("network_requests",0).put("new_independent_windows",0).put("private_account_data_used",false).put("groups",JSONObject().put("spot",group(3,9,1038)).put("linear",group(18,54,6228)))
     }
+    @Test fun syncIsMonotonicAndBoundToSession(){
+        val snap=BybitResearchSnapshot.parse(fixture(),now)
+        val good=RepiApiUi(true,signedIn=true).withBybitRead(snap,false)
+        assertEquals(snap,good.bybitReceipt)
+        for(v in listOf(snap.copy(observed=now-1),snap.copy(saved=1),snap.copy(observed=now+1,campaign="READY"))){
+            val guarded=good.withBybitRead(v,false)
+            assertTrue(guarded.bybitSyncFailed)
+            assertEquals(snap,guarded.bybitReceipt)
+        }
+        assertTrue(good.withBybitRead(null,true).bybitSyncFailed)
+        assertNull(good.withBybitRead(null,false).bybitReceipt)
+        assertNull(good.copy(signedIn=false).withBybitRead(snap,false).bybitReceipt)
+    }
     @Test fun blockedAcquisitionCanHaveValidResearch(){
         val r=BybitResearchSnapshot.parse(fixture(),now)
         assertEquals(21,r.saved);assertEquals(63,r.groups.sumOf{it.folds});assertEquals(7266,r.groups.sumOf{it.observations})

@@ -459,7 +459,8 @@ class MainActivity : FragmentActivity() {
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 if(!repiApi.signedIn()||sessionEpoch!=repiApi.epoch())repiImportedOffline=null
-                repiApiUi=repiApiUi.withOfflineRead(value,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
+                repiApiUi=repiApiUi.withOfflineRead(value?.research,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
+                    .withBybitRead(value?.bybit,value==null||value.invalid)
             }
         }
     }
