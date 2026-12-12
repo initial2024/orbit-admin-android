@@ -47,6 +47,28 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue("inbox" !in calls)
     }
 
+    @Test fun reportUsageShowsVerifiedRemainingAndHandlesReducedCap(){
+        val calls=CopyOnWriteArrayList<String>()
+        val base=fakeServer(calls)
+        val reads=java.util.concurrent.atomic.AtomicInteger()
+        compose.setContent{MaterialTheme{
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                val res=base(op,p,pwd,otp)
+                if(op=="quota"){
+                    val limit=if(reads.incrementAndGet()==1)5 else 1
+                    val q=JSONObject("""{"kind":"orbit_account_internal","daily_limit":10,"effective_daily_limit":10,"minute_limit":1,"daily_used":0,"minute_used":0,"resend_used":0,"retention_days":3,"reset_at":1797033600000,"report_daily_used":2}""").put("report_daily_limit",limit)
+                    NativeDeviceClient.Response(200,q)
+                }else res
+            },writesEnabled=true){}
+        }}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("详情",substring=false).performClick()
+        compose.onNodeWithText("今日举报 2/5 · 剩余 3").assertExists()
+        compose.onNodeWithText("刷新",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("今日举报 2/1 · 剩余 0").fetchSemanticsNodes().isNotEmpty()}
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
     @Test fun matchingRequiresSavedDiscoveryAndCurrentMailbox(){
         val calls=CopyOnWriteArrayList<String>()
         val base=fakeServer(calls)
