@@ -402,18 +402,21 @@ internal fun NativeAccountInternalWorkspace(
                 run {
                     val r=api(a.op,a.data,pwd,otp)
                     if(!NativeAccountInternalProtocol.receipt(a.op,r))throw IllegalStateException("回执不完整，未认定操作成功")
-                    notice="已收到服务器确认"
+                    val confirmed=if(a.op=="report")NativeAccountInternalProtocol.reportFeedback(r)
+                        ?:throw IllegalStateException("举报回执未确认") else "已收到服务器确认"
+                    notice=confirmed
+                    try{
                     when(a.op){
                         "send"->{pendingSend=null;senderReconfirmation=false;target="";subject="";body="";tab="sent";detail=null;page=emptyList();cursor=null;refresh()}
                         "friends-match"->{match=r.optJSONObject("match")?.let{NativeAccountInternalProtocol.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
                         "friends-save","friends-request","friends-respond","friends-remove","friends-block"->loadFriends()
                         "profile-save","unblock"->loadSettings()
                         "accept","block"->updateQuota()
-                        "report"->{
-                            val feedback=NativeAccountInternalProtocol.reportFeedback(r)?:throw IllegalStateException("举报回执未确认")
-                            notice=feedback
-                            try{updateQuota()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){notice=feedback+"；额度刷新未确认。"}
-                        }
+                        "report"->updateQuota()
+                    }
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(_:Exception){
+                        if(isCurrent())notice=confirmed+"；后续状态刷新未确认，请刷新列表，不要重复操作。"
                     }
                 }
             }){Text("确认")}},dismissButton={TextButton(onClick={action=null;password="";totp=""}){Text("取消")}})
