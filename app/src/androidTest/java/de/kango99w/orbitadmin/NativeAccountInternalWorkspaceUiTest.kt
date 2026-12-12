@@ -47,6 +47,31 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue("inbox" !in calls)
     }
 
+    @Test fun matchingRequiresSavedDiscoveryAndCurrentMailbox(){
+        val calls=CopyOnWriteArrayList<String>()
+        val base=fakeServer(calls)
+        compose.setContent{MaterialTheme{
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                when(op){
+                    "friends-settings"->{calls.add(op);NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","settings":{"enabled":true,"mailbox_id":"box-a","topics":0,"gender":"undisclosed"}}"""))}
+                    "friends-list"->{calls.add(op);NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","items":[],"partial":false}"""))}
+                    else->base(op,p,pwd,otp)
+                }
+            },writesEnabled=true,initialTab="friends"){}
+        }}
+        compose.waitUntil(10000){compose.onAllNodesWithText("暂无好友或申请").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("匹配好友").assertIsEnabled()
+        compose.onNodeWithText("发现设置").performClick()
+        compose.onNodeWithTag("friend_topic_0").performScrollTo().performClick()
+        compose.onNodeWithText("匹配好友").assertIsNotEnabled()
+        compose.onNodeWithText("发现设置尚未保存，保存后才能匹配。").assertExists()
+        compose.onNodeWithTag("friend_topic_0").performScrollTo().performClick()
+        compose.onNodeWithText("匹配好友").assertIsEnabled()
+        compose.onNodeWithTag("friend_discover").performScrollTo().performClick()
+        compose.onNodeWithText("匹配好友").assertIsNotEnabled()
+        assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
+    }
+
     private fun fakeServer(calls:CopyOnWriteArrayList<String>):(String,JSONObject,String,String)->NativeDeviceClient.Response =
         {op,_,_,_->
             calls.add(op)
