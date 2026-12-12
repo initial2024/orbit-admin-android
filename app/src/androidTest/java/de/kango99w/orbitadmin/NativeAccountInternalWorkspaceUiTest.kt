@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,6 +15,59 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(AndroidJUnit4::class)
 class NativeAccountInternalWorkspaceUiTest {
     @get:Rule val compose=createComposeRule()
+
+    @Test fun appealRequiresStepUp(){
+        val calls=CopyOnWriteArrayList<String>()
+        val sent=java.util.concurrent.atomic.AtomicBoolean(false)
+        val base=fakeServer(calls)
+        val statement="Please review this decision."
+        fun case():JSONObject {
+            val item=JSONObject("""{"case_id":"case-00001","reason":"internal_abuse","decided_at":1796990400000,"corrected_at":null,"eligible":true,"appeal":null}""")
+            if(sent.get()) item.put("eligible",false).put("appeal",JSONObject("""{"id":"appeal-0001","state":"pending","outcome":null,"submitted_at":1796990500000,"reviewed_at":null}"""))
+            return item
+        }
+        val server:(String,JSONObject,String,String)->NativeDeviceClient.Response={op,data,password,totp->
+            when(op){
+                "quota"->NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","daily_limit":10,"effective_daily_limit":10,"minute_limit":1,"daily_used":0,"minute_used":0,"resend_used":0,"retention_days":3,"reset_at":1797033600000,"appeals_enabled":true}"""))
+                "profile"->NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","profile":{"nickname":"","bio":"","allow_strangers":true,"share_intro":false}}"""))
+                "blocks"->NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","items":[],"partial":false}"""))
+                "appeals-list"->{
+                    calls.add(op)
+                    NativeDeviceClient.Response(200,JSONObject("""{"kind":"orbit_account_internal","next":null}""")
+                        .put("items",org.json.JSONArray().put(case())))
+                }
+                "appeal-submit"->{
+                    calls.add(op)
+                    assertEquals("case-00001",data.getString("case_id"))
+                    assertEquals(statement,data.getString("statement"))
+                    assertEquals("",password)
+                    assertEquals("234567",totp)
+                    sent.set(true)
+                    NativeDeviceClient.Response(201,JSONObject("""{"kind":"orbit_account_internal","replayed":false}""").put("case",case()))
+                }
+                else->base(op,data,password,totp)
+            }
+        }
+        compose.setContent{MaterialTheme{NativeAccountInternalWorkspace({true},server,writesEnabled=true){}}}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        assertTrue("appeals-list" !in calls)
+        compose.onNodeWithText("设置",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("处罚与申诉").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("处罚与申诉").performScrollTo().performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("申诉此案").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("申诉此案").performScrollTo().performClick()
+        compose.onNodeWithText("私人申诉说明").performScrollTo().performTextInput(statement)
+        compose.onNodeWithText("提交申诉",substring=false).performScrollTo().performClick()
+        compose.onNodeWithText("账户二次验证").assertIsDisplayed()
+        compose.onNodeWithText("确认",substring=false).assertIsNotEnabled()
+        assertTrue("appeal-submit" !in calls)
+        compose.onNodeWithText("动态验证码",substring=false).performTextInput("234567")
+        compose.onNodeWithText("确认",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("等待私密复核").fetchSemanticsNodes().isNotEmpty()}
+        assertEquals(1,calls.count{it=="appeal-submit"})
+        compose.onNodeWithText("私人申诉说明").assertDoesNotExist()
+    }
+
     @Test fun readOnlyServerDoesNotRequestCredentials(){
         val calls=CopyOnWriteArrayList<String>()
         compose.setContent {

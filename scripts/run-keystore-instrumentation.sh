@@ -2,11 +2,15 @@
 set -euo pipefail
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
+args=()
+if [[ -n "${ORBIT_INSTRUMENTATION_CLASS:-}" ]]; then
+  args+=("-Pandroid.testInstrumentationRunnerArguments.class=$ORBIT_INSTRUMENTATION_CLASS")
+fi
 # Resolve both APK and UTP runtime dependencies. Offline assembly alone does
 # not populate the UTP configurations. Do not retry any executed test failure.
 for attempt in 1 2 3; do
   set +e
-  gradle --no-daemon --no-configuration-cache :app:connectedDebugAndroidTest 2>&1 | tee "$log"
+  gradle --no-daemon --no-configuration-cache :app:connectedDebugAndroidTest "${args[@]}" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e
   if [ "$status" -eq 0 ]; then exit 0; fi
