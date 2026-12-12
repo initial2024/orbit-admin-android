@@ -21,10 +21,25 @@ class CompactInterfaceContractTest {
         assertTrue(s.contains("目前没有实验超过买入持有基准"))
         assertTrue(s.contains("RepiPageControls"))
         val c=source("RepiCampaignPanel")
-        assertTrue(c.contains("if(!expanded||busy||!foreground)return@LaunchedEffect"))
-        assertTrue(c.contains("if(auto){"))
+        assertTrue(c.contains("if(busy||!foreground)return@LaunchedEffect"))
+        assertTrue(c.contains("repiCampaignRefreshDelay(expanded,auto,compactAuto,busy,foreground,readError!=null)"))
         assertTrue(c.contains("while(true)"))
-        assertTrue(c.contains("delay(if(readError==null)30000L else 60000L)"))
+        assertTrue(c.contains("delay(interval)"))
+        assertTrue(c.contains("var compactAuto by remember{mutableStateOf(false)}"))
+    }
+    @Test fun compactMonitorIntervalsStayOptInAndForegroundOnly(){
+        fun interval(expanded:Boolean=false,auto:Boolean=true,compact:Boolean=false,busy:Boolean=false,foreground:Boolean=true,failed:Boolean=false)=
+            repiCampaignRefreshDelay(expanded,auto,compact,busy,foreground,failed)
+        assertNull(interval())
+        assertEquals(120000L,interval(compact=true))
+        assertEquals(240000L,interval(compact=true,failed=true))
+        assertEquals(30000L,interval(expanded=true,compact=true))
+        assertEquals(60000L,interval(expanded=true,failed=true))
+        for(expanded in listOf(false,true)){
+            assertNull(interval(expanded=expanded,compact=true,auto=false))
+            assertNull(interval(expanded=expanded,compact=true,busy=true))
+            assertNull(interval(expanded=expanded,compact=true,foreground=false))
+        }
     }
     @Test fun compactHeaderHasTouchTargetAndAccessState(){
         val s=source("OrbitSectionHeader")

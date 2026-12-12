@@ -24,7 +24,7 @@ internal object NativeAccountInternalProtocol {
     data class Profile(val name:String,val bio:String,val strangers:Boolean,val share:Boolean)
     data class Discovery(val enabled:Boolean,val mailbox:String,val topics:Int,val gender:String)
     data class Moderation(val count:Int,val warning:Boolean,val until:Long,val limit:Int)
-    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long,val reports:Int?=null,val senderPolicy:Moderation?=null,val reporterPolicy:Moderation?=null)
+    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long,val reports:Int?=null,val senderPolicy:Moderation?=null,val reporterPolicy:Moderation?=null,val reportUsed:Int?=null)
     data class Block(val id:String,val created:Long)
     data class Page(val items:List<Mail>,val cursor:JSONObject?)
     private fun rows(j:JSONObject,limit:Int):List<JSONObject>?{
@@ -42,6 +42,10 @@ internal object NativeAccountInternalProtocol {
             int(j.opt("resend_used"),0,0)==null||int(j.opt("retention_days"),3,3)==null)return null
         val limit=int(j.opt("effective_daily_limit"),0,10)?:return null
         val reports=if(j.has("report_daily_limit"))int(j.opt("report_daily_limit"),0,5)?:return null else null
+        val reportUsed=if(j.has("report_daily_used")){
+            if(reports==null)return null
+            int(j.opt("report_daily_used"),0,5)?:return null
+        }else null
         fun policy(key:String,max:Int):Moderation? {
             val p=j.optJSONObject(key)?:return null
             if(int(p.opt("policy_version"),1,1)==null)return null
@@ -53,7 +57,7 @@ internal object NativeAccountInternalProtocol {
         val reporter=if(j.has("reporter_policy"))policy("reporter_policy",5)?:return null else null
         if(sender!=null&&sender.limit!=limit||reporter!=null&&reporter.limit!=reports)return null
         return Quota(int(j.opt("daily_used"),0,10)?:return null,limit,
-            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null,reports,sender,reporter)
+            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null,reports,sender,reporter,reportUsed)
     }
     fun mail(j:JSONObject,detail:Boolean):Mail?{
         if(envelope(j)==null)return null

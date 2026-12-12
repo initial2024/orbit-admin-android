@@ -310,7 +310,7 @@ class MainActivity : FragmentActivity() {
         }
     }
     private var repiApiUi by mutableStateOf(RepiApiUi(false))
-    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiOfflineResearchStatus>?>(null)
+    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiImportedReports>?>(null)
     private val repiNetworkIo=Executors.newSingleThreadExecutor()
     private var repiNetworkGeneration=0L
     private fun showRepiPrivatePanel(){
@@ -544,7 +544,7 @@ class MainActivity : FragmentActivity() {
         repiApiUi=repiApiUi.copy(busy=true,message="正在本地校验研究成果…")
         repiNetworkIo.execute{
             val result=runCatching{
-                contentResolver.openInputStream(uri)?.use{RepiOfflineResearchStatus.readLocal(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
+                contentResolver.openInputStream(uri)?.use{RepiImportedReports.read(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
             }
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
@@ -554,7 +554,7 @@ class MainActivity : FragmentActivity() {
                     return@runOnUiThread
                 }
                 val value=result.getOrNull()
-                if(value!=null)repiImportedOffline=sessionEpoch to value
+                if(value!=null)repiImportedOffline=sessionEpoch to (repiImportedOffline?.takeIf{it.first==sessionEpoch}?.second?:RepiImportedReports()).merge(value)
                 repiApiUi=repiApiUi.copy(busy=false,message=if(value!=null)"已导入本地文件，来源未经主机验证" else "本地成果格式无效或超限；原报告保留")
             }
         }
@@ -1706,7 +1706,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus,::repiPasskey)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second?.offline,::importRepiOfflineStatus,{repiImportedOffline=repiImportedOffline?.let{it.first to it.second.copy(offline=null)}},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus,::repiPasskey,importedBybit=repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second?.bybit,onClearBybit={repiImportedOffline=repiImportedOffline?.let{it.first to it.second.copy(bybit=null)}})
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
