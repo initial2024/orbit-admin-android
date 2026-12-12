@@ -12,10 +12,19 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+internal fun repiCampaignRefreshDelay(expanded:Boolean,auto:Boolean,compactAuto:Boolean,busy:Boolean,foreground:Boolean,failed:Boolean):Long? =
+    when {
+        !auto||busy||!foreground -> null
+        expanded -> if(failed)60000L else 30000L
+        compactAuto -> if(failed)240000L else 120000L
+        else -> null
+    }
+
 @Composable
 internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()->Unit,foreground:Boolean=true,clock:()->Long={Instant.now().epochSecond},readError:String?=null,checkedAt:Long?=null){
     var expanded by remember{mutableStateOf(false)}
     var auto by remember{mutableStateOf(true)}
+    var compactAuto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
     var showResults by remember{mutableStateOf(false)}
     var stepPage by remember { mutableStateOf(0) }
@@ -36,17 +45,17 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var initialRead by remember(expanded,foreground){mutableStateOf(false)}
     // The read loop must continue even if the callback is refused by a busy
     // network gate and therefore does not trigger recomposition.
-    LaunchedEffect(auto,expanded,busy,foreground,readError){
-        if(!expanded||busy||!foreground)return@LaunchedEffect
-        if(!initialRead){
+    LaunchedEffect(auto,compactAuto,expanded,busy,foreground,readError){
+        if(busy||!foreground)return@LaunchedEffect
+        if(expanded&&!initialRead){
             initialRead=true
             if(currentSnapshot?.receiptFresh(currentClock())!=true||readError!=null)refresh()
         }
-        if(auto){
-            while(true){
-                delay(if(readError==null)30000L else 60000L)
-                refresh()
-            }
+        val interval=repiCampaignRefreshDelay(expanded,auto,compactAuto,busy,foreground,readError!=null)
+            ?:return@LaunchedEffect
+        while(true){
+            delay(interval)
+            refresh()
         }
     }
     val formatter=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())}
@@ -61,6 +70,10 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Switch(checked=auto,onCheckedChange={auto=it})
                     Text("自动刷新状态（30秒，失败后60秒，仅当前界面）",Modifier.padding(start=8.dp))
+                }
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Switch(checked=compactAuto,enabled=auto,onCheckedChange={compactAuto=it})
+                    Text("收起后低频刷新（2分钟，失败后4分钟，仅当前界面）",Modifier.padding(start=8.dp))
                 }
                 if(readError!=null){
                     Text("最近刷新失败：$readError",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
