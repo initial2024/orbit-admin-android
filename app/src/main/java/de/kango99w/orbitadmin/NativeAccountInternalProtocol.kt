@@ -4,8 +4,8 @@ import org.json.JSONObject
 
 internal object NativeAccountInternalProtocol {
     const val prefix="/api/account/native-device/internal-mail/"
-    val reads=setOf("mailboxes","quota","inbox","sent","read","blocks","profile","friends-settings","friends-list")
-    val writes=setOf("send","block","unblock","accept","report","profile-save","friends-save","friends-match","friends-request","friends-respond","friends-remove","friends-block")
+    val reads=setOf("mailboxes","quota","inbox","sent","read","blocks","profile","friends-settings","friends-list","appeals-list")
+    val writes=setOf("send","block","unblock","accept","report","profile-save","friends-save","friends-match","friends-request","friends-respond","friends-remove","friends-block","appeal-submit")
     val ops=reads+writes
     fun operation(path:String):String?=path.takeIf{it.startsWith(prefix)}?.removePrefix(prefix)?.takeIf{it in ops}
     private val safeId=Regex("^[A-Za-z0-9_-]{1,128}$")
@@ -24,7 +24,7 @@ internal object NativeAccountInternalProtocol {
     data class Profile(val name:String,val bio:String,val strangers:Boolean,val share:Boolean)
     data class Discovery(val enabled:Boolean,val mailbox:String,val topics:Int,val gender:String)
     data class Moderation(val count:Int,val warning:Boolean,val until:Long,val limit:Int)
-    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long,val reports:Int?=null,val senderPolicy:Moderation?=null,val reporterPolicy:Moderation?=null,val reportUsed:Int?=null)
+    data class Quota(val used:Int,val limit:Int,val minute:Int,val reset:Long,val reports:Int?=null,val senderPolicy:Moderation?=null,val reporterPolicy:Moderation?=null,val reportUsed:Int?=null,val appealsEnabled:Boolean=false)
     data class Block(val id:String,val created:Long)
     data class Page(val items:List<Mail>,val cursor:JSONObject?)
     private fun rows(j:JSONObject,limit:Int):List<JSONObject>?{
@@ -41,6 +41,7 @@ internal object NativeAccountInternalProtocol {
         if(envelope(j)==null||int(j.opt("daily_limit"),10,10)==null||int(j.opt("minute_limit"),1,1)==null||
             int(j.opt("resend_used"),0,0)==null||int(j.opt("retention_days"),3,3)==null)return null
         val limit=int(j.opt("effective_daily_limit"),0,10)?:return null
+        val appeals=if(j.has("appeals_enabled"))j.opt("appeals_enabled") as? Boolean?:return null else false
         val reports=if(j.has("report_daily_limit"))int(j.opt("report_daily_limit"),0,5)?:return null else null
         val reportUsed=if(j.has("report_daily_used")){
             if(reports==null)return null
@@ -57,7 +58,7 @@ internal object NativeAccountInternalProtocol {
         val reporter=if(j.has("reporter_policy"))policy("reporter_policy",5)?:return null else null
         if(sender!=null&&sender.limit!=limit||reporter!=null&&reporter.limit!=reports)return null
         return Quota(int(j.opt("daily_used"),0,10)?:return null,limit,
-            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null,reports,sender,reporter,reportUsed)
+            int(j.opt("minute_used"),0,1)?:return null,time(j.opt("reset_at"))?:return null,reports,sender,reporter,reportUsed,appeals)
     }
     fun mail(j:JSONObject,detail:Boolean):Mail?{
         if(envelope(j)==null)return null
@@ -123,6 +124,46 @@ internal object NativeAccountInternalProtocol {
             else->null
         }
     }
+    data class Appeal(val id:String,val state:String,val outcome:String?,val submittedAt:Long,val reviewedAt:Long?)
+    data class AppealCase(val id:String,val reason:String,val decidedAt:Long,val correctedAt:Long?,val eligible:Boolean,val appeal:Appeal?)
+    data class AppealPage(val items:List<AppealCase>,val next:JSONObject?)
+    fun appealCase(j:JSONObject):AppealCase? {
+        val caseId=id(j.opt("case_id"))?:return null
+        val reason=(j.opt("reason") as? String)?.takeIf{it in setOf("internal_abuse","confirmed_malicious_report")}?:return null
+        val decided=time(j.opt("decided_at"))?:return null
+        if(!j.has("corrected_at")||!j.has("appeal"))return null
+        val corrected=if(j.isNull("corrected_at"))null else time(j.opt("corrected_at"))?.takeIf{it>=decided}?:return null
+        val eligible=j.opt("eligible") as? Boolean?:return null
+        val appeal=if(j.isNull("appeal"))null else {
+            val a=j.optJSONObject("appeal")?:return null
+            val appealId=id(a.opt("id"))?:return null
+            val state=(a.opt("state") as? String)?.takeIf{it in setOf("pending","accepted","rejected")}?:return null
+            val submitted=time(a.opt("submitted_at"))?.takeIf{it>=decided}?:return null
+            if(!a.has("outcome")||!a.has("reviewed_at"))return null
+            val outcome=if(a.isNull("outcome"))null else a.opt("outcome") as? String?:return null
+            val reviewed=if(a.isNull("reviewed_at"))null else time(a.opt("reviewed_at"))?.takeIf{it>=submitted}?:return null
+            val valid=when(state){
+                "pending"->outcome==null&&reviewed==null
+                "accepted"->outcome in setOf("already_corrected","inconsistent_auto_evidence","review_error")&&reviewed!=null&&corrected!=null
+                else->outcome=="review_insufficient"&&reviewed!=null
+            }
+            if(!valid||eligible)return null
+            Appeal(appealId,state,outcome,submitted,reviewed)
+        }
+        return AppealCase(caseId,reason,decided,corrected,eligible,appeal)
+    }
+    fun appeals(j:JSONObject):AppealPage? {
+        if(envelope(j)==null||!j.has("next"))return null
+        val items=rows(j,25)?.map{appealCase(it)?:return null}?:return null
+        if(items.distinctBy{it.id}.size!=items.size)return null
+        val next=if(j.isNull("next"))null else {
+            val tail=items.lastOrNull()?:return null
+            val n=j.optJSONObject("next")?:return null
+            if(items.size!=25||id(n.opt("before_id"))!=tail.id||time(n.opt("before"))!=tail.decidedAt)return null
+            JSONObject().put("before_id",tail.id).put("before",tail.decidedAt)
+        }
+        return AppealPage(items,next)
+    }
     fun receipt(op:String,j:JSONObject):Boolean{
         if(envelope(j)==null)return false
         return when(op){
@@ -138,6 +179,7 @@ internal object NativeAccountInternalProtocol {
             "accept" -> j.opt("status")=="accepted"
             "unblock" -> j.opt("status")=="unblocked"
             "report" -> reportFeedback(j)!=null
+            "appeal-submit" -> j.opt("replayed") is Boolean&&j.optJSONObject("case")?.let{appealCase(it)?.appeal!=null}==true
             else -> false
         }
     }

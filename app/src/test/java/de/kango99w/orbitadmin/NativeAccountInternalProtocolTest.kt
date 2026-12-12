@@ -8,7 +8,9 @@ class NativeAccountInternalProtocolTest {
     private val p=NativeAccountInternalProtocol
     private fun envelope()=JSONObject().put("kind","orbit_account_internal")
     @Test fun exactOperationAndScope(){
-        assertEquals(21,p.ops.size)
+        assertEquals(23,p.ops.size)
+        assertTrue("appeal-submit" in p.writes)
+        assertFalse("appeals-list" in p.writes)
         for(op in p.ops){
             assertEquals(op,p.operation(p.prefix+op))
             assertNull(p.operation(p.prefix+op+"?account=b"))
@@ -55,5 +57,20 @@ class NativeAccountInternalProtocolTest {
         val box=JSONObject().put("id","box-a").put("address","a@example.test")
         assertNull(p.boxes(envelope().put("items",JSONArray().put(box).put(box)).put("partial",false)))
         assertNull(p.boxes(envelope().put("items",JSONArray().put(box)).put("partial",true)))
+    }
+    @Test fun appealDoesNotAcceptUnknownOutcomeOrFalseSuccess(){
+        val a=JSONObject().put("id","appeal-id").put("state","pending")
+            .put("outcome",JSONObject.NULL).put("submitted_at",1200).put("reviewed_at",JSONObject.NULL)
+        val c=JSONObject().put("case_id","report-case").put("reason","internal_abuse")
+            .put("decided_at",1100).put("corrected_at",JSONObject.NULL).put("eligible",false).put("appeal",a)
+        val j=envelope().put("case",c).put("replayed",false)
+        assertTrue(p.receipt("appeal-submit",j))
+        assertNotNull(p.appeals(envelope().put("items",JSONArray().put(c)).put("next",JSONObject.NULL)))
+        a.put("state","accepted").put("outcome","review_error").put("reviewed_at",1300)
+        assertFalse(p.receipt("appeal-submit",j))
+        c.put("corrected_at",1300)
+        assertTrue(p.receipt("appeal-submit",j))
+        a.put("outcome","unverified")
+        assertFalse(p.receipt("appeal-submit",j))
     }
 }
