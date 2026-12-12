@@ -34,6 +34,17 @@ class NativeAccountInternalProtocolTest {
         assertTrue(p.receipt("friends-match",envelope().put("match",JSONObject.NULL)))
         assertFalse(p.receipt("friends-match",envelope()))
     }
+    @Test fun reportUsageIsOptionalAndBoundedByBaseNotRestrictedLimit(){
+        val q=envelope().put("daily_limit",10).put("effective_daily_limit",10)
+            .put("minute_limit",1).put("daily_used",0).put("minute_used",0)
+            .put("resend_used",0).put("retention_days",3).put("reset_at",1000)
+            .put("report_daily_limit",1)
+        assertNotNull(p.quota(q))
+        assertNull(p.quota(q)?.reportUsed)
+        assertEquals(2,p.quota(JSONObject(q.toString()).put("report_daily_used",2))?.reportUsed)
+        for(bad in listOf(-1,6,1.5,"1"))assertNull(p.quota(JSONObject(q.toString()).put("report_daily_used",bad)))
+        assertNull(p.quota(JSONObject(q.toString()).apply{remove("report_daily_limit");put("report_daily_used",1)}))
+    }
     @Test fun cursorAndDuplicateMailboxContracts(){
         val row=envelope().put("id","message-1").put("from","b@example.test").put("to","a@example.test")
             .put("subject","Hi").put("created_at",1000).put("expires_at",2000)
