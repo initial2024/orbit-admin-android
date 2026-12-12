@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +83,8 @@ internal fun NativeAccountInternalWorkspace(
     var topics by remember{mutableIntStateOf(0)}
     var friendBox by remember{mutableStateOf("")}
     var friendLoaded by remember{mutableStateOf(false)}
+    var savedDiscovery by remember{mutableStateOf<NativeAccountInternalProtocol.Discovery?>(null)}
+    var friendConfigExpanded by remember{mutableStateOf(false)}
     var match by remember{mutableStateOf<NativeAccountInternalProtocol.Friend?>(null)}
     var friends by remember{mutableStateOf<List<NativeAccountInternalProtocol.Friend>>(emptyList())}
     var blocks by remember{mutableStateOf<List<NativeAccountInternalProtocol.Block>>(emptyList())}
@@ -150,12 +153,13 @@ internal fun NativeAccountInternalWorkspace(
         pageLoaded=true
     }
     suspend fun loadFriends(){
-        friendLoaded=false
+        friendLoaded=false;savedDiscovery=null;match=null
         val s=NativeAccountInternalProtocol.discovery(api("friends-settings"))?:throw IllegalStateException("好友设置响应无效")
         val f=NativeAccountInternalProtocol.friends(api("friends-list"))?:throw IllegalStateException("好友列表响应无效")
         discover=s.enabled;acknowledged=false;gender=s.gender;topics=s.topics
         friendBox=if(boxes.any{it.id==s.mailbox})s.mailbox else boxes.firstOrNull()?.id?:""
-        friends=f;match=null;friendLoaded=true
+        friends=f;match=null;savedDiscovery=s;friendLoaded=true
+        friendConfigExpanded=!s.enabled||boxes.none{it.id==s.mailbox}
     }
     suspend fun loadSettings(){
         profileLoaded=false
@@ -334,21 +338,32 @@ internal fun NativeAccountInternalWorkspace(
                             "friends"->{
                                 if(friendLoaded){
                                     val canEdit=!busy&&writesEnabled
+                                    val saved=savedDiscovery
+                                    val unchanged=saved!=null&&saved.enabled==discover&&saved.mailbox==friendBox&&saved.topics==topics&&saved.gender==gender
+                                    val canMatch=canEdit&&discover&&unchanged&&boxes.any{it.id==friendBox}
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                        Text(if(saved?.enabled==true)"好友发现 · 已开启" else "好友发现 · 未开启",style=MaterialTheme.typography.titleSmall)
+                                        TextButton(enabled=!busy,onClick={friendConfigExpanded=!friendConfigExpanded}){Text(if(friendConfigExpanded)"收起设置" else "发现设置")}
+                                    }
+                                    if(friendConfigExpanded){
                                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false},enabled=canEdit)
+                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false;match=null},enabled=canEdit,modifier=Modifier.testTag("friend_discover"))
                                         Text("自愿参与好友发现")
                                     }
-                                    AccountBoxPicker(boxes,friendBox,{friendBox=it},!busy)
+                                    AccountBoxPicker(boxes,friendBox,{friendBox=it;acknowledged=false;match=null},canEdit)
                                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=canEdit)}
+                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v;acknowledged=false;match=null},label={Text(label)},enabled=canEdit)}
                                     }
                                     NativeAccountInternalProtocol.topics.forEachIndexed{i,label->
-                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv()},enabled=canEdit);Text(label)}
+                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv();acknowledged=false;match=null},enabled=canEdit,modifier=Modifier.testTag("friend_topic_$i"));Text(label)}
                                     }
                                     Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=canEdit&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。",modifier=Modifier.weight(1f))}
                                     Button(enabled=canEdit&&(!discover||(acknowledged&&friendBox.isNotEmpty())),onClick={ask("friends-save",json("enabled" to discover,"mailbox_id" to friendBox,"topics" to topics,"gender" to gender,"acknowledged" to acknowledged),"保存好友发现设置")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
-                                    OutlinedButton(enabled=canEdit&&discover,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
-                                    match?.let{f->
+                                    }
+                                    if(discover&&!unchanged)Text("发现设置尚未保存，保存后才能匹配。",style=MaterialTheme.typography.labelSmall)
+                                    if(discover&&boxes.none{it.id==friendBox})Text("请选择有效邮箱。",style=MaterialTheme.typography.labelSmall)
+                                    OutlinedButton(enabled=canMatch,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
+                                    match?.takeIf{canMatch}?.let{f->
                                         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=canEdit,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
                                     }
                                     HorizontalDivider();Text("好友与申请",style=MaterialTheme.typography.titleMedium)
