@@ -246,7 +246,10 @@ internal fun NativeAccountInternalWorkspace(
                     TextButton(onClick={showDeliveryDetails=!showDeliveryDetails}){Text(if(showDeliveryDetails)"收起" else "详情")}
                 }
                 if(showDeliveryDetails){
-                    Text("每日举报上限："+(q?.reports?.toString()?:"未核实"),style=MaterialTheme.typography.labelSmall)
+                    val reportUsed=q?.reportUsed
+                    val reportLimit=q?.reports
+                    Text(if(reportUsed!=null&&reportLimit!=null)"今日举报 $reportUsed/$reportLimit · 剩余 "+(reportLimit-reportUsed).coerceAtLeast(0)
+                        else "每日举报上限："+(reportLimit?.toString()?:"未核实"),style=MaterialTheme.typography.labelSmall)
                     for((label,policy) in listOf("内部发信" to q?.senderPolicy,"举报" to q?.reporterPolicy)){
                         if(policy!=null){
                             Text("$label：已确认记录 ${policy.count}"+(if(policy.warning)" · 警告" else "")+(if(policy.until>0)" · 限制至 "+dateLabel(policy.until) else ""),style=MaterialTheme.typography.labelSmall)
