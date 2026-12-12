@@ -76,6 +76,32 @@ class NativeAccountInternalWorkspaceUiTest {
         assertTrue(calls.none{it in NativeAccountInternalProtocol.writes})
     }
 
+    @Test fun confirmedSendSurvivesFailedFollowupRead(){
+        val calls=CopyOnWriteArrayList<String>()
+        val sent=java.util.concurrent.atomic.AtomicBoolean(false)
+        val base=fakeServer(calls)
+        compose.setContent{MaterialTheme{
+            NativeAccountInternalWorkspace({true},{op,p,pwd,otp->
+                when{
+                    op=="send"->{calls.add(op);sent.set(true);NativeDeviceClient.Response(201,JSONObject("""{"kind":"orbit_account_internal","status":"stored_internal","id":"sent-1","created_at":1796990400000,"expires_at":1797249600000,"replayed":false}"""))}
+                    op=="mailboxes"&&sent.get()->{calls.add(op);NativeDeviceClient.Response(503,JSONObject())}
+                    else->base(op,p,pwd,otp)
+                }
+            },writesEnabled=true){}
+        }}
+        compose.waitUntil(10000){compose.onAllNodesWithText("Fixture internal mail").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("写信").performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("内部收件地址").fetchSemanticsNodes().isNotEmpty()&&calls.count{it=="quota"}>=2}
+        compose.onNodeWithText("内部收件地址").performTextInput("b@example.test")
+        compose.onNodeWithText("主题").performTextInput("receipt fixture")
+        compose.onNodeWithText("正文（纯文本）").performTextInput("fixture body")
+        compose.onNodeWithText("核实并发送").performScrollTo().performClick()
+        compose.onNodeWithText("密码",substring=false).performTextInput("fixture-password")
+        compose.onNodeWithText("确认",substring=false).performClick()
+        compose.waitUntil(10000){compose.onAllNodesWithText("已收到服务器确认；后续状态刷新未确认，请刷新列表，不要重复操作。").fetchSemanticsNodes().isNotEmpty()}
+        assertTrue(calls.count{it=="send"}==1)
+    }
+
     @Test fun draftCloseRequiresConfirmationAndNoWrite(){
         val calls=CopyOnWriteArrayList<String>()
         val closed=java.util.concurrent.atomic.AtomicInteger()
