@@ -54,11 +54,19 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     }
     var refreshResults by remember{mutableStateOf(true)}
     var firstResultRead by remember(selectedTab,state.signedIn,reauth,foreground,refreshResults){mutableStateOf(true)}
-    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy,state.offlineError){
+    val resultCadence=remember(selectedTab,state.signedIn,reauth,foreground,refreshResults,state.offlineCheckedAt){
+        ResultCadence(android.os.SystemClock.elapsedRealtime())
+    }
+    val readResults by rememberUpdatedState(onOfflineStatus)
+    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy,state.offlineError,resultCadence){
         if(state.signedIn&&selectedTab==0&&!reauth&&foreground&&refreshResults&&!busy){
-            kotlinx.coroutines.delay(if(firstResultRead)350L else if(state.offlineError!=null)300_000L else 60_000L)
-            firstResultRead=false
-            onOfflineStatus()
+            while(true){
+                val period=if(firstResultRead)350L else if(state.offlineError!=null)300_000L else 60_000L
+                kotlinx.coroutines.delay(resultCadence.remaining(android.os.SystemClock.elapsedRealtime(),period))
+                firstResultRead=false
+                resultCadence.sent(android.os.SystemClock.elapsedRealtime())
+                readResults()
+            }
         }
     }
     var stressAttempted by remember(state.offlineStatus?.observed,state.signedIn){mutableStateOf(false)}

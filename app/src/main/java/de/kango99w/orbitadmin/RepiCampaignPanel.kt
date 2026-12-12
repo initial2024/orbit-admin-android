@@ -44,6 +44,9 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     }
     val currentSnapshot by rememberUpdatedState(snapshot)
     var initialRead by remember(expanded,foreground){mutableStateOf(false)}
+    val cadence = remember(auto,compactAuto,expanded,foreground,checkedAt,readError){
+        ResultCadence(android.os.SystemClock.elapsedRealtime())
+    }
     // The read loop must continue even if the callback is refused by a busy
     // network gate and therefore does not trigger recomposition.
     LaunchedEffect(auto,compactAuto,expanded,busy,foreground,readError){
@@ -52,10 +55,13 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
             initialRead=true
             if(currentSnapshot?.receiptFresh(currentClock())!=true||readError!=null)refresh()
         }
-        val interval=repiCampaignRefreshDelay(expanded,auto,compactAuto,busy,foreground,readError!=null)
+        val period=repiCampaignRefreshDelay(expanded,auto,compactAuto,busy,foreground,readError!=null)
             ?:return@LaunchedEffect
         while(true){
+            // A different authenticated read can interrupt the wait. Keep its deadline.
+            val interval=cadence.remaining(android.os.SystemClock.elapsedRealtime(),period)
             delay(interval)
+            cadence.sent(android.os.SystemClock.elapsedRealtime())
             refresh()
         }
     }
@@ -64,6 +70,10 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{it.completionLabel()+" · "+(if(readError!=null)"最近刷新失败 · 历史回执" else it.statusLabel(now))}?:if(readError!=null)"读取未确认" else "尚无主机回执")
+            if(!expanded && checkedAt!=null){
+                Text("上次查询 "+at(checkedAt)+" · "+(if(auto&&compactAuto)"低频同步" else "展开可刷新"),
+                    style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if(expanded){
                 Text("研究辅助模式 · 人工决定 · 不执行交易",style=MaterialTheme.typography.titleSmall)
                 Text("模型仅辅助整理证据；历史表现不构成实时交易信号。",style=MaterialTheme.typography.bodySmall)

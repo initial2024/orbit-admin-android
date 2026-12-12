@@ -7136,14 +7136,24 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeAdminContent() {
         if(confirmAdminFriendsEntry&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN){
+            val personalDevice=remember { nativeDeviceClient.currentId() }
+            var bindingChanged by remember { mutableStateOf(false) }
             AlertDialog(onDismissRequest={confirmAdminFriendsEntry=false},
                 title={Text("切换到个人好友身份？")},
-                text={Text("好友中心使用当前签名设备绑定的普通账号及其已授权邮箱。管理员权限不会自动取得普通账号身份、好友数据或私人邮件。切换后仍需服务器核验，未开放时不会启用写入。")},
-                confirmButton={TextButton(enabled=!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
+                text={Text(when {
+                    bindingChanged -> "设备授权已变更，请取消后重新核实个人身份。"
+                    personalDevice==null -> "请先切换到普通账号并绑定签名设备，再打开好友中心。"
+                    else -> "好友中心仅使用签名设备绑定的普通账号和已授权邮箱。切换后由服务器核验，管理员权限不能代替个人授权。"
+                })},
+                confirmButton={TextButton(enabled=personalDevice!=null&&!bindingChanged&&!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
+                    if(!samePersonalBinding(personalDevice,nativeDeviceClient.currentId())){
+                        bindingChanged=true
+                        return@TextButton
+                    }
                     confirmAdminFriendsEntry=false
                     if(unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy){
                         switchWorkspace(MailWorkspace.ORDINARY)
-                        openAccountOverview(friendsFirst=true)
+                        if(samePersonalBinding(personalDevice,nativeDeviceClient.currentId())) openAccountOverview(friendsFirst=true)
                     }
                 }){Text("切换并打开好友中心")}},
                 dismissButton={TextButton(onClick={confirmAdminFriendsEntry=false}){Text("取消")}})
