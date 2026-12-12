@@ -260,6 +260,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
             }
             if(selectedTab==2){
+            RepiCostCalculatorPanel()
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=!tokenSource,enabled=!busy,onClick={tokenSource=false},label={Text("美股原股 USD")})
