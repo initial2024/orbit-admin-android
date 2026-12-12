@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={},onPasskey:(Boolean)->Unit={}){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={},onPasskey:(Boolean)->Unit={},importedBybit:BybitResearchSnapshot?=null,onClearBybit:()->Unit={}){
     var savePassword by remember{mutableStateOf(false)}
     var trustConfirm by remember{mutableStateOf(false)}
     var forgetConfirm by remember{mutableStateOf(false)}
@@ -151,6 +151,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiStressPanel(state.costStress,state.offlineStatus,busy,onStress)
                 RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground,readError=state.campaignError,checkedAt=state.campaignCheckedAt)
+                BybitLocalResearchPanel(importedBybit,busy,onImportOffline,onClearBybit)
             }
             if(selectedTab==1){
             Card(Modifier.fillMaxWidth()){
