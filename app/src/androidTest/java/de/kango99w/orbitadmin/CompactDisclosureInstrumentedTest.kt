@@ -32,4 +32,23 @@ class CompactDisclosureInstrumentedTest{
    rule.onNodeWithText("切换主题").performClick()
   }
  }
+
+ @Test fun offlineResearchIsCollapsedAndCanStillRefresh(){
+  var refreshes=0
+  rule.setContent{
+   OrbitMailTheme(OrbitAppearanceMode.DAY){
+    RepiOfflineResearchPanel(
+     hostSnapshot=null, busy=false, onRefresh={refreshes++}, imported=null,
+     onImport={}, onClear={}, checkedAt=null, readError=null
+    )
+   }
+  }
+  rule.onNodeWithText("研究成果").assertIsDisplayed()
+  rule.onNodeWithText("刷新").assertDoesNotExist()
+  rule.onNodeWithText("展开").performClick()
+  rule.onNodeWithText("刷新").assertIsDisplayed().performClick()
+  rule.runOnIdle{org.junit.Assert.assertEquals(1,refreshes)}
+  rule.onNodeWithText("收起").performClick()
+  rule.onNodeWithText("刷新").assertDoesNotExist()
+ }
 }

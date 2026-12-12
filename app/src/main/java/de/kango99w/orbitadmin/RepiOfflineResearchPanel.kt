@@ -52,7 +52,7 @@ internal fun RepiOfflineResearchPanel(hostSnapshot:RepiOfflineResearchStatus?,bu
     var localSelected by remember(imported){mutableStateOf(false)}
     val local=localSelected&&imported!=null
     val snapshot=if(local)imported else hostSnapshot
-    var expanded by remember{mutableStateOf(true)}
+    var expanded by remember{mutableStateOf(false)}
     var backupExpanded by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf(0)}
     var order by remember{mutableStateOf(0)}
