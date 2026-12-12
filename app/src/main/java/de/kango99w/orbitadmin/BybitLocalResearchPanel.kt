@@ -45,3 +45,37 @@ internal fun BybitLocalResearchPanel(report:BybitResearchSnapshot?,busy:Boolean,
         }
     }
 }
+
+@Composable
+internal fun BybitForwardPanel(value:BybitForward?,failed:Boolean) {
+    if(value==null){
+        if(failed)Text("半月研究回执暂不可用",style=MaterialTheme.typography.bodySmall)
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    val label=when{
+        failed -> "上次回执"
+        value.state=="REVIEW" -> "待核查"
+        value.state=="COMPLETE" -> "已完成"
+        else -> "等待检查点"
+    }
+    val fmt=remember{DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())}
+    Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            OrbitSectionHeader("Bybit 半月研究",open,{open=!open},
+                subtitle="$label · ${value.results.size/2}/3 窗口 · 预留 ${value.reserved}/54")
+            if(open){
+                Text("主机回执 "+fmt.format(Instant.ofEpochSecond(value.observed)),style=MaterialTheme.typography.bodySmall)
+                if(value.results.isEmpty())Text("尚无完整窗口，暂无模型对照。")
+                for(row in value.results){
+                    val market=if(row.market=="spot")"现货" else "永续"
+                    Text("第 ${row.day} 天 · $market · ${row.observations} 个观测",style=MaterialTheme.typography.labelMedium)
+                    Text(String.format(Locale.ROOT,"基准 %+.3f bp   岭回归 %+.3f bp",row.baseline,row.ridge),
+                        style=MaterialTheme.typography.bodyMedium)
+                }
+                Text("按品种等权的每观测模拟净值变化，使用中档假设成本。未计真实费率与资金费，仅供研究。",
+                    style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}

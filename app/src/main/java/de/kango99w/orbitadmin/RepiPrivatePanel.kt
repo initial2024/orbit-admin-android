@@ -159,6 +159,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiStressPanel(state.costStress,state.offlineStatus,busy,onStress)
                 RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground,readError=state.campaignError,checkedAt=state.campaignCheckedAt)
+                BybitForwardPanel(state.forward,state.forwardFailed)
                 if(state.bybitReceipt!=null){
                     BybitLocalResearchPanel(state.bybitReceipt,busy,onImportOffline,onClearBybit,
                         fromHost=true,syncFailed=state.bybitSyncFailed)

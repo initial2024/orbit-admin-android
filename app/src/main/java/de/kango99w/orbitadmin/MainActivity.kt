@@ -344,9 +344,10 @@ class MainActivity : FragmentActivity() {
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason ?: "NETWORK_OR_RESPONSE_ERROR"
                 val signed=repiApi.signedIn()
-                repiApiUi=RepiApiUi(true,signed,false,
-                    if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null,if(signed)repiApiUi.offlineStatus else null,if(signed)repiApiUi.offlineCheckedAt else null,if(signed)repiApiUi.offlineError else null)
+                val retained=if(signed&&sessionEpoch==repiApi.epoch())repiApiUi else RepiApiUi(true)
+                repiApiUi=retained.copy(signedIn=signed,busy=false,
+                    message=if(value==null)"请求未完成：$reason" else success,
+                    quota=if(signed)value?.second?:retained.quota else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
@@ -360,7 +361,8 @@ class MainActivity : FragmentActivity() {
     private fun repiLogin(password:String,totp:String,save:Boolean){
         repiPasswordInput=""
         repiImportedOffline=null
-        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null,costStress=null)
+        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null,costStress=null,
+            bybitReceipt=null,bybitSyncFailed=false,forward=null,forwardFailed=false)
         repiNetwork({sessionEpoch->
             repiApi.login(password,totp,sessionEpoch)
             null to repiApi.quota(sessionEpoch)
@@ -461,6 +463,7 @@ class MainActivity : FragmentActivity() {
                 if(!repiApi.signedIn()||sessionEpoch!=repiApi.epoch())repiImportedOffline=null
                 repiApiUi=repiApiUi.withOfflineRead(value?.research,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
                     .withBybitRead(value?.bybit,value==null||value.invalid)
+                    .withForward(value?.forward,value==null||value.forwardInvalid)
             }
         }
     }
