@@ -1,0 +1,95 @@
+name: Clean 11 superseded debug artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type DELETE_11_OLD_DEBUG_ARTIFACTS to execute; PREVIEW only lists'
+        required: true
+        default: PREVIEW
+        type: choice
+        options:
+          - PREVIEW
+          - DELETE_11_OLD_DEBUG_ARTIFACTS
+permissions:
+  actions: write
+concurrency:
+  group: exact-old-debug-artifact-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main' && github.repository == 'initial2024/orbit-admin-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check fixed allowlist and optionally delete
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM: ${{ inputs.confirmation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          REPO = "initial2024/orbit-admin-android"
+          ALLOWED = {
+              16422587538:48582639197, 16464170898:48662510388,
+              16475883737:48688792549, 16479504792:48700140172,
+              16489896900:48719980154, 16500073033:48744643126,
+              16532211503:48803513554, 16534186040:48804606464,
+              16538876505:48816493598, 16553278507:48841993891,
+              16555675473:48844005422,
+          }
+          assert os.environ["GITHUB_REPOSITORY"] == REPO
+          mode = os.environ["CONFIRM"]
+          if mode not in {"PREVIEW", "DELETE_11_OLD_DEBUG_ARTIFACTS"}:
+              raise SystemExit("INVALID_MODE")
+          def request(artifact, method="GET"):
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{REPO}/actions/artifacts/{artifact}",
+                  headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],
+                           "Accept":"application/vnd.github+json",
+                           "X-GitHub-Api-Version":"2022-11-28"},
+                  method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as res:
+                      return json.load(res) if method=="GET" else res.status
+              except urllib.error.HTTPError as e:
+                  if e.code==404:
+                      return None
+                  raise SystemExit(f"HTTP_{e.code} artifact={artifact}") from None
+          def checked(artifact, run):
+              item=request(artifact)
+              if item is None:
+                  return None
+              if (item.get("id") != artifact or item.get("name") != "orbit-admin-unsigned-debug"
+                  or (item.get("workflow_run") or {}).get("id") != run
+                  or type(item.get("size_in_bytes")) is not int or item["size_in_bytes"] < 0):
+                  raise SystemExit(f"METADATA_MISMATCH artifact={artifact}")
+              return item
+          candidates=[]
+          for artifact, run in ALLOWED.items():
+              item=checked(artifact,run)
+              if item is None:
+                  print(f"ALREADY_ABSENT {artifact}")
+              else:
+                  candidates.append((artifact,run,item["size_in_bytes"]))
+                  print(f"VERIFIED {artifact} run={run} bytes={item['size_in_bytes']}")
+          print(f"VERIFIED_TOTAL {len(candidates)} bytes={sum(x[2] for x in candidates)}")
+          if mode == "PREVIEW":
+              print("PREVIEW_ONLY; NO_DELETION")
+          else:
+              deleted=0
+              for artifact,run,size in candidates:
+                  if checked(artifact,run) is None:
+                      continue
+                  status=request(artifact,"DELETE")
+                  if status is None:
+                      continue
+                  if status != 204 or request(artifact) is not None:
+                      raise SystemExit(f"DELETE_NOT_CONFIRMED artifact={artifact}")
+                  deleted+=1
+                  print(f"DELETED_CONFIRMED {artifact} bytes={size}")
+              if any(request(artifact) is not None for artifact in ALLOWED):
+                  raise SystemExit("ALLOWLIST_NOT_EMPTY")
+              print(f"CLEANUP_COMPLETE deleted={deleted} allowlist_absent=11")
+          PY
