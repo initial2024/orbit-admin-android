@@ -27,6 +27,7 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
     var compactAuto by remember{mutableStateOf(false)}
     var showSteps by remember{mutableStateOf(false)}
     var showResults by remember{mutableStateOf(false)}
+    var showAssist by remember{mutableStateOf(false)}
     var stepPage by remember { mutableStateOf(0) }
     var resultPage by remember { mutableStateOf(0) }
     val refresh by rememberUpdatedState(onRefresh)
@@ -64,7 +65,8 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             OrbitSectionHeader("长期研究监控",expanded,{expanded=!expanded},subtitle=snapshot?.let{it.completionLabel()+" · "+(if(readError!=null)"最近刷新失败 · 历史回执" else it.statusLabel(now))}?:if(readError!=null)"读取未确认" else "尚无主机回执")
             if(expanded){
-                Text("主机历史研究 · 只读监控 · 不执行交易",style=MaterialTheme.typography.bodySmall)
+                Text("研究辅助模式 · 人工决定 · 不执行交易",style=MaterialTheme.typography.titleSmall)
+                Text("模型仅辅助整理证据；历史表现不构成实时交易信号。",style=MaterialTheme.typography.bodySmall)
                 Text("自动训练由主机独立运行；刷新仅查询状态，不启动、重启或增加采集。",style=MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled=!busy,onClick=onRefresh,modifier=Modifier.fillMaxWidth()){Text("刷新长期训练结果")}
                 Row(verticalAlignment=Alignment.CenterVertically){
@@ -97,6 +99,15 @@ internal fun RepiCampaignPanel(snapshot:RepiCampaign?,busy:Boolean,onRefresh:()-
                     Text("最小采集间隔 "+s.intervalSeconds/60+" 分钟 · 未尝试 "+(s.pending?.toString()?:"未确认"),style=MaterialTheme.typography.bodySmall)
                     if(s.overdue(now))Text("历史计划时刻已过，不能据此判断当前主机故障。刷新只读。",color=MaterialTheme.colorScheme.error)
                     Text("历史日线研究不是实时报价。",style=MaterialTheme.typography.labelSmall)
+                    TextButton(onClick={showAssist=!showAssist}){Text(if(showAssist)"收起历史对照" else "辅助研究：历史现金对照")}
+                    if(showAssist){
+                        val counts=remember(s.results){repiAssistCounts(s.results)}
+                        Text("只统计具有现金基准且无大幅价格跳变警告的标的；未独立验证。",style=MaterialTheme.typography.bodySmall)
+                        Text("跳变警告标的 ${s.results.count{it.warning}} 个（不纳入本对照）",style=MaterialTheme.typography.bodySmall)
+                        if(counts.isEmpty())Text("暂无可比较证据。")
+                        for(c in counts)Text("${c.policy}：高于现金 ${c.above} / 持平 ${c.equal} / 低于 ${c.below}（可比 ${c.comparable}）",style=MaterialTheme.typography.bodySmall)
+                        Text("历史均值对照不是收益保证、实时信号或仓位建议。",style=MaterialTheme.typography.labelSmall)
+                    }
                     TextButton(onClick={showSteps=!showSteps}){Text("采集与回测步骤（${s.attempts.size}）")}
                     if(showSteps){
                         val page=s.attempts.asReversed().chunked(6)
