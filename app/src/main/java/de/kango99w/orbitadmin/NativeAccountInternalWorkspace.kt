@@ -363,6 +363,7 @@ internal fun NativeAccountInternalWorkspace(
                                     if(discover&&!unchanged)Text("发现设置尚未保存，保存后才能匹配。",style=MaterialTheme.typography.labelSmall)
                                     if(discover&&boxes.none{it.id==friendBox})Text("请选择有效邮箱。",style=MaterialTheme.typography.labelSmall)
                                     OutlinedButton(enabled=canMatch,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
+                                    Text("规则：每天最多5次匹配预览、3次好友申请；好友与待处理申请合计最多12项。剩余次数以服务器为准。",style=MaterialTheme.typography.labelSmall)
                                     match?.takeIf{canMatch}?.let{f->
                                         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=canEdit,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
                                     }
