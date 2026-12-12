@@ -1,0 +1,46 @@
+package de.kango99w.orbitadmin
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Composable
+internal fun BybitLocalResearchPanel(report:BybitResearchSnapshot?,busy:Boolean,onImport:()->Unit,onClear:()->Unit){
+    var expanded by remember{mutableStateOf(false)}
+    val fmt=remember{DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())}
+    fun pct(v:Double)=String.format(Locale.ROOT,"%+.4f%%",v/100)
+    Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            OrbitSectionHeader("Bybit 历史成果",expanded,{expanded=!expanded},subtitle=report?.let{"本地文件 · "+it.saved+"/51"}?:"待导入 · 非实时")
+            if(expanded){
+                Text("仅结构校验，来源未经主机认证；不是实时行情、账户状态或交易信号。",style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled=!busy,onClick=onImport,modifier=Modifier.fillMaxWidth()){Text("导入 Bybit 成果 JSON")}
+                if(report!=null){
+                    Text("文件报告时间："+fmt.format(Instant.ofEpochSecond(report.observed)))
+                    Text("行情截止："+fmt.format(Instant.ofEpochMilli(report.cutoffMs)))
+                    Text("采集 "+report.campaign+" · 研究 "+report.training)
+                    Text("数据集 "+report.saved+"/51 · 尝试 "+report.attempted+" · 跳过 "+report.skipped)
+                    Text("预留请求 "+report.reserved+"/142（非实际请求次数）")
+                    Text("测试折 "+report.groups.sumOf{it.folds}+" · 观测 "+report.groups.sumOf{it.observations}+" · 新增独立窗口 0")
+                    for(g in report.groups){
+                        HorizontalDivider()
+                        Text(if(g.market=="spot")"现货" else "线性合约",style=MaterialTheme.typography.titleSmall)
+                        Text("品种 "+g.assets+" · 评估观测 "+g.observations)
+                        for(s in g.scenarios){
+                            Text(s.name+"：模型 "+pct(s.modelBp)+" / 每小时做多对照 "+pct(s.longBp)+" / 现金 0%")
+                            Text("假设单边费/滑点 "+s.fee+"/"+s.slip+" bp · 正收益品种 "+s.positive+"/"+g.assets,style=MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Text("按品种等权的每观测收益，不是累计收益；未计资金费或实际成交费用。",style=MaterialTheme.typography.bodySmall)
+                    TextButton(enabled=!busy,onClick=onClear){Text("清除本地 Bybit 报告")}
+                }
+            }
+        }
+    }
+}
