@@ -1,0 +1,23 @@
+name: Android public repository synthetic artifact probe
+on:
+  push:
+    branches: [ops/android-public-artifact-probe-20261213]
+    paths: [.github/workflows/android-public-artifact-probe.yml]
+permissions: {}
+jobs:
+  probe:
+    if: github.repository == 'initial2024/orbit-admin-android' && github.ref == 'refs/heads/ops/android-public-artifact-probe-20261213' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Generate synthetic bytes only
+        run: |
+          python3 -I -B -c 'import pathlib,os; pathlib.Path(os.environ["RUNNER_TEMP"],"synthetic-probe.bin").write_bytes(bytes(range(256))*4)'
+      - name: Verify artifact upload capability
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-public-artifact-probe
+          path: ${{ runner.temp }}/synthetic-probe.bin
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
