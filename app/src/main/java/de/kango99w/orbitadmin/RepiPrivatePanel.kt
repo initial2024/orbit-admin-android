@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,String,Boolean)->Unit,
     onQuota:()->Unit,onResearch:(List<String>,Int)->Unit,onTokenResearch:(Int)->Unit,onSecResearch:()->Unit,onCpuResults:()->Unit,onLogout:()->Unit,
-    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={},onPasskey:(Boolean)->Unit={}){
+    password:String,onPassword:(String)->Unit,vaultBusy:Boolean,vaultNotice:String,onChooseVault:()->Unit,onJob:(String?,String?,RepiSimulationCosts?)->Unit,onJobReport:()->Unit,onJobHistory:()->Unit,onReadJob:(String)->Unit,onUploadDataset:()->Unit,onAuto:(Boolean?)->Unit,onCampaign:()->Unit,onHistoryBudget:()->Unit,onOfflineStatus:()->Unit,importedOffline:RepiOfflineResearchStatus?,onImportOffline:()->Unit,onClearImported:()->Unit,foreground:Boolean,trustExpiry:Long?,onEnrollTrust:()->Unit,onTrustedLogin:()->Unit,onRevokeTrust:()->Unit,onForgetTrust:()->Unit,onStress:()->Unit={},onPasskey:(Boolean)->Unit={},importedBybit:BybitResearchSnapshot?=null,onClearBybit:()->Unit={}){
     var savePassword by remember{mutableStateOf(false)}
     var trustConfirm by remember{mutableStateOf(false)}
     var forgetConfirm by remember{mutableStateOf(false)}
@@ -54,11 +54,19 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
     }
     var refreshResults by remember{mutableStateOf(true)}
     var firstResultRead by remember(selectedTab,state.signedIn,reauth,foreground,refreshResults){mutableStateOf(true)}
-    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy,state.offlineError){
+    val resultCadence=remember(selectedTab,state.signedIn,reauth,foreground,refreshResults,state.offlineCheckedAt){
+        ResultCadence(android.os.SystemClock.elapsedRealtime())
+    }
+    val readResults by rememberUpdatedState(onOfflineStatus)
+    LaunchedEffect(state.signedIn,selectedTab,reauth,foreground,refreshResults,busy,state.offlineError,resultCadence){
         if(state.signedIn&&selectedTab==0&&!reauth&&foreground&&refreshResults&&!busy){
-            kotlinx.coroutines.delay(if(firstResultRead)350L else if(state.offlineError!=null)300_000L else 60_000L)
-            firstResultRead=false
-            onOfflineStatus()
+            while(true){
+                val period=if(firstResultRead)350L else if(state.offlineError!=null)300_000L else 60_000L
+                kotlinx.coroutines.delay(resultCadence.remaining(android.os.SystemClock.elapsedRealtime(),period))
+                firstResultRead=false
+                resultCadence.sent(android.os.SystemClock.elapsedRealtime())
+                readResults()
+            }
         }
     }
     var stressAttempted by remember(state.offlineStatus?.observed,state.signedIn){mutableStateOf(false)}
@@ -151,6 +159,15 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
                 RepiOfflineResearchPanel(state.offlineStatus,busy,onOfflineStatus,importedOffline,onImportOffline,onClearImported,state.offlineCheckedAt,state.offlineError)
                 RepiStressPanel(state.costStress,state.offlineStatus,busy,onStress)
                 RepiCampaignPanel(state.campaign,busy,onCampaign,foreground=foreground,readError=state.campaignError,checkedAt=state.campaignCheckedAt)
+                BybitForwardPanel(state.forward,state.forwardFailed)
+                if(state.bybitReceipt!=null){
+                    BybitLocalResearchPanel(state.bybitReceipt,busy,onImportOffline,onClearBybit,
+                        fromHost=true,syncFailed=state.bybitSyncFailed)
+                }else if(state.bybitSyncFailed){
+                    Text("Bybit 主机成果未核实",style=MaterialTheme.typography.bodySmall)
+                }
+                if(state.bybitReceipt==null || importedBybit!=null)
+                    BybitLocalResearchPanel(importedBybit,busy,onImportOffline,onClearBybit)
             }
             if(selectedTab==1){
             Card(Modifier.fillMaxWidth()){
@@ -260,6 +277,7 @@ internal fun RepiPrivatePanel(state:RepiApiUi,onBack:()->Unit,onLogin:(String,St
             }
             }
             if(selectedTab==2){
+            RepiCostCalculatorPanel()
             Text(state.quota?.display()?:"额度未知，查询前必须重新核查")
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(selected=!tokenSource,enabled=!busy,onClick={tokenSource=false},label={Text("美股原股 USD")})

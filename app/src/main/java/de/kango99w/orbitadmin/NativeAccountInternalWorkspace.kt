@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +83,8 @@ internal fun NativeAccountInternalWorkspace(
     var topics by remember{mutableIntStateOf(0)}
     var friendBox by remember{mutableStateOf("")}
     var friendLoaded by remember{mutableStateOf(false)}
+    var savedDiscovery by remember{mutableStateOf<NativeAccountInternalProtocol.Discovery?>(null)}
+    var friendConfigExpanded by remember{mutableStateOf(false)}
     var match by remember{mutableStateOf<NativeAccountInternalProtocol.Friend?>(null)}
     var friends by remember{mutableStateOf<List<NativeAccountInternalProtocol.Friend>>(emptyList())}
     var blocks by remember{mutableStateOf<List<NativeAccountInternalProtocol.Block>>(emptyList())}
@@ -89,6 +92,11 @@ internal fun NativeAccountInternalWorkspace(
     var discardClose by remember{mutableStateOf(false)}
     var discardDraftClose by remember{mutableStateOf(false)}
     var showDeliveryDetails by remember{mutableStateOf(false)}
+    var appealsExpanded by remember{mutableStateOf(false)}
+    var appealPage by remember{mutableStateOf<List<NativeAccountInternalProtocol.AppealCase>?>(null)}
+    var appealNext by remember{mutableStateOf<JSONObject?>(null)}
+    var appealCase by remember{mutableStateOf<String?>(null)}
+    var appealStatement by remember{mutableStateOf("")}
     val active=boxes.firstOrNull{it.id==selected}
     val hasDraft=target.isNotBlank()||subject.isNotBlank()||body.isNotBlank()
     fun requestClose(){
@@ -107,6 +115,9 @@ internal fun NativeAccountInternalWorkspace(
             "NATIVE_INTERNAL_STEP_UP"->"二次验证未通过，请使用当前账号密码或有效动态验证码。"
             "NATIVE_INTERNAL_MAIL_DISABLED","NATIVE_INTERNAL_MAIL_WRITE_DISABLED"->"服务器尚未开放此项原生功能。"
             "NATIVE_INTERNAL_STATE_UNCONFIRMED"->"未获得可靠回执。请核对服务器记录；不要直接新建重复请求。"
+            "APPEALS_DISABLED"->"服务器尚未开放申诉。"
+            "APPEAL_WINDOW_ENDED"->"已超出申诉期限。"
+            "APPEAL_LIMIT_OR_STATE"->"已达当日申诉上限或案件状态已变更。"
             "REPORT_LIMIT_OR_RESTRICTION"->"举报额度已达上限或暂受限制；不会自动重试。"
             "DELIVERY_UNAVAILABLE","INTERNAL_QUOTA_OR_STATE_LIMIT"->"内部投递不可用，可能是额度、联系权限或邮箱状态限制。"
             else->when(res.status){401->"设备或账号授权失效。";429->"操作频率或额度已达到限制。";403->"服务器未授权此操作。";else->"未获得有效服务器回执（HTTP ${res.status}）。"}
@@ -150,12 +161,21 @@ internal fun NativeAccountInternalWorkspace(
         pageLoaded=true
     }
     suspend fun loadFriends(){
-        friendLoaded=false
+        friendLoaded=false;savedDiscovery=null;match=null
         val s=NativeAccountInternalProtocol.discovery(api("friends-settings"))?:throw IllegalStateException("好友设置响应无效")
         val f=NativeAccountInternalProtocol.friends(api("friends-list"))?:throw IllegalStateException("好友列表响应无效")
         discover=s.enabled;acknowledged=false;gender=s.gender;topics=s.topics
         friendBox=if(boxes.any{it.id==s.mailbox})s.mailbox else boxes.firstOrNull()?.id?:""
-        friends=f;match=null;friendLoaded=true
+        friends=f;match=null;savedDiscovery=s;friendLoaded=true
+        friendConfigExpanded=!s.enabled||boxes.none{it.id==s.mailbox}
+    }
+    suspend fun loadAppeals(more:Boolean=false){
+        if(quota?.appealsEnabled!=true)return
+        val args=if(more)appealNext?:return else JSONObject()
+        val loaded=NativeAccountInternalProtocol.appeals(api("appeals-list",args))
+            ?:throw IllegalStateException("申诉记录响应无效")
+        appealPage=if(more)(appealPage.orEmpty()+loaded.items).distinctBy{it.id}else loaded.items
+        appealNext=loaded.next
     }
     suspend fun loadSettings(){
         profileLoaded=false
@@ -242,7 +262,10 @@ internal fun NativeAccountInternalWorkspace(
                     TextButton(onClick={showDeliveryDetails=!showDeliveryDetails}){Text(if(showDeliveryDetails)"收起" else "详情")}
                 }
                 if(showDeliveryDetails){
-                    Text("每日举报上限："+(q?.reports?.toString()?:"未核实"),style=MaterialTheme.typography.labelSmall)
+                    val reportUsed=q?.reportUsed
+                    val reportLimit=q?.reports
+                    Text(if(reportUsed!=null&&reportLimit!=null)"今日举报 $reportUsed/$reportLimit · 剩余 "+(reportLimit-reportUsed).coerceAtLeast(0)
+                        else "每日举报上限："+(reportLimit?.toString()?:"未核实"),style=MaterialTheme.typography.labelSmall)
                     for((label,policy) in listOf("内部发信" to q?.senderPolicy,"举报" to q?.reporterPolicy)){
                         if(policy!=null){
                             Text("$label：已确认记录 ${policy.count}"+(if(policy.warning)" · 警告" else "")+(if(policy.until>0)" · 限制至 "+dateLabel(policy.until) else ""),style=MaterialTheme.typography.labelSmall)
@@ -334,21 +357,33 @@ internal fun NativeAccountInternalWorkspace(
                             "friends"->{
                                 if(friendLoaded){
                                     val canEdit=!busy&&writesEnabled
+                                    val saved=savedDiscovery
+                                    val unchanged=saved!=null&&saved.enabled==discover&&saved.mailbox==friendBox&&saved.topics==topics&&saved.gender==gender
+                                    val canMatch=canEdit&&discover&&unchanged&&boxes.any{it.id==friendBox}
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+                                        Text(if(saved?.enabled==true)"好友发现 · 已开启" else "好友发现 · 未开启",style=MaterialTheme.typography.titleSmall)
+                                        TextButton(enabled=!busy,onClick={friendConfigExpanded=!friendConfigExpanded}){Text(if(friendConfigExpanded)"收起设置" else "发现设置")}
+                                    }
+                                    if(friendConfigExpanded){
                                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false},enabled=canEdit)
+                                        Checkbox(checked=discover,onCheckedChange={discover=it;acknowledged=false;match=null},enabled=canEdit,modifier=Modifier.testTag("friend_discover"))
                                         Text("自愿参与好友发现")
                                     }
-                                    AccountBoxPicker(boxes,friendBox,{friendBox=it},!busy)
+                                    AccountBoxPicker(boxes,friendBox,{friendBox=it;acknowledged=false;match=null},canEdit)
                                     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v},label={Text(label)},enabled=canEdit)}
+                                        NativeAccountInternalProtocol.genders.forEach{(v,label)->FilterChip(selected=gender==v,onClick={gender=v;acknowledged=false;match=null},label={Text(label)},enabled=canEdit)}
                                     }
                                     NativeAccountInternalProtocol.topics.forEachIndexed{i,label->
-                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv()},enabled=canEdit);Text(label)}
+                                        Row{Checkbox(checked=(topics and (1 shl i))!=0,onCheckedChange={topics=if(it)topics or (1 shl i) else topics and (1 shl i).inv();acknowledged=false;match=null},enabled=canEdit,modifier=Modifier.testTag("friend_topic_$i"));Text(label)}
                                     }
                                     Row{Checkbox(checked=acknowledged,onCheckedChange={acknowledged=it},enabled=canEdit&&discover);Text("同意向匹配用户展示昵称、简介与自填信息；双方接受后才展示所选邮箱。",modifier=Modifier.weight(1f))}
                                     Button(enabled=canEdit&&(!discover||(acknowledged&&friendBox.isNotEmpty())),onClick={ask("friends-save",json("enabled" to discover,"mailbox_id" to friendBox,"topics" to topics,"gender" to gender,"acknowledged" to acknowledged),"保存好友发现设置")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
-                                    OutlinedButton(enabled=canEdit&&discover,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
-                                    match?.let{f->
+                                    }
+                                    if(discover&&!unchanged)Text("发现设置尚未保存，保存后才能匹配。",style=MaterialTheme.typography.labelSmall)
+                                    if(discover&&boxes.none{it.id==friendBox})Text("请选择有效邮箱。",style=MaterialTheme.typography.labelSmall)
+                                    OutlinedButton(enabled=canMatch,onClick={ask("friends-match",JSONObject(),"获取一次匹配预览（占用匹配次数）")},modifier=Modifier.fillMaxWidth()){Text("匹配好友")}
+                                    Text("规则：每天最多5次匹配预览、3次好友申请；好友与待处理申请合计最多12项。剩余次数以服务器为准。",style=MaterialTheme.typography.labelSmall)
+                                    match?.takeIf{canMatch}?.let{f->
                                         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name,style=MaterialTheme.typography.titleMedium);Text(NativeAccountInternalProtocol.genders[f.gender]?:"未公开");Text(NativeAccountInternalProtocol.topics.filterIndexed{i,_->(f.topics and (1 shl i))!=0}.joinToString(" · "));Text(f.bio);Button(enabled=canEdit,onClick={friendAction("friends-request",f,"发送好友申请？")}){Text("申请好友")}}}
                                     }
                                     HorizontalDivider();Text("好友与申请",style=MaterialTheme.typography.titleMedium)
@@ -376,6 +411,48 @@ internal fun NativeAccountInternalWorkspace(
                                     Row{Checkbox(strangers,{strangers=it},enabled=canEdit);Text("允许陌生账户首次联系")}
                                     Row{Checkbox(share,{share=it},enabled=canEdit);Text("向收件人分享简介")}
                                     Button(enabled=canEdit,onClick={ask("profile-save",json("nickname" to name,"bio" to bio,"allow_strangers" to strangers,"share_intro" to share),"保存简介及联系偏好")},modifier=Modifier.fillMaxWidth()){Text("核实并保存")}
+                                    if(quota?.appealsEnabled==true){
+                                        HorizontalDivider()
+                                        TextButton(enabled=!busy,onClick={
+                                            appealsExpanded=!appealsExpanded
+                                            if(appealsExpanded)run{loadAppeals()}
+                                            else {appealCase=null;appealStatement="";appealPage=null;appealNext=null}
+                                        }){Text(if(appealsExpanded)"收起处罚与申诉" else "处罚与申诉")}
+                                        if(appealsExpanded){
+                                            TextButton(enabled=!busy,onClick={run{loadAppeals()}}){Text("刷新申诉记录")}
+                                            val cases=appealPage
+                                            if(cases==null)Text(if(busy)"正在核实…" else "申诉回执尚未核实")
+                                            else if(cases.isEmpty())Text("暂无处罚记录")
+                                            cases.orEmpty().forEach{c->
+                                                Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+                                                    Text((if(c.reason=="internal_abuse")"内部邮件滥用" else "已确认恶意举报")+" · "+dateLabel(c.decidedAt))
+                                                    val state=c.appeal
+                                                    if(state!=null)Text(when(state.outcome){
+                                                        "already_corrected"->"原裁决此前已纠正"
+                                                        "inconsistent_auto_evidence"->"已因原证据不一致纠正"
+                                                        "review_error"->"授权审核确认原裁决有误"
+                                                        "review_insufficient"->"证据不足，维持原裁决"
+                                                        else->"等待私密复核"
+                                                    },style=MaterialTheme.typography.labelSmall)
+                                                    else if(c.correctedAt!=null)Text("原裁决已纠正")
+                                                    else if(c.eligible&&writesEnabled)TextButton(enabled=!busy,onClick={
+                                                        appealCase=c.id;appealStatement=""
+                                                    }){Text("申诉此案")}
+                                                }}
+                                            }
+                                            if(appealNext!=null)TextButton(enabled=!busy,onClick={run{loadAppeals(true)}}){Text("更多申诉记录")}
+                                            appealCase?.let{caseId->
+                                                OutlinedTextField(appealStatement,{appealStatement=it.take(1000)},
+                                                    label={Text("私人申诉说明")},enabled=canEdit,modifier=Modifier.fillMaxWidth())
+                                                Row{
+                                                    Button(enabled=canEdit&&appealStatement.trim().length>=10,onClick={
+                                                        ask("appeal-submit",json("case_id" to caseId,"statement" to appealStatement.trim()),"核实后私密提交此案申诉")
+                                                    }){Text("提交申诉")}
+                                                    TextButton(enabled=!busy,onClick={appealCase=null;appealStatement=""}){Text("取消")}
+                                                }
+                                            }
+                                        }
+                                    }
                                     HorizontalDivider();Text("拉黑管理",style=MaterialTheme.typography.titleMedium)
                                     if(blocks.isEmpty())Text("尚未拉黑账户")
                                     blocks.forEach{b->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text("账户 · "+dateLabel(b.created));TextButton(enabled=canEdit,onClick={ask("unblock",json("block_id" to b.id),"解除拉黑？")}){Text("解除")}}}
@@ -402,18 +479,24 @@ internal fun NativeAccountInternalWorkspace(
                 run {
                     val r=api(a.op,a.data,pwd,otp)
                     if(!NativeAccountInternalProtocol.receipt(a.op,r))throw IllegalStateException("回执不完整，未认定操作成功")
-                    notice="已收到服务器确认"
+                    if(a.op=="appeal-submit"&&r.optJSONObject("case")?.optString("case_id")!=a.data.optString("case_id"))
+                        throw IllegalStateException("申诉回执案件编号不一致，请刷新核对")
+                    val confirmed=if(a.op=="report")NativeAccountInternalProtocol.reportFeedback(r)
+                        ?:throw IllegalStateException("举报回执未确认") else "已收到服务器确认"
+                    notice=confirmed
+                    try{
                     when(a.op){
                         "send"->{pendingSend=null;senderReconfirmation=false;target="";subject="";body="";tab="sent";detail=null;page=emptyList();cursor=null;refresh()}
                         "friends-match"->{match=r.optJSONObject("match")?.let{NativeAccountInternalProtocol.friend(it,false)};if(match==null)notice="无可用匹配或额度已满"}
                         "friends-save","friends-request","friends-respond","friends-remove","friends-block"->loadFriends()
                         "profile-save","unblock"->loadSettings()
                         "accept","block"->updateQuota()
-                        "report"->{
-                            val feedback=NativeAccountInternalProtocol.reportFeedback(r)?:throw IllegalStateException("举报回执未确认")
-                            notice=feedback
-                            try{updateQuota()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){notice=feedback+"；额度刷新未确认。"}
-                        }
+                        "report"->updateQuota()
+                        "appeal-submit"->{appealCase=null;appealStatement="";loadAppeals();updateQuota()}
+                    }
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(_:Exception){
+                        if(isCurrent())notice=confirmed+"；后续状态刷新未确认，请刷新列表，不要重复操作。"
                     }
                 }
             }){Text("确认")}},dismissButton={TextButton(onClick={action=null;password="";totp=""}){Text("取消")}})

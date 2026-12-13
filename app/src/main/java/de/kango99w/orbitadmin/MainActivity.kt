@@ -310,7 +310,7 @@ class MainActivity : FragmentActivity() {
         }
     }
     private var repiApiUi by mutableStateOf(RepiApiUi(false))
-    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiOfflineResearchStatus>?>(null)
+    private var repiImportedOffline by mutableStateOf<Pair<Long,RepiImportedReports>?>(null)
     private val repiNetworkIo=Executors.newSingleThreadExecutor()
     private var repiNetworkGeneration=0L
     private fun showRepiPrivatePanel(){
@@ -344,9 +344,10 @@ class MainActivity : FragmentActivity() {
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason ?: "NETWORK_OR_RESPONSE_ERROR"
                 val signed=repiApi.signedIn()
-                repiApiUi=RepiApiUi(true,signed,false,
-                    if(value==null)"请求未完成：$reason" else success,
-                    if(signed)value?.second?:repiApiUi.quota else null,if(signed)repiApiUi.job else null,if(signed)repiApiUi.jobHistory else null,if(signed)repiApiUi.dataset else null,if(signed)repiApiUi.automation else null,if(signed)repiApiUi.campaign else null,if(signed)repiApiUi.historyBudget else null,if(signed)repiApiUi.offlineStatus else null,if(signed)repiApiUi.offlineCheckedAt else null,if(signed)repiApiUi.offlineError else null)
+                val retained=if(signed&&sessionEpoch==repiApi.epoch())repiApiUi else RepiApiUi(true)
+                repiApiUi=retained.copy(signedIn=signed,busy=false,
+                    message=if(value==null)"请求未完成：$reason" else success,
+                    quota=if(signed)value?.second?:retained.quota else null)
                 if(value!=null&&signed)onVerified?.invoke()
                 if(value!=null&&value.first!=null&&showReport&&signed){
                     repiGeneration.incrementAndGet()
@@ -360,7 +361,8 @@ class MainActivity : FragmentActivity() {
     private fun repiLogin(password:String,totp:String,save:Boolean){
         repiPasswordInput=""
         repiImportedOffline=null
-        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null,costStress=null)
+        repiApiUi=repiApiUi.copy(offlineStatus=null,offlineCheckedAt=null,offlineError=null,costStress=null,
+            bybitReceipt=null,bybitSyncFailed=false,forward=null,forwardFailed=false)
         repiNetwork({sessionEpoch->
             repiApi.login(password,totp,sessionEpoch)
             null to repiApi.quota(sessionEpoch)
@@ -459,7 +461,9 @@ class MainActivity : FragmentActivity() {
                 val value=result.getOrNull()
                 val reason=(result.exceptionOrNull() as? RepiApiFailure)?.reason?:"NETWORK_OR_RESPONSE_ERROR"
                 if(!repiApi.signedIn()||sessionEpoch!=repiApi.epoch())repiImportedOffline=null
-                repiApiUi=repiApiUi.withOfflineRead(value,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
+                repiApiUi=repiApiUi.withOfflineRead(value?.research,reason,repiApi.signedIn()&&sessionEpoch==repiApi.epoch(),System.currentTimeMillis()/1000)
+                    .withBybitRead(value?.bybit,value==null||value.invalid)
+                    .withForward(value?.forward,value==null||value.forwardInvalid)
             }
         }
     }
@@ -544,7 +548,7 @@ class MainActivity : FragmentActivity() {
         repiApiUi=repiApiUi.copy(busy=true,message="正在本地校验研究成果…")
         repiNetworkIo.execute{
             val result=runCatching{
-                contentResolver.openInputStream(uri)?.use{RepiOfflineResearchStatus.readLocal(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
+                contentResolver.openInputStream(uri)?.use{RepiImportedReports.read(it){check(repiApi.epoch()==sessionEpoch)}}?:throw java.io.IOException("NO_INPUT")
             }
             runOnUiThread{
                 if(!unlocked||!showRepi||!repiPrivatePanel||epoch!=repiNetworkGeneration)return@runOnUiThread
@@ -554,7 +558,7 @@ class MainActivity : FragmentActivity() {
                     return@runOnUiThread
                 }
                 val value=result.getOrNull()
-                if(value!=null)repiImportedOffline=sessionEpoch to value
+                if(value!=null)repiImportedOffline=sessionEpoch to (repiImportedOffline?.takeIf{it.first==sessionEpoch}?.second?:RepiImportedReports()).merge(value)
                 repiApiUi=repiApiUi.copy(busy=false,message=if(value!=null)"已导入本地文件，来源未经主机验证" else "本地成果格式无效或超限；原报告保留")
             }
         }
@@ -1706,7 +1710,7 @@ class MainActivity : FragmentActivity() {
                 Surface(modifier = Modifier.fillMaxSize(),
                     color=MaterialTheme.colorScheme.background) {
                     if (unlocked && showRepi) {
-                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second,::importRepiOfflineStatus,{repiImportedOffline=null},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus,::repiPasskey)
+                        if(repiPrivatePanel)RepiPrivatePanel(repiApiUi,::hideRepiPrivatePanel,::repiLogin,::repiQuota,::repiResearch,::repiTokenResearch,::repiSecResearch,::repiCpuResults,::repiLogout,repiPasswordInput,{repiPasswordInput=it},repiVaultBusy,repiVaultNotice,::chooseRepiVault,::repiJob,::repiJobReport,::repiJobHistory,::repiReadJob,::repiUploadDataset,::repiAuto,::repiCampaign,::repiHistoryBudget,::repiOfflineStatus,repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second?.offline,::importRepiOfflineStatus,{repiImportedOffline=repiImportedOffline?.let{it.first to it.second.copy(offline=null)}},repiForeground,repiTrustExpiry,::repiEnrollTrust,::repiTrustedLogin,::repiRevokeTrust,::repiForgetTrust,::repiStressStatus,::repiPasskey,importedBybit=repiImportedOffline?.takeIf{repiApi.signedIn()&&it.first==repiApi.epoch()}?.second?.bybit,onClearBybit={repiImportedOffline=repiImportedOffline?.let{it.first to it.second.copy(bybit=null)}})
                         else {
                             RepiNativeScreen(appearanceMode,repiNotice,repiReports,::closeRepi,::importRepiReports,::clearRepiReports,::chooseAppearanceMode,::showRepiPrivatePanel,repiPaperRuns,::recordRepiPaper,::exportRepiPaper,::clearRepiPaper,repiPaperControl,::reviewRepiPaper,::promoteRepiPaper,::rollbackRepiPaper,repiImportedCheckpoints,::importRepiCheckpoint,::restoreRepiCheckpoint,::dismissRepiCheckpoint)
                             // Do not unsecure a window during composition, before the research frame is submitted.
@@ -7136,14 +7140,24 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun NativeAdminContent() {
         if(confirmAdminFriendsEntry&&unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&activeSection==MailSection.ADMIN){
+            val personalDevice=remember { nativeDeviceClient.currentId() }
+            var bindingChanged by remember { mutableStateOf(false) }
             AlertDialog(onDismissRequest={confirmAdminFriendsEntry=false},
                 title={Text("切换到个人好友身份？")},
-                text={Text("好友中心使用当前签名设备绑定的普通账号及其已授权邮箱。管理员权限不会自动取得普通账号身份、好友数据或私人邮件。切换后仍需服务器核验，未开放时不会启用写入。")},
-                confirmButton={TextButton(enabled=!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
+                text={Text(when {
+                    bindingChanged -> "设备授权已变更，请取消后重新核实个人身份。"
+                    personalDevice==null -> "请先切换到普通账号并绑定签名设备，再打开好友中心。"
+                    else -> "好友中心仅使用签名设备绑定的普通账号和已授权邮箱。切换后由服务器核验，管理员权限不能代替个人授权。"
+                })},
+                confirmButton={TextButton(enabled=personalDevice!=null&&!bindingChanged&&!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy,onClick={
+                    if(!samePersonalBinding(personalDevice,nativeDeviceClient.currentId())){
+                        bindingChanged=true
+                        return@TextButton
+                    }
                     confirmAdminFriendsEntry=false
                     if(unlocked&&adminAuthenticated&&workspace==MailWorkspace.ADMIN&&!adminBusy&&!adminPasskeyBusy&&!adminSystemCredentialBusy){
                         switchWorkspace(MailWorkspace.ORDINARY)
-                        openAccountOverview(friendsFirst=true)
+                        if(samePersonalBinding(personalDevice,nativeDeviceClient.currentId())) openAccountOverview(friendsFirst=true)
                     }
                 }){Text("切换并打开好友中心")}},
                 dismissButton={TextButton(onClick={confirmAdminFriendsEntry=false}){Text("取消")}})
