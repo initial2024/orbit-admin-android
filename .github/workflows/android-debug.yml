@@ -53,12 +53,17 @@ jobs:
             fi
           done
           exit 1
-      - name: Upload debug-only APK (not production signed)
+      - name: Verify debug APK and log its digest (no archive)
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload debug-only APK on demand (not production signed)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: orbit-admin-unsigned-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
       - name: Preserve failed unit-test reports (no signing data)
         if: failure()
