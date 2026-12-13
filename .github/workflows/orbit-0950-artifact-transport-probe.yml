@@ -1,0 +1,55 @@
+name: Orbit Mail 0.9.50 public artifact transport probe (not APK)
+on:
+  push:
+    branches: [ops/orbit-0950-artifact-transport-probe-20261213]
+    paths: [.github/workflows/orbit-0950-artifact-transport-probe.yml]
+permissions: {}
+concurrency:
+  group: orbit-0950-artifact-transport-probe-20261213
+  cancel-in-progress: false
+jobs:
+  send:
+    if: github.repository == 'initial2024/orbit-admin-android' && github.ref == 'refs/heads/ops/orbit-0950-artifact-transport-probe-20261213' && github.run_attempt == 1 && contains(github.event.head_commit.message, '[orbit-transport-probe-once]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      digest: ${{ steps.payload.outputs.digest }}
+    steps:
+      - name: Create 8 MiB random synthetic bytes only
+        id: payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/orbit-probe"
+          head -c 8388608 /dev/urandom > "$RUNNER_TEMP/orbit-probe/synthetic-not-an-apk.bin"
+          test "$(wc -c < "$RUNNER_TEMP/orbit-probe/synthetic-not-an-apk.bin")" = 8388608
+          echo "digest=$(sha256sum "$RUNNER_TEMP/orbit-probe/synthetic-not-an-apk.bin" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: orbit-synthetic-transport-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-probe/synthetic-not-an-apk.bin
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  receive:
+    needs: send
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: orbit-synthetic-transport-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-probe-received
+      - name: Verify exact transfer without signing or publication
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.send.outputs.digest }}
+        run: |
+          set -euo pipefail
+          FILE="$RUNNER_TEMP/orbit-probe-received/synthetic-not-an-apk.bin"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          test -f "$FILE" && test ! -L "$FILE"
+          test "$(wc -c < "$FILE")" = 8388608
+          test "$(sha256sum "$FILE" | cut -d' ' -f1)" = "$EXPECTED"
+          echo "ORBIT_PUBLIC_ARTIFACT_TRANSPORT=PASS bytes=8388608 sha256=$EXPECTED"
+          echo "Synthetic diagnostic only; no APK, Production environment, secrets, signing or release."
