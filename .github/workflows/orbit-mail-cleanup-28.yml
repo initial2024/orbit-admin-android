@@ -1,0 +1,125 @@
+name: Orbit Mail one-time cleanup of 28 reviewed Debug artifacts
+on:
+  push:
+    branches: [ops/orbit-mail-cleanup-28-20261213]
+    paths: [.github/workflows/orbit-mail-cleanup-28.yml]
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+concurrency:
+  group: orbit-mail-cleanup-28-reviewed
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == 'initial2024/orbit-admin-android' && github.ref == 'refs/heads/ops/orbit-mail-cleanup-28-20261213' && contains(github.event.head_commit.message, '[cleanup-28-reviewed-debug]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Revalidate replacements and delete exact superseded artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import json, os, time, urllib.request, urllib.error
+          REPO = "initial2024/orbit-admin-android"
+          BRANCH = "ops/orbit-mail-cleanup-28-20261213"
+          ROWS = json.loads('[[16489783582,48721033677,"5bf095b10f8c6c1b418c4f858fb8c7ba2728f3ea",14198915,"main"],[16480443854,48701668860,"f9c12732338843c826d4f13980b31336151654b0",14078247,"main"],[16478332355,48695305103,"81da6a4328297a2c99ec558d9d4816bd6750e4ff",14066446,"main"],[16468142105,48673471504,"ecce49718b9db6efc74276078d1e49844073bca0",14055616,"main"],[16429780415,48594538266,"67e985cbe202a0354428a80a60a8ff3525d3f403",13959180,"main"],[16407858312,48549412388,"0e781a8fab2d293138a569c30b07987317e25654",13867878,"main"],[16384242446,48507530376,"7ee85ff0bc2832e41817c24dc312fd089439ca17",13775879,"26"],[16358286027,48452507114,"7b6d4d1a7882b64edd4d2527394ee767b0936c7d",13754580,"25"],[16356098186,48450418135,"ca76d55dd1ca1f4114dea2a479df9ee217b1c296",13750624,"25"],[16355874907,48451723989,"10da73f9f8d8a7cb1f49a541b791ef7526c54ffd",13753167,"25"],[16355723818,48448772315,"2d16ebc43a757afe6361e30e46539577a5d1ffc0",13732138,"25"],[16355688532,48448489246,"e00d0c3b9b669d10524227d280f7d9eff0e3589f",13732239,"25"],[16355198232,48449475687,"6df896c4e0c30ce021ca4e1fd0c013ff41a1ceae",13742614,"25"],[16354472925,48447533294,"d1bfac82dd4a66d8a75fc700e4821860334295a3",13724663,"25"],[16354320188,48444296653,"5f1a7e446ab7d9bba3bcf3c001e8c49006bcdbf7",13712264,"25"],[16351020122,48437084580,"cfbd029496f6eaea142f22ea9e1218bb616277dd",13707541,"25"],[16349164563,48435268267,"86a40a573cfdcb48ee56531f66a1e921c8e4b33e",13702569,"25"],[16349051529,48434452362,"323dece412c54f03f721ac0141c5b499d5084b15",13692563,"25"],[16348965906,48433387222,"2c59aeafffa84255688113114d70f1c4c77f818d",13650123,"25"],[16348646454,48432604179,"a37beea1d47e7f51b30b39a58086d248127315ac",13626923,"25"],[16348422025,48433782708,"b41dcdc2b38b09ffad51af709b1720934b67a038",13661713,"25"],[16347875352,48431624273,"a38daad78545153b4668805de4957abbbfbd8683",13570823,"25"],[16346945139,48427516575,"df1371c12778ac5f94d7838b01086e8072df0408",13537147,"25"],[16346711741,48429724312,"6785b7c43682fc6ca853554d92b560847b843df3",13558428,"25"],[16346072547,48428708279,"a9d4e505945c437172a1b8b769da510c5ef0cfad",13551667,"25"],[16345598803,48430796495,"f704db637c694a1c38115801f02646f311d467fa",13561231,"25"],[16345594779,48432095879,"1b5859366177061c2851702b50f5dcbbf8f8e336",13596279,"25"],[16315578786,48372134093,"0a2759e0aa64329bf8d48406d82b49910f579222",13514956,"25"]]')
+          KEEP = json.loads('{"25":[16359918424,"49aed6bf432676bf2fa461a9ce8d76c766bc968b","feat/repi-native-research-20261210"],"26":[16384888238,"a6da297070603d07f030c5a4cddedfdeff12afb6","feat/forwardemail-domain-onboarding-20261210"],"main":[16588508793,"cf5b37f18d589ac71dc01cf4f89bd209c54597bd","main"]}')
+          def check(ok, why):
+              if not ok:
+                  raise SystemExit("STOP " + str(why))
+          check(os.environ.get("GITHUB_REPOSITORY") == REPO, "repository")
+          check(os.environ.get("GITHUB_REF") == "refs/heads/" + BRANCH, "branch")
+          check(os.environ.get("GITHUB_EVENT_NAME") == "push", "event")
+          check(len(ROWS) == len({r[0] for r in ROWS}) == 28, "allowlist count")
+          check(sum(r[3] for r in ROWS) == 384836413, "byte bound")
+          check(not set(r[0] for r in ROWS) & {v[0] for v in KEEP.values()}, "protected overlap")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def api(path, method="GET", absent=False):
+              check(path.startswith("/") and "://" not in path, "endpoint")
+              req = urllib.request.Request("https://api.github.com/repos/" + REPO + path,
+                  headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},method=method)
+              try:
+                  with opener.open(req, timeout=20) as response:
+                      if method == "DELETE":
+                          check(response.status == 204, "delete response")
+                          return response.status
+                      check(response.status == 200, "read response")
+                      raw = response.read(16*1024*1024+1)
+                      check(len(raw) <= 16*1024*1024, "response limit")
+                      return json.loads(raw)
+              except urllib.error.HTTPError as e:
+                  if absent and e.code == 404:
+                      return None
+                  raise SystemExit("STOP HTTP_"+str(e.code)+" "+path) from None
+          def artifact(i):
+              return api("/actions/artifacts/"+str(i), absent=True)
+          def check_keep(group):
+              i, sha, branch = KEEP[group]
+              if group == "main":
+                  check(api("/branches/main")["commit"]["sha"] == sha, "main moved")
+              else:
+                  pr = api("/pulls/"+group)
+                  check(pr["state"] == "open" and pr["head"]["sha"] == sha and pr["head"]["ref"] == branch, "PR changed "+group)
+              item = artifact(i)
+              check(item is not None and item["id"] == i and item["name"] == "orbit-admin-unsigned-debug"
+                    and not item["expired"] and item["size_in_bytes"] > 0 and item["workflow_run"]["head_sha"] == sha, "replacement missing "+group)
+              run = api("/actions/runs/"+str(item["workflow_run"]["id"]))
+              check(run["head_sha"] == sha and run["status"] == "completed" and run["conclusion"] == "success"
+                    and run["path"] == ".github/workflows/android-debug.yml", "replacement run "+group)
+          def checked(row, lineage):
+              i, runid, sha, size, group = row
+              item = artifact(i)
+              if item is None:
+                  return False
+              wr = item["workflow_run"]
+              check(item["id"] == i and item["name"] == "orbit-admin-unsigned-debug" and item["size_in_bytes"] == size
+                    and wr["id"] == runid and wr["head_sha"] == sha, "artifact mismatch "+str(i))
+              if item["expired"]:
+                  print("SKIP_EXPIRED", i, flush=True)
+                  return False
+              run = api("/actions/runs/"+str(runid))
+              check(run["head_sha"] == sha and run["head_branch"] == KEEP[group][2]
+                    and run["path"] == ".github/workflows/android-debug.yml" and run["status"] == "completed"
+                    and run["conclusion"] == "success", "run mismatch "+str(i))
+              if group == "main":
+                  check(run["event"] == "push", "push event")
+              else:
+                  check(run["event"] == "pull_request" and any(p["number"] == int(group) for p in run["pull_requests"]), "PR identity")
+              if lineage:
+                  c = api("/compare/"+sha+"..."+KEEP[group][1]+"?per_page=1")
+                  check(c["status"] == "ahead" and c["behind_by"] == 0 and c["ahead_by"] > 0
+                        and c["merge_base_commit"]["sha"] == sha, "lineage "+str(i))
+              return True
+          for group in KEEP:
+              check_keep(group)
+          eligible = [r for r in ROWS if checked(r, True)]
+          print("PREFLIGHT_OK", len(eligible), "bytes", sum(r[3] for r in eligible), flush=True)
+          deleted = 0
+          total = 0
+          for r in eligible:
+              check_keep(r[4])
+              if not checked(r, False):
+                  continue
+              i = r[0]
+              print("DELETE_REQUEST", i, flush=True)
+              check(api("/actions/artifacts/"+str(i), "DELETE") == 204, "delete")
+              for n in range(4):
+                  if artifact(i) is None:
+                      break
+                  time.sleep(2)
+              else:
+                  raise SystemExit("STOP NEEDS_RECONCILIATION "+str(i))
+              deleted += 1
+              total += r[3]
+              print("DELETED_204_READBACK_404", i, r[3], flush=True)
+          for group in KEEP:
+              check_keep(group)
+          print("CLEANUP_COMPLETE", json.dumps({"deleted":deleted,"bytes":total,"protected":list(KEEP)},sort_keys=True),flush=True)
+          PY
