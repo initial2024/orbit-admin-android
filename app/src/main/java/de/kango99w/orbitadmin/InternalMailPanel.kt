@@ -244,18 +244,17 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                                 if(moreBoxes)DropdownMenuItem(text={Text("加载更多授权邮箱")},onClick={targetMenu=false;refreshBoxes(true)})
                             }
                         }
-                        OutlinedTextField(subject,{subject=it.take(200)},enabled=!busy&&pending==null,label={Text("主题")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                        OutlinedTextField(body,{body=it.take(20000)},enabled=!busy&&pending==null,label={Text("正文 · 纯文本")},minLines=5,maxLines=12,modifier=Modifier.fillMaxWidth())
+                        OrbitComposeFields(subject, body, !busy && pending == null, { subject = it }, { body = it },
+                            bodyLabel = "正文 · 纯文本", bodyLimit = 20_000)
                         Button(enabled=!busy&&active!=null&&destination!=null&&subject.isNotBlank()&&body.isNotBlank(),onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(if(pending==null)"确认内部投递" else "重试同一请求")}
                         if(pending!=null)TextButton(enabled=!busy,onClick={discard=true}){Text("放弃本次重试",color=MaterialTheme.colorScheme.error)}
                     }else if(detail!=null){
                         val v=detail!!
                         TextButton(onClick={detail=null}){Text("返回内部列表")}
-                        Text("内部邮件 · 非外部收信",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-                        Text(v.subject,style=MaterialTheme.typography.titleLarge)
-                        Text("发件："+v.from,style=MaterialTheme.typography.bodySmall)
-                        Text("收件："+v.to,style=MaterialTheme.typography.bodySmall)
-                        Text(java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault()).toString(),style=MaterialTheme.typography.labelSmall)
+                        OrbitMessageHeading(v.subject, v.from, v.to,
+                            java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")),
+                            internalMail = true)
                         HorizontalDivider()
                         androidx.compose.foundation.text.selection.SelectionContainer{Text(v.text.orEmpty(),style=MaterialTheme.typography.bodyLarge)}
                         val replyTo=boxes.firstOrNull{it.address==if(tab==0)v.from else v.to}
@@ -274,22 +273,21 @@ internal fun InternalMailPanel(load:(String,JSONObject)->NativeAdminClient.Reply
                             if(rows.isEmpty())Text(if(busy)"正在读取…" else if(feedLoaded)"暂无内部邮件" else "未取得列表，请刷新重试",style=MaterialTheme.typography.bodySmall)
                         }
                         items(rows,key={it.id}){v->
-                            Card(modifier=Modifier.fillMaxWidth(),onClick={
+                            OrbitInboxMailRow(
+                                sender = if (tab == 0) v.from else v.to,
+                                subject = v.subject,
+                                receivedAt = java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),
+                                unread = null, possibleCode = false, enabled = !busy,
+                                sourceLabel = if (tab == 0) "内部收件" else "内部发件",
+                                onOpen = {
                                 val b=active
                                 if(b!=null)request("read",JSONObject().put("mailbox_id",b.id).put("direction",direction).put("id",v.id)){r->
                                     detail=if(r.status==200)InternalMailProtocol.item(r.value,true)?.takeIf{it.id==v.id&&it.from==v.from&&it.to==v.to}else null
                                     if(detail==null)note="详情不可用或回执不匹配"
                                 }
-                            },enabled=!busy,colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
-                                Column(Modifier.padding(horizontal=12.dp,vertical=9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                        Text(if(tab==0)v.from else v.to,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                        Text(java.time.Instant.ofEpochMilli(v.time).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")),style=MaterialTheme.typography.labelSmall)
-                                    }
-                                    Text(v.subject,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 }
-                            }
-                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                            )
                         }
                         if(more)item{OutlinedButton(enabled=!busy,onClick={refreshFeed(true)},modifier=Modifier.fillMaxWidth()){Text("加载更早的内部邮件")}}
                     }

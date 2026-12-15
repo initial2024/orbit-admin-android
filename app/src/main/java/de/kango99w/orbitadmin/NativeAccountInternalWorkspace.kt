@@ -241,12 +241,15 @@ internal fun NativeAccountInternalWorkspace(
     LaunchedEffect(Unit){run{refresh()};while(isCurrent()){delay(400)};onClose()}
     Dialog(onDismissRequest={requestClose()},properties=DialogProperties(usePlatformDefaultWidth=false,securePolicy=SecureFlagPolicy.SecureOn)){
         Surface(modifier=Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-            Column(Modifier.fillMaxSize().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 6.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                    Text("内部邮件 · 好友",style=MaterialTheme.typography.titleLarge)
+                    Column(Modifier.weight(1f)) {
+                        Text("内部邮件 · 好友", style=MaterialTheme.typography.titleMedium)
+                        Text("仅当前普通账号 · 独立额度 · 不消耗 Resend",style=MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     TextButton(onClick={requestClose()},enabled=!busy){Text("关闭")}
                 }
-                Text("仅当前普通账号 · 独立额度 · 不消耗 Resend",style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                     listOf("inbox" to "收件","sent" to "发件","compose" to "写信","friends" to "好友","settings" to "设置").forEach{(id,label)->
                         FilterChip(
@@ -282,14 +285,19 @@ internal fun NativeAccountInternalWorkspace(
                 if(!writesEnabled)Text("当前只读",style=MaterialTheme.typography.labelSmall)
                 key(tab){
                     if((tab=="inbox"||tab=="sent")&&detail==null){
-                        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        LazyColumn(Modifier.weight(1f)){
                             item {
                                 AccountBoxPicker(boxes,selected,{selected=it;run{loadPage()}},!busy&&!hasDraft)
                                 if(hasDraft)Text("已有草稿，返回写信可编辑或切换发件邮箱。",style=MaterialTheme.typography.labelSmall)
                             }
                             if(pageLoaded&&page.isEmpty())item { Text("暂无内部邮件") }
                             items(page,key={it.id}){mail->
-                                Card(onClick={run{
+                                OrbitInboxMailRow(
+                                    sender = if (tab == "inbox") mail.from else mail.to,
+                                    subject = mail.subject, receivedAt = dateLabel(mail.created),
+                                    unread = null, possibleCode = false, enabled = !busy,
+                                    sourceLabel = if (tab == "inbox") "内部收件" else "内部发件",
+                                    onOpen={run{
                                     val box=boxes.firstOrNull{it.id==selected}?:return@run
                                     val data=json("mailbox_id" to box.id,"direction" to tab,"id" to mail.id)
                                     val message=NativeAccountInternalProtocol.mail(api("read",data),true)
@@ -298,13 +306,8 @@ internal fun NativeAccountInternalWorkspace(
                                         throw IllegalStateException("正文归属不符")
                                     reportReason="spam"
                                     detail=message
-                                }},enabled=!busy,modifier=Modifier.fillMaxWidth()){
-                                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                        Text(if(tab=="inbox")mail.from else mail.to,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelMedium)
-                                        Text(mail.subject,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                        Text(dateLabel(mail.created),style=MaterialTheme.typography.labelSmall)
-                                    }
-                                }
+                                    }}
+                                )
                             }
                             if(cursor!=null)item {
                                 OutlinedButton(enabled=!busy,onClick={run{loadPage(true)}},modifier=Modifier.fillMaxWidth()){Text("加载更多")}
@@ -316,8 +319,7 @@ internal fun NativeAccountInternalWorkspace(
                                 val m=detail
                                 if(m!=null){
                                     TextButton(onClick={detail=null},enabled=!busy){Text("返回列表")}
-                                    Text(m.subject,style=MaterialTheme.typography.titleLarge)
-                                    Text("${m.from} → ${m.to}\n${dateLabel(m.created)}",style=MaterialTheme.typography.bodySmall)
+                                    OrbitMessageHeading(m.subject, m.from, m.to, dateLabel(m.created), internalMail = true)
                                     if(m.intro.isNotBlank())Text("发件人简介：${m.intro}",style=MaterialTheme.typography.bodySmall)
                                     HorizontalDivider()
                                     Text(m.body?:"",style=MaterialTheme.typography.bodyLarge)
@@ -345,8 +347,8 @@ internal fun NativeAccountInternalWorkspace(
                                  if(senderReconfirmation)Text("草稿原发件邮箱已变更或不可用，请重新选择。",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                                 val edit=!busy&&pendingSend==null&&writesEnabled
                                 OutlinedTextField(target,{target=it.take(254)},label={Text("内部收件地址")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                OutlinedTextField(subject,{subject=it.take(200)},label={Text("主题")},singleLine=true,enabled=edit,modifier=Modifier.fillMaxWidth())
-                                OutlinedTextField(body,{body=it.take(5000)},label={Text("正文（纯文本）")},minLines=4,maxLines=10,enabled=edit,modifier=Modifier.fillMaxWidth())
+                                OrbitComposeFields(subject, body, edit, { subject = it }, { body = it },
+                                    bodyLabel = "正文（纯文本）", bodyLimit = 5_000)
                                 Button(enabled=writesEnabled&&!busy&&!senderReconfirmation&&(pendingSend!=null||(q!=null&&q.used<q.limit&&q.minute<1&&active!=null&&NativeAccountInternalProtocol.address(target.trim())!=null&&subject.isNotBlank()&&body.isNotBlank())),onClick={send()},modifier=Modifier.fillMaxWidth()){Text(if(pendingSend!=null)"重试同一请求" else "核实并发送")}
                                 if(pendingSend==null&&q==null)Text("额度尚未核实，刷新成功后才能发送。",style=MaterialTheme.typography.labelSmall)
                                 if(pendingSend!=null){
