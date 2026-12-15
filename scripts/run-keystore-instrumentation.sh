@@ -6,7 +6,8 @@ trap 'rm -f "$log"' EXIT
 # not populate the UTP configurations. Do not retry any executed test failure.
 for attempt in 1 2 3; do
   set +e
-  gradle --no-daemon --no-configuration-cache :app:connectedDebugAndroidTest 2>&1 | tee "$log"
+  gradle --no-daemon --no-configuration-cache :app:connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.orbitSyntheticScreens="${ORBIT_SYNTHETIC_SCREEN_EXPORT:-false}" 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   set -e
   if [ "$status" -eq 0 ]; then exit 0; fi
