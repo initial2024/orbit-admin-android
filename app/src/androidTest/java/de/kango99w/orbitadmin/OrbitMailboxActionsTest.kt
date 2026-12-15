@@ -179,6 +179,77 @@ class OrbitMailboxActionsTest {
         compose.runOnIdle { assertEquals(2, confirms) }
     }
 
+    @Test fun agendaShowsScopedScheduleAndSupportsDayMemoEditing() {
+        val today = java.time.LocalDate.of(2026, 12, 16)
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val memos = mutableStateOf(listOf(AgendaMemo(java.util.UUID.randomUUID().toString(), today, "整理周末的读书清单")))
+        val slots = listOf(AgendaSlot(today, "18:30", "周六的集合地点"))
+        compose.setContent {
+            OrbitMailTheme(OrbitAppearanceMode.DAY) {
+                Surface(Modifier.fillMaxSize().testTag("mail-fixture-screen")) {
+                    AgendaScreen(today, zone, slots, memos.value, {}) { before, after ->
+                        assertEquals(memos.value, before)
+                        memos.value = after
+                        true
+                    }
+                }
+            }
+        }
+        capture("agenda")
+        compose.onNodeWithContentDescription("2026-12-16，今天，2 项").assertIsSelected()
+        compose.onNodeWithText("周六的集合地点").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("下月").performScrollTo().performClick()
+        compose.onNodeWithText("2027 年 1 月").assertExists()
+        compose.onNodeWithText("周六的集合地点").assertDoesNotExist()
+        compose.onNodeWithText("上月").performClick()
+        compose.onNodeWithText("周一起始").performScrollTo().performClick()
+        compose.onNodeWithText("周日起始").assertExists()
+        compose.onNodeWithTag("agenda-2026-12-15").performScrollTo().performClick()
+        compose.onNodeWithText("记一件事").performScrollTo().performClick()
+        compose.onNodeWithText("保存").assertIsNotEnabled()
+        compose.onNodeWithTag("agenda-input").performTextInput("draft")
+        compose.onNodeWithText("保存").performClick()
+        compose.onNodeWithText("draft").assertExists()
+        compose.onNodeWithText("编辑").performScrollTo().performClick()
+        compose.onNodeWithTag("agenda-input").performTextReplacement("revised")
+        compose.onNodeWithText("保存").performClick()
+        compose.onNodeWithText("revised").assertExists()
+        compose.onNodeWithText("删除").performScrollTo().performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("revised").assertExists()
+        compose.onNodeWithText("删除").performScrollTo().performClick()
+        compose.onNodeWithText("确认删除").performClick()
+        compose.onNodeWithText("revised").assertDoesNotExist()
+        compose.onNodeWithText("今天").performClick()
+        compose.onNodeWithText("整理周末的读书清单").assertExists()
+        compose.runOnIdle { assertEquals(1, memos.value.size) }
+    }
+
+    @Test fun agendaNarrowLargeTextLeapDayAndUnreadableStoreAreAccessible() {
+        val today = java.time.LocalDate.of(2028, 2, 29)
+        val mode = mutableStateOf(OrbitAppearanceMode.NIGHT)
+        compose.setContent {
+            OrbitMailTheme(mode.value) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
+                    Surface(Modifier.width(280.dp).fillMaxHeight().testTag("mail-fixture-screen")) {
+                        AgendaScreen(today, java.time.ZoneId.of("UTC"), null, null, {}) { _, _ -> error("must not save") }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("2028-02-29，今天，0 项").assertIsSelected()
+        compose.onNodeWithText("下月").performScrollTo().performClick()
+        compose.onNodeWithTag("agenda-2028-03-29").assertIsSelected()
+        compose.onNodeWithText("今天").performClick()
+        compose.onNodeWithTag("agenda-2028-02-27").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("agenda-2028-02-27").assertIsSelected()
+        compose.runOnIdle { mode.value = OrbitAppearanceMode.SOFT }
+        compose.onNodeWithText("本机记事无法读取，已禁止写入。").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("发信回执无法读取，未列出定时记录。").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("记一件事").assertDoesNotExist()
+        compose.onNodeWithText("当天没有本机记事或定时记录").assertDoesNotExist()
+    }
+
     private fun capture(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -187,7 +258,7 @@ class OrbitMailboxActionsTest {
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         assertTrue(file.length() > 3000)
         if (InstrumentationRegistry.getArguments().getString("orbitSyntheticScreens") == "true") {
-            check(name in setOf("inbox", "reader", "compose"))
+            check(name in setOf("inbox", "reader", "compose", "agenda"))
             check(context.packageName == "de.kango99w.orbitadmin")
             // The local tmp copy outlives Gradle's debug package uninstall.
             // Known filenames only, and the source file was generated from these fixtures above.

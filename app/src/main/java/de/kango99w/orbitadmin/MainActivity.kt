@@ -4538,11 +4538,17 @@ class MainActivity : FragmentActivity() {
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
+                var showAgenda by remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                        OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},modifier=Modifier.weight(1f)){Text("发信回执")}
-                        OutlinedButton(enabled=!privateMailBusy,onClick={draftExpanded=true},modifier=Modifier.weight(1f)){Text("本机草稿")}
+                        val inset = androidx.compose.foundation.layout.PaddingValues(horizontal=4.dp)
+                        OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},contentPadding=inset,modifier=Modifier.weight(1f)){Text("发信回执")}
+                        OutlinedButton(enabled=!privateMailBusy,onClick={draftExpanded=true},contentPadding=inset,modifier=Modifier.weight(1f)){Text("本机草稿")}
+                        OutlinedButton(enabled=!privateMailBusy,onClick={showAgenda=true},contentPadding=inset,modifier=Modifier.weight(.75f)){Text("日历")}
                     }
+                    if(showAgenda) PrivateAgendaDialog(contactOwner,privateSentStore,
+                        stillAuthorized={privateDraftScope()==contactOwner && activeSection==MailSection.PRIVATE && !privateMailBusy},
+                        onDismiss={showAgenda=false})
                     if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
                         stillAuthorized={privateDraftScope()==contactOwner&&activeSection==MailSection.PRIVATE},onDismiss={showSent=false},
                         onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
@@ -8313,7 +8319,7 @@ class MainActivity : FragmentActivity() {
                 text = {
                     Text("将清除本 APK 中所有网站页面（含管理员）的 Cookie 和网站存储。"
                         + "普通账号的 Android Keystore 原生设备授权保留，不会重新绑定。"
-                        + "同时清除本机管理员可信设备凭据，下次可能需要 2FA。服务器授权并未撤销；需在安全中心单独撤销。")
+                        + "同时清除本机日历记事、发信回执、草稿、联系人和管理员可信设备凭据，下次可能需要 2FA。服务器授权并未撤销；需在安全中心单独撤销。")
                 },
                 confirmButton = {
                     TextButton(onClick = ::clearLocalSession) { Text("清除并锁定") }
@@ -8558,7 +8564,7 @@ class MainActivity : FragmentActivity() {
         val contactsCleared=privateContactsStore.clearAll()
         val triageCleared=adminTriageStore.clearAll()
         val sentCleared=privateSentStore.clearAll()
-        if (!draftsCleared || !contactsCleared || !sentCleared || !triageCleared) message="部分本地草稿、联系人或提交记录未确认清除。"
+        if (!draftsCleared || !contactsCleared || !sentCleared || !triageCleared) message="部分本地草稿、联系人、日历记事或提交记录未确认清除。"
         clearPrivateCompose()
         privateMailGeneration.incrementAndGet()
         privateMailClient.invalidate()
