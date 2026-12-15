@@ -7,6 +7,6 @@ mkdir -p "$out"
 for name in inbox reader compose; do
   file="orbit-synthetic-${name}.png"
   adb pull "/data/local/tmp/$file" "$out/$file"
-  test "$(od -An -x1 -N8 "$out/$file" | tr -d ' \n')" = "89504e470d0a1a0a"
+  test "$(od -An -t x1 -N 8 "$out/$file" | tr -d ' \n')" = "89504e470d0a1a0a"
 done
 echo "Synthetic Android mail UI screenshots verified."
