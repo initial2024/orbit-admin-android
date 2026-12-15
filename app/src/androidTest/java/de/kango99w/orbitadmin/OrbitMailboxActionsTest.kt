@@ -191,10 +191,14 @@ class OrbitMailboxActionsTest {
             check(context.packageName == "de.kango99w.orbitadmin")
             // The local tmp copy outlives Gradle's debug package uninstall.
             // Known filenames only, and the source file was generated from these fixtures above.
-            val fd = instrumentation.uiAutomation.executeShellCommand(
-                "run-as de.kango99w.orbitadmin cat cache/orbit-synthetic-$name.png > /data/local/tmp/orbit-synthetic-$name.png"
-            )
-            ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() }
+            check(android.os.Build.VERSION.SDK_INT >= 35)
+            val (stdout, stdin, stderr) = instrumentation.uiAutomation.executeShellCommandRwe("sh")
+            ParcelFileDescriptor.AutoCloseOutputStream(stdin).bufferedWriter().use {
+                it.write("run-as de.kango99w.orbitadmin cat cache/orbit-synthetic-$name.png > /data/local/tmp/orbit-synthetic-$name.png && echo SCREEN_EXPORTED\n")
+            }
+            val result = ParcelFileDescriptor.AutoCloseInputStream(stdout).bufferedReader().use { it.readText() }
+            val errors = ParcelFileDescriptor.AutoCloseInputStream(stderr).bufferedReader().use { it.readText() }
+            assertEquals(errors, "SCREEN_EXPORTED", result.trim())
         }
     }
 }
