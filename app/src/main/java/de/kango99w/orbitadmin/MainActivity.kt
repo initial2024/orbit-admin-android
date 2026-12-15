@@ -7502,7 +7502,7 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                         val seed = if (quickAction == "reply") replySeed else if (quickAction == "forward") forwardSeed else null
-                        if(seed!=null)AlertDialog(onDismissRequest={quickAction=""},title={Text(if(quickAction=="reply")"撰写回复？" else "转发纯文本？")},
+                        if(seed!=null && contactOwner!=null)AlertDialog(onDismissRequest={quickAction=""},title={Text(if(quickAction=="reply")"撰写回复？" else "转发纯文本？")},
                             text={Text(if(quickAction=="reply")"仅预填邮件发件人（不是已核验的 Reply-To）：${seed.to}。将使用独立私人发信身份，请核对地址及发件身份。"
                                 else "仅预填可读正文及主题，不携带附件、HTML 或原邮件授权；需手动选择收件人，并检查正文是否包含私密信息。")},
                             confirmButton={TextButton(onClick={quickAction="";openPrivateQuickCompose(seed,contactOwner)}){Text("继续写信")}},

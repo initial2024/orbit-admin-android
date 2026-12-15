@@ -26,10 +26,10 @@ class OrbitMailboxActionsTest {
 
     @Test fun adminFolderAndAccountMenusExposeOnlySupportedActions() {
         val actions = mutableListOf<String>()
+        val rules = mutableStateOf(true)
         compose.setContent {
             OrbitMailTheme(OrbitAppearanceMode.DAY) {
                 var spam by remember { mutableStateOf(false) }
-                var rules by remember { mutableStateOf(true) }
                 Surface(Modifier.fillMaxSize().testTag("mail-fixture-screen")) {
                     Column {
                         OrbitSelectedMailboxBar("studio@example.test", "管理员固定邮箱", false, false,
@@ -38,8 +38,8 @@ class OrbitMailboxActionsTest {
                         HorizontalDivider()
                         OrbitAdminFolderBar(
                             spam, 4, 1, if (spam) 0 else 2,
-                            if (rules) {{ spam = it }} else null, { actions.add("blacklist") },
-                            false, { actions.add("refresh") }, if (rules) {{ actions.add("select") }} else null)
+                            if (rules.value) {{ spam = it }} else null, { actions.add("blacklist") },
+                            false, { actions.add("refresh") }, if (rules.value) {{ actions.add("select") }} else null)
                         OrbitSearchToolbar(false, false, "", false, false, true, false, {}, {}, {})
                         if (!spam) {
                             OrbitInboxMailRow("林夏 <xia@studio.example.test>", "周六的集合地点", "19:42", true, false, onOpen = {})
@@ -47,7 +47,6 @@ class OrbitMailboxActionsTest {
                             OrbitInboxMailRow("Studio", "登录验证码", "16:30", true, true, onOpen = {})
                             OrbitInboxMailRow("Library <service@library.example.test>", "阅览室预约成功", "14:55", false, false, onOpen = {})
                         } else OrbitInboxMailRow("Unknown <noise@example.test>", "Fixture spam", "11:15", false, false, onOpen = {})
-                        TextButton(onClick = { spam = false; rules = false }) { Text("仅供测试：撤回规则") }
                     }
                 }
             }
@@ -63,7 +62,9 @@ class OrbitMailboxActionsTest {
         compose.onNodeWithText("垃圾邮件 · 1 ▾").performClick()
         compose.onNodeWithText("黑名单").performClick()
         compose.onNodeWithText("多选").performClick()
-        compose.onNodeWithText("仅供测试：撤回规则").performClick()
+        compose.onNodeWithText("垃圾邮件 · 1 ▾").performClick()
+        compose.onNodeWithText("收件箱 · 4").performClick()
+        compose.runOnIdle { rules.value = false }
         compose.onNodeWithText("收件箱 · 4").assertHasNoClickAction()
         compose.onNodeWithText("垃圾邮件 · 1").assertDoesNotExist()
         compose.onNodeWithText("黑名单").assertDoesNotExist()
