@@ -32,12 +32,18 @@ private val secureAgenda = DialogProperties(usePlatformDefaultWidth = false, sec
 
 @Composable
 internal fun PrivateAgendaDialog(owner: String, store: PrivateSentStore, stillAuthorized: () -> Boolean,
-                                onDismiss: () -> Unit) = key(owner, store) {
+                                onDismiss: () -> Unit) {
+    key(owner, store) { AgendaSession(owner, store, stillAuthorized, onDismiss) }
+}
+
+@Composable
+private fun AgendaSession(owner: String, store: PrivateSentStore, stillAuthorized: () -> Boolean,
+                          onDismiss: () -> Unit) {
     val epoch = remember { store.epoch() }
     fun authorized() = stillAuthorized() && epoch == store.epoch()
     if (!authorized()) {
         LaunchedEffect(Unit) { onDismiss() }
-        return@key
+        return
     }
     var zone by remember { mutableStateOf(ZoneId.systemDefault()) }
     var today by remember { mutableStateOf(LocalDate.now(zone)) }
