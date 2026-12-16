@@ -65,7 +65,12 @@ class NativeMailEmptyStateIntegrityTest {
     @Test fun adminInboxSupportsRefreshAndVerifiedEmptyState() {
         assertTrue(src.contains("adminMessagesLoaded=false"))
         assertTrue(src.contains("response.value?.optJSONArray(\"messages\")!=null"))
-        assertTrue(src.contains("onClick={openNativeAdminMailbox(selected)}"))
+        val mailboxUi = sequenceOf(File("src/main/java/de/kango99w/orbitadmin/OrbitMailboxActions.kt"),
+            File("app/src/main/java/de/kango99w/orbitadmin/OrbitMailboxActions.kt"))
+            .first(File::isFile).readText()
+        assertTrue(src.substringAfter("OrbitAdminFolderBar(").substringBefore("Row(Modifier")
+            .contains("onSync = { openNativeAdminMailbox(selected) }"))
+        assertTrue(mailboxUi.contains("IconButton(enabled = !refreshing, onClick = onSync)"))
         assertTrue(src.contains("adminSearchQuery=\"\""))
         assertTrue(src.contains("搜索过滤了当前邮件"))
         assertTrue(src.contains("selected.messageCount>0"))
