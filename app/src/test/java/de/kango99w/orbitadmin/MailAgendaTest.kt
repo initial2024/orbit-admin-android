@@ -3,6 +3,7 @@ package de.kango99w.orbitadmin
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -10,6 +11,54 @@ import java.time.ZoneId
 import java.util.UUID
 
 class MailAgendaTest {
+    @Test fun ordinaryScopeIsIndependentOfSenderAndCannotReadItsReceipts() {
+        val binding = UUID.randomUUID().toString()
+        assertNull(LocalAgendaScope.ordinary(null))
+        assertNull(LocalAgendaScope.ordinary("admin"))
+        assertNull(LocalAgendaScope.ordinary("-".repeat(36)))
+        val ordinary = requireNotNull(LocalAgendaScope.ordinary(binding))
+        assertEquals(ordinary, LocalAgendaScope.ordinary(binding))
+        assertNotEquals(ordinary, LocalAgendaScope.ordinary(UUID.randomUUID().toString()))
+        assertFalse(PrivateMailDraftStore.validOwner(ordinary.owner))
+        assertNull(LocalAgendaScope.administrator(ordinary.owner, ordinary.owner))
+        assertNull(LocalAgendaScope.administrator(null, "admin"))
+        assertNull(LocalAgendaScope.administrator("a".repeat(33), "a".repeat(32)))
+        val basic = requireNotNull(LocalAgendaScope.administrator("admin", null))
+        assertEquals("admin", basic.owner)
+        assertEquals(basic, LocalAgendaScope.administrator("admin", "other"))
+        for (scope in listOf(ordinary, basic)) {
+            assertFalse(scope.includeReceipts)
+            assertEquals(emptyList<AgendaSlot>(), scope.slots(ZoneId.of("UTC")) { error("must not read mail") })
+        }
+        val entitled = requireNotNull(LocalAgendaScope.administrator("admin", "admin"))
+        assertTrue(entitled.includeReceipts)
+        assertEquals(basic.owner, entitled.owner)
+        assertNull(entitled.slots(ZoneId.of("UTC")) { null })
+    }
+
+    @Test fun agendaIsAStandaloneLocalRouteWithNoMailOrServerDispatch() {
+        val root = listOf(File("src/main"), File("app/src/main")).first { it.isDirectory }
+        fun read(file: String) = File(root, "java/de/kango99w/orbitadmin/$file.kt").readText()
+        val activity = read("MainActivity")
+        val scope = activity.substringAfter("private fun currentAgendaScope()").substringBefore("private fun AdminScreen()")
+        assertTrue(scope.contains("if (!unlocked) return null"))
+        assertTrue(scope.contains("MailWorkspace.ORDINARY -> LocalAgendaScope.ordinary(nativeDeviceClient.currentId())"))
+        assertTrue(scope.contains("privateDraftScope()"))
+        assertTrue(scope.contains("privateMailClient.hasLocalSession()"))
+        val toolbar = activity.substringAfter("// Single non-overlapping toolbar").substringBefore("bottomBar = {")
+        assertTrue(toolbar.contains("LocalAgendaButton(openCalendar)"))
+        assertTrue(activity.contains("LocalAgendaNavigation(privateSentStore, ::currentAgendaScope)"))
+        val store = read("PrivateSentStore")
+        assertTrue(store.contains("context.noBackupFilesDir"))
+        assertTrue(File(root, "AndroidManifest.xml").readText().contains("android:allowBackup=\"false\""))
+        val code = listOf(scope, read("LocalAgendaPage"), read("MailAgenda"), store).joinToString()
+        for (call in listOf("https://", "http://", "java.net.", "okhttp", ".fetch(", ".post(",
+                            "WorkManager", "openSection(", "connectPrivateMail(", "refreshNative",
+                            "ContentResolver", "CalendarContract", "WebView", "Intent(")) {
+            assertFalse("local calendar must not dispatch: $call", code.contains(call))
+        }
+    }
+
     @Test fun leapYearsWeekStartAndEveryDayExactlyOnce() {
         for (year in 2000..2099) for (m in 1..12) {
             val month = YearMonth.of(year, m)

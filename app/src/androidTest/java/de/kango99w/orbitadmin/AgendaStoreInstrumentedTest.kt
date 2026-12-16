@@ -33,6 +33,11 @@ class AgendaStoreInstrumentedTest {
         try {
             assertTrue(store.append(owner, epoch, receipt))
             val original = sent.readBytes()
+            val device = requireNotNull(LocalAgendaScope.ordinary(UUID.randomUUID().toString())).owner
+            assertNull(store.load(device, epoch))
+            assertFalse(store.append(device, epoch, receipt))
+            assertFalse(store.save(device, epoch, emptyList()))
+            assertEquals(emptyList<AgendaMemo>(), store.memos(device, epoch))
             assertTrue(store.replaceMemos(owner, epoch, emptyList(), listOf(item)))
             assertFalse(String(agenda.readBytes(), Charsets.ISO_8859_1).contains(marker))
             assertEquals(listOf(item), PrivateSentStore(context).memos(owner, epoch))

@@ -27,9 +27,14 @@ internal class PrivateSentStore(context:Context) {
         SENT("receipts", ".sent", "orbit-private-sent-v1:"),
         AGENDA("memos", ".agenda", "orbit-private-agenda-v1:")
     }
+    // Ordinary-device keys can address only .agenda files, never .sent records.
+    private fun validOwner(owner: String, record: Record) =
+        PrivateMailDraftStore.validOwner(owner) ||
+            (record == Record.AGENDA && LocalAgendaScope.isOrdinary(owner))
+
     private fun aad(owner:String,record:Record)=(record.prefix+owner).toByteArray(Charsets.UTF_8)
     private fun target(owner:String,record:Record):AtomicFile {
-        require(PrivateMailDraftStore.validOwner(owner))
+        require(validOwner(owner,record))
         val name=MessageDigest.getInstance("SHA-256").digest(aad(owner,record)).joinToString(""){"%02x".format(it.toInt() and 255)}
         return AtomicFile(File(dir,name+record.suffix))
     }
@@ -45,7 +50,7 @@ internal class PrivateSentStore(context:Context) {
     }
     /** null means corrupt/unavailable, not empty. Never overwrite an unreadable receipt history. */
     private fun read(owner:String,epoch:Long,record:Record):JSONArray? {
-        if(epoch!=generation||!PrivateMailDraftStore.validOwner(owner))return null
+        if(epoch!=generation||!validOwner(owner,record))return null
         return try {
             val f=target(owner,record)
             if(!f.baseFile.exists()&&!File(f.baseFile.path+".bak").exists())return JSONArray()
@@ -65,7 +70,7 @@ internal class PrivateSentStore(context:Context) {
         }catch(_:Exception){null}
     }
     private fun write(owner:String,epoch:Long,record:Record,array:JSONArray):Boolean {
-        if(epoch!=generation||!PrivateMailDraftStore.validOwner(owner))return false
+        if(epoch!=generation||!validOwner(owner,record))return false
         return try{
             val bytes=JSONObject().put("v",1).put(record.field,array).toString().toByteArray(Charsets.UTF_8)
             if(bytes.size>maxBytes||(!dir.isDirectory&&!dir.mkdirs()))return false

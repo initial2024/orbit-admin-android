@@ -11,6 +11,34 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 
+/**
+ * A binding is a local device grant, not a mailbox address. The ordinary
+ * namespace can never collide with a private sender username (no colon).
+ * Keep the original administrator owner unchanged for existing encrypted notes.
+ */
+internal data class LocalAgendaScope private constructor(val owner: String, val includeReceipts: Boolean) {
+    companion object {
+        private val ordinaryOwner = Regex("ordinary:[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}")
+        fun isOrdinary(owner: String) = ordinaryOwner.matches(owner)
+
+        fun ordinary(binding: String?): LocalAgendaScope? {
+            if (binding == null) return null
+            val owner = "ordinary:$binding"
+            return if (isOrdinary(owner)) LocalAgendaScope(owner, false) else null
+        }
+
+        fun administrator(verifiedName: String?, privateSender: String?): LocalAgendaScope? {
+            if (verifiedName == null || !PrivateMailDraftStore.validOwner(verifiedName)) return null
+            return LocalAgendaScope(verifiedName, privateSender == verifiedName)
+        }
+    }
+
+    // Don't even open the receipt store for ordinary or unverified senders.
+    fun slots(zone: ZoneId, read: () -> List<PrivateSentReceipt>?): List<AgendaSlot>? =
+        if (includeReceipts && !isOrdinary(owner)) read()?.let { MailAgenda.project(it, zone) }
+        else emptyList()
+}
+
 /** A local date is a floating day, not midnight UTC. No background notifications. */
 internal data class AgendaMemo(val id: String, val date: LocalDate, val text: String) {
     fun valid() = runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false) &&

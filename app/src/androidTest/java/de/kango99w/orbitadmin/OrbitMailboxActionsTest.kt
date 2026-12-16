@@ -179,6 +179,90 @@ class OrbitMailboxActionsTest {
         compose.runOnIdle { assertEquals(2, confirms) }
     }
 
+    @Test fun ordinaryCalendarIsStandaloneLocalAndReopensOnlyForItsOwnDeviceBinding() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = PrivateSentStore(context)
+        val first = requireNotNull(LocalAgendaScope.ordinary(java.util.UUID.randomUUID().toString()))
+        val second = requireNotNull(LocalAgendaScope.ordinary(java.util.UUID.randomUUID().toString()))
+        val principal = mutableStateOf<LocalAgendaScope?>(first)
+        val fileName = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("orbit-private-agenda-v1:" + first.owner).toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val file = File(context.noBackupFilesDir, "orbit-private-sent/$fileName.agenda")
+        val privacy = "本地日历：日程仅保存在此设备，不上传服务器"
+        fun open() {
+            compose.onNodeWithTag("local-calendar-nav").assertIsDisplayed().performClick()
+            compose.waitUntil(10_000L) { compose.onAllNodesWithText(privacy).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(privacy).assertIsDisplayed()
+            compose.onNodeWithTag("local-calendar-nav").assertDoesNotExist()
+            compose.onNodeWithText("私人发信", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("定时记录", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("发信回执", substring = true).assertDoesNotExist()
+        }
+        fun save(note: String) {
+            compose.onNodeWithTag("agenda-input").performTextReplacement(note)
+            compose.onNodeWithText("保存").performClick()
+            compose.waitUntil(10_000L) { compose.onAllNodesWithTag("agenda-input").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithText(note).performScrollTo().assertIsDisplayed()
+        }
+        compose.setContent {
+            OrbitMailTheme(OrbitAppearanceMode.DAY) {
+                Surface(Modifier.fillMaxSize().testTag("mail-fixture-screen")) {
+                    LocalAgendaNavigation(store, { principal.value }) { open ->
+                        Row { Text("普通邮箱"); LocalAgendaButton(open) }
+                    }
+                }
+            }
+        }
+        try {
+            open()
+            compose.onNodeWithText("记一件事").performScrollTo().performClick()
+            save("reading")
+            compose.onNodeWithText("编辑").performScrollTo().performClick()
+            save("读书会")
+            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithText("普通邮箱").assertIsDisplayed()
+            assertEquals("读书会", PrivateSentStore(context).memos(first.owner, 0L)?.single()?.text)
+            assertTrue(!String(file.readBytes(), Charsets.ISO_8859_1)
+                .contains(String("读书会".toByteArray(), Charsets.ISO_8859_1)))
+            open()
+            compose.onNodeWithText("读书会").assertExists()
+            capture("calendar")
+            compose.runOnIdle { principal.value = second }
+            compose.waitUntil(10_000L) { compose.onAllNodesWithTag("local-calendar-nav").fetchSemanticsNodes().isNotEmpty() }
+            open()
+            compose.onNodeWithText("读书会").assertDoesNotExist()
+            compose.onNodeWithText("当天没有本机记事").assertExists()
+            compose.onNodeWithText("返回").performClick()
+            compose.runOnIdle { principal.value = first }
+            open()
+            compose.onNodeWithText("删除").performScrollTo().performClick()
+            compose.onNodeWithText("确认删除").performClick()
+            compose.waitUntil(10_000L) { compose.onAllNodesWithText("确认删除").fetchSemanticsNodes().isEmpty() }
+            assertEquals(emptyList<AgendaMemo>(), PrivateSentStore(context).memos(first.owner, 0L))
+            compose.onNodeWithText("返回").performClick()
+            compose.runOnIdle { principal.value = null }
+            compose.onNodeWithTag("local-calendar-nav").performClick()
+            compose.onNodeWithText("知道了").assertIsDisplayed().performClick()
+            compose.onNodeWithText("记一件事").assertDoesNotExist()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun ordinaryCalendarNeverRendersAnInjectedPrivateSlotOrItsDayMarker() {
+        val today = java.time.LocalDate.of(2026, 12, 16)
+        compose.setContent {
+            OrbitMailTheme(OrbitAppearanceMode.DAY) {
+                AgendaScreen(today, java.time.ZoneId.of("UTC"), listOf(AgendaSlot(today, "12:00", "hidden")),
+                    emptyList(), {}, showReceipts = true, deviceBound = true) { _, _ -> false }
+            }
+        }
+        compose.onNodeWithContentDescription("2026-12-16，今天，0 项").assertIsSelected()
+        compose.onNodeWithText("hidden").assertDoesNotExist()
+        compose.onNodeWithText("定时发信回执", substring = true).assertDoesNotExist()
+    }
+
     @Test fun agendaShowsScopedScheduleAndSupportsDayMemoEditing() {
         val today = java.time.LocalDate.of(2026, 12, 16)
         val zone = java.time.ZoneId.of("Asia/Shanghai")
@@ -187,7 +271,7 @@ class OrbitMailboxActionsTest {
         compose.setContent {
             OrbitMailTheme(OrbitAppearanceMode.DAY) {
                 Surface(Modifier.fillMaxSize().testTag("mail-fixture-screen")) {
-                    AgendaScreen(today, zone, slots, memos.value, {}) { before, after ->
+                    AgendaScreen(today, zone, slots, memos.value, {}, showReceipts = true) { before, after ->
                         assertEquals(memos.value, before)
                         memos.value = after
                         true
@@ -232,7 +316,7 @@ class OrbitMailboxActionsTest {
             OrbitMailTheme(mode.value) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
                     Surface(Modifier.width(280.dp).fillMaxHeight().testTag("mail-fixture-screen")) {
-                        AgendaScreen(today, java.time.ZoneId.of("UTC"), null, null, {}) { _, _ -> error("must not save") }
+                        AgendaScreen(today, java.time.ZoneId.of("UTC"), null, null, {}, showReceipts = true) { _, _ -> error("must not save") }
                     }
                 }
             }
@@ -258,7 +342,7 @@ class OrbitMailboxActionsTest {
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         assertTrue(file.length() > 3000)
         if (InstrumentationRegistry.getArguments().getString("orbitSyntheticScreens") == "true") {
-            check(name in setOf("inbox", "reader", "compose", "agenda"))
+            check(name in setOf("inbox", "reader", "compose", "agenda", "calendar"))
             check(context.packageName == "de.kango99w.orbitadmin")
             // The local tmp copy outlives Gradle's debug package uninstall.
             // Known filenames only, and the source file was generated from these fixtures above.

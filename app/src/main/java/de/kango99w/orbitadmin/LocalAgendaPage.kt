@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.Dispatchers
@@ -28,17 +28,47 @@ import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
 
-private val secureAgenda = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)
+internal const val AGENDA_PRIVACY = "本地日历：日程仅保存在此设备，不上传服务器"
 
 @Composable
-internal fun PrivateAgendaDialog(owner: String, store: PrivateSentStore, stillAuthorized: () -> Boolean,
-                                onDismiss: () -> Unit) {
-    key(owner, store) { AgendaSession(owner, store, stillAuthorized, onDismiss) }
+internal fun LocalAgendaButton(open: () -> Unit) {
+    TextButton(onClick = open, modifier = Modifier.testTag("local-calendar-nav")) { Text("日历") }
+}
+
+/**
+ * Root-level navigation inside the unlocked, FLAG_SECURE mail surface.
+ * Not a compose dialog; neither workspace needs to enter private mail.
+ * Do not retain the destination or editor across locks or identity changes.
+ */
+@Composable
+internal fun LocalAgendaNavigation(store: PrivateSentStore, currentScope: () -> LocalAgendaScope?,
+                                   workspace: @Composable (open: () -> Unit) -> Unit) {
+    var selected by remember { mutableStateOf<LocalAgendaScope?>(null) }
+    var unavailable by remember { mutableStateOf(false) }
+    val page = selected
+    if (page == null) {
+        workspace {
+            val access = currentScope()
+            if (access == null) unavailable = true else selected = access
+        }
+        if (unavailable) AlertDialog(
+            onDismissRequest = { unavailable = false },
+            title = { Text("本地日历") },
+            text = { Text("请先在当前邮箱完成账号登录或设备绑定。日程仅保存在此设备，不上传服务器。") },
+            confirmButton = { TextButton(onClick = { unavailable = false }) { Text("知道了") } }
+        )
+    } else {
+        BackHandler { selected = null }
+        key(page, store) {
+            AgendaSession(page, store, { currentScope() == page }, { selected = null })
+        }
+    }
 }
 
 @Composable
-private fun AgendaSession(owner: String, store: PrivateSentStore, stillAuthorized: () -> Boolean,
+private fun AgendaSession(page: LocalAgendaScope, store: PrivateSentStore, stillAuthorized: () -> Boolean,
                           onDismiss: () -> Unit) {
+    val owner = page.owner
     val epoch = remember { store.epoch() }
     fun authorized() = stillAuthorized() && epoch == store.epoch()
     if (!authorized()) {
@@ -61,7 +91,7 @@ private fun AgendaSession(owner: String, store: PrivateSentStore, stillAuthorize
     LaunchedEffect(zone) {
         loading = true
         val result = withContext(Dispatchers.IO) {
-            store.load(owner, epoch)?.let { MailAgenda.project(it, zone) } to store.memos(owner, epoch)
+            page.slots(zone) { store.load(owner, epoch) } to store.memos(owner, epoch)
         }
         if (authorized()) {
             slots = result.first
@@ -69,18 +99,17 @@ private fun AgendaSession(owner: String, store: PrivateSentStore, stillAuthorize
             loading = false
         } else onDismiss()
     }
-    Dialog(onDismissRequest = onDismiss, properties = secureAgenda) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else AgendaScreen(today, zone, slots, memos, onDismiss) { before, after ->
-                if (!authorized()) false
-                else {
-                    val ok = withContext(Dispatchers.IO) { store.replaceMemos(owner, epoch, before, after) }
-                    if (ok && authorized()) {
-                        memos = after
-                        true
-                    } else false
-                }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        else AgendaScreen(today, zone, slots, memos, onDismiss, page.includeReceipts,
+            LocalAgendaScope.isOrdinary(owner)) { before, after ->
+            if (!authorized()) false
+            else {
+                val ok = withContext(Dispatchers.IO) { store.replaceMemos(owner, epoch, before, after) }
+                if (ok && authorized()) {
+                    memos = after
+                    true
+                } else false
             }
         }
     }
@@ -90,24 +119,28 @@ private data class MemoEdit(val memo: AgendaMemo, val deleting: Boolean = false)
 
 @Composable
 internal fun AgendaScreen(today: LocalDate, zone: ZoneId, slots: List<AgendaSlot>?, memos: List<AgendaMemo>?,
-                          onDismiss: () -> Unit,
+                          onDismiss: () -> Unit, showReceipts: Boolean = false, deviceBound: Boolean = false,
                           persist: suspend (List<AgendaMemo>, List<AgendaMemo>) -> Boolean) {
     var date by remember { mutableStateOf(today) }
     var first by remember { mutableStateOf(DayOfWeek.MONDAY) }
     var edit by remember { mutableStateOf<MemoEdit?>(null) }
     val month = YearMonth.from(date)
     val colors = MaterialTheme.colorScheme
-    val counts = remember(memos, slots) {
-        (memos.orEmpty().map { it.date } + slots.orEmpty().map { it.day }).groupingBy { it }.eachCount()
+    val canShowReceipts = showReceipts && !deviceBound
+    val visibleSlots = if (canShowReceipts) slots else emptyList()
+    val counts = remember(memos, visibleSlots) {
+        (memos.orEmpty().map { it.date } + visibleSlots.orEmpty().map { it.day }).groupingBy { it }.eachCount()
     }
     val local = memos.orEmpty().filter { it.date == date }
-    val scheduled = slots.orEmpty().filter { it.day == date }
+    val scheduled = visibleSlots.orEmpty().filter { it.day == date }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("日历", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = { date = today }) { Text("今天") }
             TextButton(onClick = onDismiss) { Text("返回") }
         }
+        Text(AGENDA_PRIVACY, color = colors.primary, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         HorizontalDivider()
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,9 +170,10 @@ internal fun AgendaScreen(today: LocalDate, zone: ZoneId, slots: List<AgendaSlot
             }
             if (memos == null) Text("本机记事无法读取，已禁止写入。", color = colors.error)
             else if (memos.size >= AgendaMemo.LIMIT) Text("本机记事已满，请先删除不再需要的事项。", color = colors.error)
-            if (slots == null) Text("发信回执无法读取，未列出定时记录。", color = colors.error)
-            if (slots != null && memos != null && local.isEmpty() && scheduled.isEmpty())
-                Text("当天没有本机记事或定时记录", color = colors.onSurfaceVariant)
+            if (visibleSlots == null) Text("发信回执无法读取，未列出定时记录。", color = colors.error)
+            if (visibleSlots != null && memos != null && local.isEmpty() && scheduled.isEmpty())
+                Text(if (canShowReceipts) "当天没有本机记事或定时记录" else "当天没有本机记事",
+                    color = colors.onSurfaceVariant)
             local.forEach { memo ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp)) {
@@ -160,9 +194,10 @@ internal fun AgendaScreen(today: LocalDate, zone: ZoneId, slots: List<AgendaSlot
                     }
                 }
             }
-            Text("记事仅存于本机当前身份，不同步、不发通知。清除本机网站数据时会一并删除。",
+            Text("日程按当前身份在本机加密保存，不发通知。清除本机网站数据时会一并删除。" +
+                (if (deviceBound) "更换设备绑定后无法读取原日程。" else ""),
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            Text("按本机时区 ${zone.id} 显示最近 100 条外部发信回执中的定时记录，排除已确认取消的记录。不代表已送达。",
+            if (canShowReceipts) Text("按本机时区 ${zone.id} 显示最近 100 条外部发信回执中的定时记录，排除已确认取消的记录。不代表已送达。",
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }

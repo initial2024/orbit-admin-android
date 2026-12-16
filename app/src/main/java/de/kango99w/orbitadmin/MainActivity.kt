@@ -885,6 +885,7 @@ class MainActivity : FragmentActivity() {
     private var adminMessageLoading by mutableStateOf(false)
     private var adminAuthenticated by mutableStateOf(false)
     private var adminUsername by mutableStateOf("")
+    private var exactAgendaAdmin by mutableStateOf(false)
     private var adminSignInUsername by mutableStateOf("")
     private var adminSignInPassword by mutableStateOf("")
     private var adminTrustThisDevice by mutableStateOf(false)
@@ -4474,7 +4475,7 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun NativePrivateMailContent() {
+    private fun NativePrivateMailContent(openCalendar: () -> Unit) {
         val contactOwner = privateDraftScope()
         val recipientValid = NativePrivateMailClient.validEmailList(privateMailTo, true)
         val copyValid = NativePrivateMailClient.validEmailList(privateMailCc) && NativePrivateMailClient.validEmailList(privateMailBcc)
@@ -4538,17 +4539,14 @@ class MainActivity : FragmentActivity() {
                 var showContacts by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
                 var contactTarget by androidx.compose.runtime.remember(contactOwner) { mutableStateOf("to") }
                 var showSent by androidx.compose.runtime.remember(contactOwner) { mutableStateOf(false) }
-                var showAgenda by remember(contactOwner) { mutableStateOf(false) }
                 if(contactOwner!=null) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         val inset = androidx.compose.foundation.layout.PaddingValues(horizontal=4.dp)
                         OutlinedButton(enabled=!privateMailBusy,onClick={showSent=true},contentPadding=inset,modifier=Modifier.weight(1f)){Text("发信回执")}
                         OutlinedButton(enabled=!privateMailBusy,onClick={draftExpanded=true},contentPadding=inset,modifier=Modifier.weight(1f)){Text("本机草稿")}
-                        OutlinedButton(enabled=!privateMailBusy,onClick={showAgenda=true},contentPadding=inset,modifier=Modifier.weight(.75f)){Text("日历")}
+                        // An optional shortcut to the same top-level destination.
+                        OutlinedButton(enabled=!privateMailBusy,onClick=openCalendar,contentPadding=inset,modifier=Modifier.weight(.75f)){Text("日历")}
                     }
-                    if(showAgenda) PrivateAgendaDialog(contactOwner,privateSentStore,
-                        stillAuthorized={privateDraftScope()==contactOwner && activeSection==MailSection.PRIVATE && !privateMailBusy},
-                        onDismiss={showAgenda=false})
                     if(showSent)PrivateSentDialog(contactOwner,privateSentStore,
                         stillAuthorized={privateDraftScope()==contactOwner&&activeSection==MailSection.PRIVATE},onDismiss={showSent=false},
                         onCancel={id->showSent=false;if(privateDraftScope()==contactOwner)cancelPrivateScheduledById(id)})
@@ -4779,6 +4777,8 @@ class MainActivity : FragmentActivity() {
                     adminTotpRequired=false
                     adminUsername=status.value?.optString("username")
                         .orEmpty().take(32)
+                    // Never use a truncated or coerced display string as a local storage principal.
+                    exactAgendaAdmin = status.value?.opt("username") == adminUsername
                     workspacePrefs.edit().putString("last_workspace","admin").apply()
                     adminError=""
                 } else {
@@ -8232,8 +8232,29 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    // Read existing local authentication only. Opening the calendar never
+    // selects a mail tab, starts a login, refreshes mail or requests a handoff.
+    private fun currentAgendaScope(): LocalAgendaScope? {
+        if (!unlocked) return null
+        return when (workspace) {
+            MailWorkspace.ORDINARY -> LocalAgendaScope.ordinary(nativeDeviceClient.currentId())
+            MailWorkspace.ADMIN -> {
+                if (!adminAuthenticated || !exactAgendaAdmin || adminSessionUnknown) return null
+                val sender = privateDraftScope()?.takeIf { !privateMailBusy && privateMailClient.hasLocalSession() }
+                LocalAgendaScope.administrator(adminUsername, sender)
+            }
+        }
+    }
+
     @Composable
     private fun AdminScreen() {
+        LocalAgendaNavigation(privateSentStore, ::currentAgendaScope) { openCalendar ->
+            MailWorkspaceScreen(openCalendar)
+        }
+    }
+
+    @Composable
+    private fun MailWorkspaceScreen(openCalendar: () -> Unit) {
         val composeFocus=workspace==MailWorkspace.ADMIN && activeSection==MailSection.PRIVATE &&
             showNativeToolsPanel && privateMailReady
         BackHandler {
@@ -8420,6 +8441,7 @@ class MainActivity : FragmentActivity() {
                                 DropdownMenuItem(text={Text("返回应用入口")},onClick={workspaceSwitcherExpanded=false;updateResumeOrbitPreference(false);lock()})
                             }
                         }
+                        LocalAgendaButton(openCalendar)
                         if(workspace==MailWorkspace.ADMIN) IconButton(onClick={openSection(MailSection.SETTINGS)}) {
                             Icon(painterResource(R.drawable.ic_settings),contentDescription="应用设置")
                         }
@@ -8530,7 +8552,7 @@ class MainActivity : FragmentActivity() {
                     }
                     if (activeSection == MailSection.PRIVATE && showNativeToolsPanel) {
                         Surface(modifier = Modifier.fillMaxSize()) {
-                            NativePrivateMailContent()
+                            NativePrivateMailContent(openCalendar)
                         }
                     }
                     if (activeSection == MailSection.DECOR && showNativeToolsPanel) {
