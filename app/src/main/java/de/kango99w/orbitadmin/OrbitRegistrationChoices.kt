@@ -12,7 +12,7 @@ internal object OrbitRegistrationChoices {
             val id = row.optString("id").takeIf(AdminNativeModels::validId) ?: return@mapNotNull null
             fun clean(key: String) = if (row.isNull(key)) "" else row.optString(key)
                 .filterNot { it.isISOControl() }.trim().take(120)
-            OrbitRegistrationChoice(id, clean("service").ifBlank { "未命名平台" }, clean("source"))
+            OrbitRegistrationChoice(id, clean("service").ifBlank { "未命名平台" }, clean("mailbox_source"))
         }.distinctBy { it.id }
 
     fun search(options: List<OrbitRegistrationChoice>, query: String): List<OrbitRegistrationChoice> {
