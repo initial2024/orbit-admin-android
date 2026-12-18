@@ -23,6 +23,7 @@ fun NativeAdminGlyphGallery(
     onEquip: (String) -> Unit, onBuy: (NativeGlyphItem) -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
+    var progressExpanded by remember { mutableStateOf(false) }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
@@ -79,6 +80,10 @@ fun NativeAdminGlyphGallery(
                         listOf("图鉴", "已拥有", "兑换").forEachIndexed { index, label ->
                             FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) })
                         }
+                    }
+                    if (state.activity.isNotEmpty()) {
+                        OrbitSectionHeader("成就与保底", progressExpanded, { progressExpanded = !progressExpanded })
+                        if (progressExpanded) state.activity.forEach { Text(it, style = type.bodySmall) }
                     }
                     if (shown.isEmpty()) Text(when (tab) {
                         1 -> "尚无已拥有的字符"
