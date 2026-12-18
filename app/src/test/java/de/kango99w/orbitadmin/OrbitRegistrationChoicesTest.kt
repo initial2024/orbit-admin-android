@@ -1,1 +1,19 @@
-cGFja2FnZSBkZS5rYW5nbzk5dy5vcmJpdGFkbWluCgppbXBvcnQgb3JnLmpzb24uSlNPTkFycmF5CmltcG9ydCBvcmcuanNvbi5KU09OT2JqZWN0CmltcG9ydCBvcmcuanVuaXQuQXNzZXJ0LmFzc2VydEVxdWFscwppbXBvcnQgb3JnLmp1bml0LlRlc3QKCmNsYXNzIE9yYml0UmVnaXN0cmF0aW9uQ2hvaWNlc1Rlc3QgewogICAgQFRlc3QgZnVuIHNlYXJjaGVzU2VydmVyU2NvcGVkUmVjb3Jkc0JleW9uZFRoZVByZXZpb3VzVHdlbnR5KCkgewogICAgICAgIHZhbCByb3dzID0gSlNPTkFycmF5KCkKICAgICAgICBmb3IgKGkgaW4gMC4uMjIpIHJvd3MucHV0KEpTT05PYmplY3QoKS5wdXQoImlkIiwiZml4dHVyZS0kaSIpLnB1dCgic2VydmljZSIsIlNlcnZpY2UgJGkiKS5wdXQoInNvdXJjZSIsaWYoaT09MjIpIkdpdEh1YiIgZWxzZSAiIikpCiAgICAgICAgcm93cy5wdXQoSlNPTk9iamVjdCgpLnB1dCgiaWQiLCIvYmFkIikucHV0KCJzZXJ2aWNlIiwiR2l0SHViIikpCiAgICAgICAgcm93cy5wdXQoSlNPTk9iamVjdCgpLnB1dCgiaWQiLCJmaXh0dXJlLTIyIikucHV0KCJzZXJ2aWNlIiwiZHVwbGljYXRlIikpCiAgICAgICAgdmFsIG9wdGlvbnMgPSBPcmJpdFJlZ2lzdHJhdGlvbkNob2ljZXMucmVhZChyb3dzKQogICAgICAgIGFzc2VydEVxdWFscygyMyxvcHRpb25zLnNpemUpCiAgICAgICAgYXNzZXJ0RXF1YWxzKGxpc3RPZigiZml4dHVyZS0yMiIpLE9yYml0UmVnaXN0cmF0aW9uQ2hvaWNlcy5zZWFyY2gob3B0aW9ucywiIGdpdGh1YiAiKS5tYXAgeyBpdC5pZCB9KQogICAgICAgIGFzc2VydEVxdWFscygiU2VydmljZSAyMiIsIE9yYml0UmVnaXN0cmF0aW9uQ2hvaWNlcy5zZWFyY2gob3B0aW9ucywiU2VydmljZSAyMiIpLnNpbmdsZSgpLnNlcnZpY2UpCiAgICB9Cn0K
+package de.kango99w.orbitadmin
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class OrbitRegistrationChoicesTest {
+    @Test fun searchesServerScopedRecordsBeyondThePreviousTwenty() {
+        val rows = JSONArray()
+        for (i in 0..22) rows.put(JSONObject().put("id","fixture-$i").put("service","Service $i").put("source",if(i==22)"GitHub" else ""))
+        rows.put(JSONObject().put("id","/bad").put("service","GitHub"))
+        rows.put(JSONObject().put("id","fixture-22").put("service","duplicate"))
+        val options = OrbitRegistrationChoices.read(rows)
+        assertEquals(23,options.size)
+        assertEquals(listOf("fixture-22"),OrbitRegistrationChoices.search(options," github ").map { it.id })
+        assertEquals("Service 22", OrbitRegistrationChoices.search(options,"Service 22").single().service)
+    }
+}
