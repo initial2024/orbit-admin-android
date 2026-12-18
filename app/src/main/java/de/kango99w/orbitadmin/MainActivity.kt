@@ -7667,23 +7667,8 @@ class MainActivity : FragmentActivity() {
                             confirmButton={TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=false;deleteNativeAdminMessage(selected,detail)}){Text("确认删除")}},
                             dismissButton={TextButton(onClick={confirmDeleteMessage=false}){Text("取消")}})
                         var detailActions by remember(selected.id,detail.id){mutableStateOf(false)}
-                        OrbitSectionHeader("更多邮件操作",detailActions,{detailActions=!detailActions},subtitle="分类、垃圾邮件、黑名单、联系人")
-                        detail.intent?.let { Text("自动识别："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
+                        OrbitSectionHeader("更多邮件操作",detailActions,{detailActions=!detailActions},subtitle="垃圾邮件、黑名单、联系人")
                         if(detailActions){
-                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
-                        if(selected.privateMailbox) {
-                            var categoryMenu by remember(detail.id){mutableStateOf(false)}
-                            var categoryNotice by remember(detail.id){mutableStateOf("")}
-                            Box {
-                                TextButton(enabled=!adminBusy,onClick={categoryMenu=true}){Text("调整邮件分类 ▾")}
-                                DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
-                                    (listOf("" to "恢复自动分类")+AdminNativeModels.categories.toList()).forEach{(key,label)->
-                                        DropdownMenuItem(text={Text(label)},onClick={categoryMenu=false;changeAdminMailCategory(selected,detail,key){categoryNotice=it}})
-                                    }
-                                }
-                            }
-                            if(categoryNotice.isNotBlank())Text(categoryNotice,style=MaterialTheme.typography.labelSmall)
-                        }
                         val senderContact=PrivateContactPolicy.fromSender(detail.sender)
                         val rules=triage
                         if(rules!=null&&stillTriageOwner()){
@@ -7740,7 +7725,27 @@ class MainActivity : FragmentActivity() {
                             possibleCode=codeCandidate?.value.orEmpty()
                         )
                         NativeAdminMailQrPanel(selected,detail)
+                        var organiseExpanded by remember(selected.id,detail.id){mutableStateOf(false)}
+                        OrbitSectionHeader("邮件归纳",organiseExpanded,{organiseExpanded=!organiseExpanded},
+                            subtitle=detail.intent?.platform?.takeIf { it.isNotBlank() })
+                        if(organiseExpanded){
+                        detail.intent?.let { Text("自动识别："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
+                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
+                        if(selected.privateMailbox) {
+                            var categoryMenu by remember(detail.id){mutableStateOf(false)}
+                            var categoryNotice by remember(detail.id){mutableStateOf("")}
+                            Box {
+                                TextButton(enabled=!adminBusy,onClick={categoryMenu=true}){Text("选择邮件分类 ▾")}
+                                DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
+                                    (listOf("" to "恢复自动分类")+AdminNativeModels.categories.toList()).forEach{(key,label)->
+                                        DropdownMenuItem(text={Text(label)},onClick={categoryMenu=false;changeAdminMailCategory(selected,detail,key){categoryNotice=it}})
+                                    }
+                                }
+                            }
+                            if(categoryNotice.isNotBlank())Text(categoryNotice,style=MaterialTheme.typography.labelSmall)
+                        }
                         NativePrivateMailRegistration(selected,detail)
+                        }
                     }
                 } else if (adminSelectedMessageId != null) {
                     Column(modifier=Modifier.padding(20.dp)) {
@@ -7758,6 +7763,7 @@ class MainActivity : FragmentActivity() {
                     val query=adminSearchQuery.trim()
                     var adminSearchExpanded by remember(selected.id,selected.privateMailbox) { mutableStateOf(false) }
                     var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
+                    var compactAdminInbox by remember(selected.id) { mutableStateOf(true) }
                     var platform by remember(selected.id) { mutableStateOf("") }
                     val platforms=remember(adminMessages) { adminMessages.mapNotNull { it.intent?.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
                     val folderMail = remember(adminMessages, triage, spamFolder, selected.id) {
@@ -7813,6 +7819,14 @@ class MainActivity : FragmentActivity() {
                             }
                             if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
                             FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("未读")})
+                            var listOptions by remember(selected.id) { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick={listOptions=true}){Text("显示")}
+                                DropdownMenu(expanded=listOptions,onDismissRequest={listOptions=false}){
+                                    DropdownMenuItem(text={Text(if(compactAdminInbox)"舒展列表" else "紧凑列表")},
+                                        onClick={listOptions=false;compactAdminInbox=!compactAdminInbox})
+                                }
+                            }
                             if (platforms.isNotEmpty()) TextButton(onClick={sourceFiltersExpanded=!sourceFiltersExpanded}){
                                 Text(if(sourceFiltersExpanded)"收起来源" else "来源 · "+platform.ifBlank{"全部"})
                             }
@@ -7869,7 +7883,7 @@ class MainActivity : FragmentActivity() {
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
                                 historical=!adminMessagesLoaded,
                                 enabled=canSelect,
-                                selected=item.id in currentPicked,selectionMode=selectionActive,
+                                selected=item.id in currentPicked,selectionMode=selectionActive,compact=compactAdminInbox,
                                 onLongPress={selecting=true;picked=currentPicked+item.id},
                                 onOpen={if(!selectionActive)openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
                                 sourceLabel=item.intent?.label().orEmpty(),
