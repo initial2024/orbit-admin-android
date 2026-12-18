@@ -1,1 +1,24 @@
-cGFja2FnZSBkZS5rYW5nbzk5dy5vcmJpdGFkbWluCgppbXBvcnQgb3JnLmpzb24uSlNPTkFycmF5CgppbnRlcm5hbCBkYXRhIGNsYXNzIE9yYml0UmVnaXN0cmF0aW9uQ2hvaWNlKHZhbCBpZDogU3RyaW5nLCB2YWwgc2VydmljZTogU3RyaW5nLCB2YWwgc291cmNlOiBTdHJpbmcpCgovKiogRGVjb2RlIGV4aXN0aW5nIHNlcnZlci1zY29wZWQgY2hvaWNlcyBvbmx5LiBOZXZlciBpbnZlbnQgYSBzb3VyY2UsIHN1YmplY3QsIG9yIGFjY291bnQuICovCmludGVybmFsIG9iamVjdCBPcmJpdFJlZ2lzdHJhdGlvbkNob2ljZXMgewogICAgZnVuIHJlYWQocm93czogSlNPTkFycmF5Pyk6IExpc3Q8T3JiaXRSZWdpc3RyYXRpb25DaG9pY2U+ID0KICAgICAgICAoMCB1bnRpbCBtaW5PZihyb3dzPy5sZW5ndGgoKSA/OiAwLCAxMDApKS5tYXBOb3ROdWxsIHsgaSAtPgogICAgICAgICAgICB2YWwgcm93ID0gcm93cz8ub3B0SlNPTk9iamVjdChpKSA/OiByZXR1cm5AbWFwTm90TnVsbCBudWxsCiAgICAgICAgICAgIHZhbCBpZCA9IHJvdy5vcHRTdHJpbmcoImlkIikudGFrZUlmKEFkbWluTmF0aXZlTW9kZWxzOjp2YWxpZElkKSA/OiByZXR1cm5AbWFwTm90TnVsbCBudWxsCiAgICAgICAgICAgIGZ1biBjbGVhbihrZXk6IFN0cmluZykgPSBpZiAocm93LmlzTnVsbChrZXkpKSAiIiBlbHNlIHJvdy5vcHRTdHJpbmcoa2V5KQogICAgICAgICAgICAgICAgLmZpbHRlck5vdCB7IGl0LmlzSVNPQ29udHJvbCgpIH0udHJpbSgpLnRha2UoMTIwKQogICAgICAgICAgICBPcmJpdFJlZ2lzdHJhdGlvbkNob2ljZShpZCwgY2xlYW4oInNlcnZpY2UiKS5pZkJsYW5rIHsgIuacquWRveWQjeW5s+WPsCIgfSwgY2xlYW4oInNvdXJjZSIpKQogICAgICAgIH0uZGlzdGluY3RCeSB7IGl0LmlkIH0KCiAgICBmdW4gc2VhcmNoKG9wdGlvbnM6IExpc3Q8T3JiaXRSZWdpc3RyYXRpb25DaG9pY2U+LCBxdWVyeTogU3RyaW5nKTogTGlzdDxPcmJpdFJlZ2lzdHJhdGlvbkNob2ljZT4gewogICAgICAgIHZhbCB0ZXJtID0gcXVlcnkudHJpbSgpCiAgICAgICAgcmV0dXJuIGlmICh0ZXJtLmlzRW1wdHkoKSkgb3B0aW9ucyBlbHNlIG9wdGlvbnMuZmlsdGVyIHsKICAgICAgICAgICAgaXQuc2VydmljZS5jb250YWlucyh0ZXJtLCBpZ25vcmVDYXNlID0gdHJ1ZSkgfHwgaXQuc291cmNlLmNvbnRhaW5zKHRlcm0sIGlnbm9yZUNhc2UgPSB0cnVlKQogICAgICAgIH0KICAgIH0KfQo=
+package de.kango99w.orbitadmin
+
+import org.json.JSONArray
+
+internal data class OrbitRegistrationChoice(val id: String, val service: String, val source: String)
+
+/** Decode existing server-scoped choices only. Never invent a source, subject, or account. */
+internal object OrbitRegistrationChoices {
+    fun read(rows: JSONArray?): List<OrbitRegistrationChoice> =
+        (0 until minOf(rows?.length() ?: 0, 100)).mapNotNull { i ->
+            val row = rows?.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.optString("id").takeIf(AdminNativeModels::validId) ?: return@mapNotNull null
+            fun clean(key: String) = if (row.isNull(key)) "" else row.optString(key)
+                .filterNot { it.isISOControl() }.trim().take(120)
+            OrbitRegistrationChoice(id, clean("service").ifBlank { "未命名平台" }, clean("source"))
+        }.distinctBy { it.id }
+
+    fun search(options: List<OrbitRegistrationChoice>, query: String): List<OrbitRegistrationChoice> {
+        val term = query.trim()
+        return if (term.isEmpty()) options else options.filter {
+            it.service.contains(term, ignoreCase = true) || it.source.contains(term, ignoreCase = true)
+        }
+    }
+}
