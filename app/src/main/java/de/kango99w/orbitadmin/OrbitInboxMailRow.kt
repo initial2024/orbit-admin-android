@@ -1,1 +1,135 @@
-cGFja2FnZSBkZS5rYW5nbzk5dy5vcmJpdGFkbWluCgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLkV4cGVyaW1lbnRhbEZvdW5kYXRpb25BcGkKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5iYWNrZ3JvdW5kCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLmZvdW5kYXRpb24uY29tYmluZWRDbGlja2FibGUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXlvdXQuKgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLnNoYXBlLkNpcmNsZVNoYXBlCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLmZvdW5kYXRpb24uc2hhcGUuUm91bmRlZENvcm5lclNoYXBlCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLm1hdGVyaWFsMy4qCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnJ1bnRpbWUuQ29tcG9zYWJsZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5ydW50aW1lLnJlbWVtYmVyCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLkFsaWdubWVudAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5Nb2RpZmllcgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5wbGF0Zm9ybS5Mb2NhbERlbnNpdHkKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkuc2VtYW50aWNzLioKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkuc3RhdGUuVG9nZ2xlYWJsZVN0YXRlCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnRleHQuZm9udC5Gb250V2VpZ2h0CmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnRleHQuc3R5bGUuVGV4dE92ZXJmbG93CmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnVuaXQuZHAKCi8qKiBMb2NhbCBvbmx5LiBEZWNvcmF0aXZlIGluaXRpYWxzIG11c3Qgbm90IGJlIGFubm91bmNlZCBiZWZvcmUgdGhlIHJlYWwgc2VuZGVyLiAqLwpAQ29tcG9zYWJsZQppbnRlcm5hbCBmdW4gT3JiaXRMZXR0ZXJBdmF0YXIobGFiZWw6IFN0cmluZywgc2l6ZURwOiBJbnQgPSA0MCkgewogICAgdmFsIGNsZWFuID0gbGFiZWwudHJpbSgpLnRyaW1TdGFydCgnIicpCiAgICB2YWwgaW5pdGlhbCA9IGlmIChjbGVhbi5pc0JsYW5rKCkpICLinIkiIGVsc2UgY2xlYW4uc3Vic3RyaW5nKDAsIGNsZWFuLm9mZnNldEJ5Q29kZVBvaW50cygwLCAxKSkudXBwZXJjYXNlKCkKICAgIHZhbCBjb2xvcnMgPSBNYXRlcmlhbFRoZW1lLmNvbG9yU2NoZW1lCiAgICB2YWwgcGFpciA9IHdoZW4gKChjbGVhbi5oYXNoQ29kZSgpIGFuZCBJbnQuTUFYX1ZBTFVFKSAlIDMpIHsKICAgICAgICAwIC0+IGNvbG9ycy5wcmltYXJ5Q29udGFpbmVyIHRvIGNvbG9ycy5vblByaW1hcnlDb250YWluZXIKICAgICAgICAxIC0+IGNvbG9ycy5zZWNvbmRhcnlDb250YWluZXIgdG8gY29sb3JzLm9uU2Vjb25kYXJ5Q29udGFpbmVyCiAgICAgICAgZWxzZSAtPiBjb2xvcnMudGVydGlhcnlDb250YWluZXIgdG8gY29sb3JzLm9uVGVydGlhcnlDb250YWluZXIKICAgIH0KICAgIEJveCgKICAgICAgICBNb2RpZmllci5zaXplKHNpemVEcC5kcCkuYmFja2dyb3VuZChwYWlyLmZpcnN0LCBDaXJjbGVTaGFwZSkuY2xlYXJBbmRTZXRTZW1hbnRpY3Mge30sCiAgICAgICAgY29udGVudEFsaWdubWVudCA9IEFsaWdubWVudC5DZW50ZXIKICAgICkgewogICAgICAgIFRleHQoaW5pdGlhbCwgc3R5bGUgPSBNYXRlcmlhbFRoZW1lLnR5cG9ncmFwaHkudGl0bGVNZWRpdW0sIGNvbG9yID0gcGFpci5zZWNvbmQsIG1heExpbmVzID0gMSkKICAgIH0KfQoKLyoqIE5vIGJvZHkgZmV0Y2ggb3IgbG9jYWwgcmVhZCB0cmFja2luZy4gbnVsbCBpcyBhbiB1bmtub3duIHJlYWQgc3RhdGUsIG5vdCB1bnJlYWQuICovCkBPcHRJbihFeHBlcmltZW50YWxGb3VuZGF0aW9uQXBpOjpjbGFzcywgRXhwZXJpbWVudGFsTGF5b3V0QXBpOjpjbGFzcykKQENvbXBvc2FibGUKaW50ZXJuYWwgZnVuIE9yYml0SW5ib3hNYWlsUm93KAogICAgc2VuZGVyOiBTdHJpbmcsIHN1YmplY3Q6IFN0cmluZywgcmVjZWl2ZWRBdDogU3RyaW5nLAogICAgdW5yZWFkOiBCb29sZWFuPywgcG9zc2libGVDb2RlOiBCb29sZWFuLCBoaXN0b3JpY2FsOiBCb29sZWFuID0gZmFsc2UsCiAgICBlbmFibGVkOiBCb29sZWFuID0gdHJ1ZSwgb25PcGVuOiAoKSAtPiBVbml0LCBzb3VyY2VMYWJlbDogU3RyaW5nID0gIiIsCiAgICBtYW51YWxMYWJlbDogU3RyaW5nID0gIiIsIHNlbGVjdGVkOiBCb29sZWFuID0gZmFsc2UsIHNlbGVjdGlvbk1vZGU6IEJvb2xlYW4gPSBmYWxzZSwKICAgIG9uTG9uZ1ByZXNzOiAoKCkgLT4gVW5pdCk/ID0gbnVsbCwgY29tcGFjdDogQm9vbGVhbiA9IGZhbHNlLAogICAgYXZhdGFyOiBAQ29tcG9zYWJsZSAoKSAtPiBVbml0ID0geyBPcmJpdExldHRlckF2YXRhcihzZW5kZXIpIH0KKSB7CiAgICB2YWwgcGFsZXR0ZSA9IE1hdGVyaWFsVGhlbWUuY29sb3JTY2hlbWUKICAgIHZhbCB0eXBlID0gTWF0ZXJpYWxUaGVtZS50eXBvZ3JhcGh5CiAgICB2YWwgdHJhZGl0aW9uYWwgPSBNYWlsQ29kZUNhbmRpZGF0ZS5pc1RyYWRpdGlvbmFsQ2hpbmVzZSgpCiAgICB2YWwgc3RhdHVzID0gd2hlbiAodW5yZWFkKSB7CiAgICAgICAgdHJ1ZSAtPiBpZiAodHJhZGl0aW9uYWwpICLmnKroroAiIGVsc2UgIuacquivuyIKICAgICAgICBmYWxzZSAtPiBpZiAodHJhZGl0aW9uYWwpICLlt7LoroAiIGVsc2UgIuW3suivuyIKICAgICAgICBudWxsIC0+IG51bGwKICAgIH0KICAgIC8vIFJldGFpbiB0aGUgYWRkcmVzcywgZXZlbiB3aGVuIGEgbWVzc2FnZSBzdXBwbGllcyBhIGZyaWVuZGx5IGRpc3BsYXkgbmFtZS4KICAgIHZhbCBpZGVudGlmaWVkID0gcmVtZW1iZXIoc2VuZGVyKSB7CiAgICAgICAgUHJpdmF0ZUNvbnRhY3RQb2xpY3kuZnJvbVNlbmRlcihzZW5kZXIpPy50YWtlSWYgeyBpdC5uYW1lLmlzTm90QmxhbmsoKSB9CiAgICB9CiAgICB2YWwgc2VuZGVyVGl0bGUgPSBpZGVudGlmaWVkPy5sZXQgeyBzZW5kZXIuc3Vic3RyaW5nQmVmb3JlKCc8JykudHJpbSgpLnRyaW0oJyInKSB9ID86IHNlbmRlci5pZkJsYW5rIHsgaWYgKHRyYWRpdGlvbmFsKSAi5pyq55+l5a+E5Lu26ICFIiBlbHNlICLmnKrnn6Xlj5Hku7bkuroiIH0KICAgIFN1cmZhY2UoCiAgICAgICAgbW9kaWZpZXIgPSBNb2RpZmllci5maWxsTWF4V2lkdGgoKQogICAgICAgICAgICAuY29tYmluZWRDbGlja2FibGUoCiAgICAgICAgICAgICAgICBlbmFibGVkID0gZW5hYmxlZCwgcm9sZSA9IGlmIChzZWxlY3Rpb25Nb2RlKSBSb2xlLkNoZWNrYm94IGVsc2UgUm9sZS5CdXR0b24sCiAgICAgICAgICAgICAgICBvbkNsaWNrID0gb25PcGVuLCBvbkxvbmdDbGljayA9IG9uTG9uZ1ByZXNzLAogICAgICAgICAgICAgICAgb25Mb25nQ2xpY2tMYWJlbCA9IGlmIChvbkxvbmdQcmVzcyA9PSBudWxsKSBudWxsIGVsc2UgaWYgKHRyYWRpdGlvbmFsKSAi6YG45Y+W6YO15Lu2IiBlbHNlICLpgInmi6npgq7ku7YiCiAgICAgICAgICAgICkKICAgICAgICAgICAgLnNlbWFudGljcyB7CiAgICAgICAgICAgICAgICBpZiAoc2VsZWN0aW9uTW9kZSkgdG9nZ2xlYWJsZVN0YXRlID0gVG9nZ2xlYWJsZVN0YXRlKHNlbGVjdGVkKQogICAgICAgICAgICAgICAgZWxzZSBpZiAoc3RhdHVzICE9IG51bGwpIHN0YXRlRGVzY3JpcHRpb24gPSBzdGF0dXMKICAgICAgICAgICAgfSwKICAgICAgICBjb2xvciA9IGlmIChzZWxlY3RlZCkgcGFsZXR0ZS5wcmltYXJ5Q29udGFpbmVyIGVsc2UgcGFsZXR0ZS5zdXJmYWNlCiAgICApIHsKICAgICAgICBDb2x1bW4gewogICAgICAgICAgICBSb3coCiAgICAgICAgICAgICAgICBNb2RpZmllci5maWxsTWF4V2lkdGgoKS5wYWRkaW5nKGhvcml6b250YWwgPSAxNi5kcCwgdmVydGljYWwgPSBpZiAoY29tcGFjdCkgOC5kcCBlbHNlIDEyLmRwKSwKICAgICAgICAgICAgICAgIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDEyLmRwKQogICAgICAgICAgICApIHsKICAgICAgICAgICAgICAgIEJveChNb2RpZmllci5zaXplKDQyLmRwKSwgY29udGVudEFsaWdubWVudCA9IEFsaWdubWVudC5DZW50ZXIpIHsKICAgICAgICAgICAgICAgICAgICBpZiAoc2VsZWN0aW9uTW9kZSkgQ2hlY2tib3goY2hlY2tlZCA9IHNlbGVjdGVkLCBvbkNoZWNrZWRDaGFuZ2UgPSBudWxsLCBtb2RpZmllciA9IE1vZGlmaWVyLmNsZWFyQW5kU2V0U2VtYW50aWNzIHt9KQogICAgICAgICAgICAgICAgICAgIGVsc2UgYXZhdGFyKCkKICAgICAgICAgICAgICAgICAgICBpZiAodW5yZWFkID09IHRydWUpIHsKICAgICAgICAgICAgICAgICAgICAgICAgQm94KE1vZGlmaWVyLmFsaWduKEFsaWdubWVudC5Ub3BFbmQpLnNpemUoMTIuZHApCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAuYmFja2dyb3VuZChpZiAoc2VsZWN0ZWQpIHBhbGV0dGUucHJpbWFyeUNvbnRhaW5lciBlbHNlIHBhbGV0dGUuc3VyZmFjZSwgQ2lyY2xlU2hhcGUpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAucGFkZGluZygyLmRwKS5iYWNrZ3JvdW5kKHBhbGV0dGUucHJpbWFyeSwgQ2lyY2xlU2hhcGUpKQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgIEJveFdpdGhDb25zdHJhaW50cyhNb2RpZmllci53ZWlnaHQoMWYpKSB7CiAgICAgICAgICAgICAgICAgICAgdmFsIHBsYWNlVGltZUJlbG93ID0gbWF4V2lkdGggPCAoaWYgKGNvbXBhY3QpIDE5Mi5kcCBlbHNlIDIzNS5kcCkgfHwgTG9jYWxEZW5zaXR5LmN1cnJlbnQuZm9udFNjYWxlID4gMS4xNWYgfHwgcmVjZWl2ZWRBdC5sZW5ndGggPiAxNgogICAgICAgICAgICAgICAgICAgIENvbHVtbih2ZXJ0aWNhbEFycmFuZ2VtZW50ID0gQXJyYW5nZW1lbnQuc3BhY2VkQnkoMi5kcCkpIHsKICAgICAgICAgICAgICAgICAgICAgICAgUm93KHZlcnRpY2FsQWxpZ25tZW50ID0gQWxpZ25tZW50LkNlbnRlclZlcnRpY2FsbHksIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDguZHApKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBUZXh0KHNlbmRlclRpdGxlLCBNb2RpZmllci53ZWlnaHQoMWYpLCBtYXhMaW5lcyA9IGlmIChwbGFjZVRpbWVCZWxvdykgMiBlbHNlIDEsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgb3ZlcmZsb3cgPSBUZXh0T3ZlcmZsb3cuRWxsaXBzaXMsIHN0eWxlID0gdHlwZS50aXRsZVNtYWxsLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGZvbnRXZWlnaHQgPSBpZiAodW5yZWFkID09IHRydWUpIEZvbnRXZWlnaHQuQm9sZCBlbHNlIEZvbnRXZWlnaHQuTWVkaXVtKQogICAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKCFwbGFjZVRpbWVCZWxvdyAmJiByZWNlaXZlZEF0LmlzTm90QmxhbmsoKSkgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIFRleHQocmVjZWl2ZWRBdCwgc3R5bGUgPSB0eXBlLmxhYmVsU21hbGwsIGNvbG9yID0gaWYgKHVucmVhZCA9PSB0cnVlKSBwYWxldHRlLnByaW1hcnkgZWxzZSBwYWxldHRlLm9uU3VyZmFjZVZhcmlhbnQpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAgICAgaWYgKGlkZW50aWZpZWQgIT0gbnVsbCAmJiAhY29tcGFjdCkgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgVGV4dChzZW5kZXIuc3Vic3RyaW5nQWZ0ZXIoJzwnKS5zdWJzdHJpbmdCZWZvcmUoJz4nKS50cmltKCksIHN0eWxlID0gdHlwZS5ib2R5U21hbGwsIGNvbG9yID0gcGFsZXR0ZS5vblN1cmZhY2VWYXJpYW50LAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIG1heExpbmVzID0gMiwgb3ZlcmZsb3cgPSBUZXh0T3ZlcmZsb3cuRWxsaXBzaXMpCiAgICAgICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAgICAgVGV4dChzdWJqZWN0LmlmQmxhbmsgeyBpZiAodHJhZGl0aW9uYWwpICLvvIjnhKHkuLvml6jvvIkiIGVsc2UgIu+8iOaXoOS4u+mimO+8iSIgfSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIG1heExpbmVzID0gMiwgb3ZlcmZsb3cgPSBUZXh0T3ZlcmZsb3cuRWxsaXBzaXMsIHN0eWxlID0gdHlwZS5ib2R5TWVkaXVtLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgY29sb3IgPSBpZiAodW5yZWFkID09IGZhbHNlKSBwYWxldHRlLm9uU3VyZmFjZVZhcmlhbnQgZWxzZSBwYWxldHRlLm9uU3VyZmFjZSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIGZvbnRXZWlnaHQgPSBpZiAodW5yZWFkID09IHRydWUpIEZvbnRXZWlnaHQuU2VtaUJvbGQgZWxzZSBGb250V2VpZ2h0Lk5vcm1hbCkKICAgICAgICAgICAgICAgICAgICAgICAgaWYgKChwbGFjZVRpbWVCZWxvdyAmJiByZWNlaXZlZEF0LmlzTm90QmxhbmsoKSkgfHwgc291cmNlTGFiZWwuaXNOb3RCbGFuaygpIHx8CiAgICAgICAgICAgICAgICAgICAgICAgICAgICBwb3NzaWJsZUNvZGUgfHwgaGlzdG9yaWNhbCB8fCBtYW51YWxMYWJlbC5pc05vdEJsYW5rKCkpIHsKICAgICAgICAgICAgICAgICAgICAgICAgICAgIEZsb3dSb3coCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgbW9kaWZpZXIgPSBNb2RpZmllci5wYWRkaW5nKHRvcCA9IDIuZHApLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDguZHApLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHZlcnRpY2FsQXJyYW5nZW1lbnQgPSBBcnJhbmdlbWVudC5zcGFjZWRCeSgzLmRwKQogICAgICAgICAgICAgICAgICAgICAgICAgICAgKSB7CiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKHBsYWNlVGltZUJlbG93ICYmIHJlY2VpdmVkQXQuaXNOb3RCbGFuaygpKSBUZXh0KHJlY2VpdmVkQXQsIHN0eWxlID0gdHlwZS5sYWJlbFNtYWxsLCBjb2xvciA9IHBhbGV0dGUub25TdXJmYWNlVmFyaWFudCkKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBpZiAoaGlzdG9yaWNhbCkgVGV4dChpZiAodHJhZGl0aW9uYWwpICLmnKrmoLjpqZciIGVsc2UgIuacquaguOmqjCIsIHN0eWxlID0gdHlwZS5sYWJlbFNtYWxsLCBjb2xvciA9IHBhbGV0dGUub25TdXJmYWNlVmFyaWFudCkKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBlbHNlIGlmIChwb3NzaWJsZUNvZGUpIHsKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgU3VyZmFjZShzaGFwZSA9IFJvdW5kZWRDb3JuZXJTaGFwZSg2LmRwKSwgY29sb3IgPSBwYWxldHRlLnNlY29uZGFyeUNvbnRhaW5lcikgewogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgVGV4dChpZiAodHJhZGl0aW9uYWwpICLnlpHkvLzpqZforYkiIGVsc2UgIueWkeS8vOmqjOivgSIsIE1vZGlmaWVyLnBhZGRpbmcoaG9yaXpvbnRhbCA9IDYuZHAsIHZlcnRpY2FsID0gMS5kcCksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgc3R5bGUgPSB0eXBlLmxhYmVsU21hbGwsIGNvbG9yID0gcGFsZXR0ZS5vblNlY29uZGFyeUNvbnRhaW5lcikKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBpZiAoc291cmNlTGFiZWwuaXNOb3RCbGFuaygpKSBUZXh0KHNvdXJjZUxhYmVsLCBzdHlsZSA9IHR5cGUubGFiZWxTbWFsbCwgY29sb3IgPSBwYWxldHRlLnByaW1hcnkpCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgaWYgKG1hbnVhbExhYmVsLmlzTm90QmxhbmsoKSkgVGV4dChtYW51YWxMYWJlbCwgc3R5bGUgPSB0eXBlLmxhYmVsU21hbGwsIGNvbG9yID0gcGFsZXR0ZS5vblN1cmZhY2VWYXJpYW50KQogICAgICAgICAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9CiAgICAgICAgICAgIEhvcml6b250YWxEaXZpZGVyKE1vZGlmaWVyLnBhZGRpbmcoc3RhcnQgPSA3MC5kcCksIGNvbG9yID0gcGFsZXR0ZS5vdXRsaW5lLmNvcHkoYWxwaGEgPSAuMThmKSkKICAgICAgICB9CiAgICB9Cn0K
+package de.kango99w.orbitadmin
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/** Local only. Decorative initials must not be announced before the real sender. */
+@Composable
+internal fun OrbitLetterAvatar(label: String, sizeDp: Int = 40) {
+    val clean = label.trim().trimStart('"')
+    val initial = if (clean.isBlank()) "✉" else clean.substring(0, clean.offsetByCodePoints(0, 1)).uppercase()
+    val colors = MaterialTheme.colorScheme
+    val pair = when ((clean.hashCode() and Int.MAX_VALUE) % 3) {
+        0 -> colors.primaryContainer to colors.onPrimaryContainer
+        1 -> colors.secondaryContainer to colors.onSecondaryContainer
+        else -> colors.tertiaryContainer to colors.onTertiaryContainer
+    }
+    Box(
+        Modifier.size(sizeDp.dp).background(pair.first, CircleShape).clearAndSetSemantics {},
+        contentAlignment = Alignment.Center
+    ) {
+        Text(initial, style = MaterialTheme.typography.titleMedium, color = pair.second, maxLines = 1)
+    }
+}
+
+/** No body fetch or local read tracking. null is an unknown read state, not unread. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun OrbitInboxMailRow(
+    sender: String, subject: String, receivedAt: String,
+    unread: Boolean?, possibleCode: Boolean, historical: Boolean = false,
+    enabled: Boolean = true, onOpen: () -> Unit, sourceLabel: String = "",
+    manualLabel: String = "", selected: Boolean = false, selectionMode: Boolean = false,
+    onLongPress: (() -> Unit)? = null, compact: Boolean = false,
+    avatar: @Composable () -> Unit = { OrbitLetterAvatar(sender) }
+) {
+    val palette = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val traditional = MailCodeCandidate.isTraditionalChinese()
+    val status = when (unread) {
+        true -> if (traditional) "未讀" else "未读"
+        false -> if (traditional) "已讀" else "已读"
+        null -> null
+    }
+    // Retain the address, even when a message supplies a friendly display name.
+    val identified = remember(sender) {
+        PrivateContactPolicy.fromSender(sender)?.takeIf { it.name.isNotBlank() }
+    }
+    val senderTitle = identified?.let { sender.substringBefore('<').trim().trim('"') } ?: sender.ifBlank { if (traditional) "未知寄件者" else "未知发件人" }
+    Surface(
+        modifier = Modifier.fillMaxWidth()
+            .combinedClickable(
+                enabled = enabled, role = if (selectionMode) Role.Checkbox else Role.Button,
+                onClick = onOpen, onLongClick = onLongPress,
+                onLongClickLabel = if (onLongPress == null) null else if (traditional) "選取郵件" else "选择邮件"
+            )
+            .semantics {
+                if (selectionMode) toggleableState = ToggleableState(selected)
+                else if (status != null) stateDescription = status
+            },
+        color = if (selected) palette.primaryContainer else palette.surface
+    ) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    if (selectionMode) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                    else avatar()
+                    if (unread == true) {
+                        Box(Modifier.align(Alignment.TopEnd).size(12.dp)
+                            .background(if (selected) palette.primaryContainer else palette.surface, CircleShape)
+                            .padding(2.dp).background(palette.primary, CircleShape))
+                    }
+                }
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val placeTimeBelow = maxWidth < (if (compact) 192.dp else 235.dp) || LocalDensity.current.fontScale > 1.15f || receivedAt.length > 16
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(senderTitle, Modifier.weight(1f), maxLines = if (placeTimeBelow) 2 else 1,
+                                overflow = TextOverflow.Ellipsis, style = type.titleSmall,
+                                fontWeight = if (unread == true) FontWeight.Bold else FontWeight.Medium)
+                            if (!placeTimeBelow && receivedAt.isNotBlank()) {
+                                Text(receivedAt, style = type.labelSmall, color = if (unread == true) palette.primary else palette.onSurfaceVariant)
+                            }
+                        }
+                        if (identified != null && !compact) {
+                            Text(sender.substringAfter('<').substringBefore('>').trim(), style = type.bodySmall, color = palette.onSurfaceVariant,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(subject.ifBlank { if (traditional) "（無主旨）" else "（无主题）" },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, style = type.bodyMedium,
+                            color = if (unread == false) palette.onSurfaceVariant else palette.onSurface,
+                            fontWeight = if (unread == true) FontWeight.SemiBold else FontWeight.Normal)
+                        if ((placeTimeBelow && receivedAt.isNotBlank()) || sourceLabel.isNotBlank() ||
+                            possibleCode || historical || manualLabel.isNotBlank()) {
+                            FlowRow(
+                                modifier = Modifier.padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (placeTimeBelow && receivedAt.isNotBlank()) Text(receivedAt, style = type.labelSmall, color = palette.onSurfaceVariant)
+                                if (historical) Text(if (traditional) "未核驗" else "未核验", style = type.labelSmall, color = palette.onSurfaceVariant)
+                                else if (possibleCode) {
+                                    Surface(shape = RoundedCornerShape(6.dp), color = palette.secondaryContainer) {
+                                        Text(if (traditional) "疑似驗證" else "疑似验证", Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            style = type.labelSmall, color = palette.onSecondaryContainer)
+                                    }
+                                }
+                                if (sourceLabel.isNotBlank()) Text(sourceLabel, style = type.labelSmall, color = palette.primary)
+                                if (manualLabel.isNotBlank()) Text(manualLabel, style = type.labelSmall, color = palette.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(start = 70.dp), color = palette.outline.copy(alpha = .18f))
+        }
+    }
+}
