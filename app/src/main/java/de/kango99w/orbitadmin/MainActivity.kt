@@ -3615,7 +3615,7 @@ class MainActivity : FragmentActivity() {
                                 data?.optJSONObject("registration")?.optString("id")==linked
                             "link"->written.status==200 && linked==value
                             else->written.status==200 && data?.has("linked_registration_id")==true &&
-                                data.isNull("linked_registration_id")
+                                data?.isNull("linked_registration_id")==true
                         }
                         if(!accepted){
                             notice=if(written.status in 401..403)"管理员权限已失效，请重新登录。"
@@ -3633,6 +3633,10 @@ class MainActivity : FragmentActivity() {
                         else "该邮件的注册关联暂不可用。"
                     else if(previous==null&&service.isBlank())service=checked.optJSONObject("message")
                         ?.optString("suggested_service").orEmpty().take(120)
+                } catch (cancelled:kotlin.coroutines.cancellation.CancellationException) {
+                    throw cancelled
+                } catch (_:Exception) {
+                    if(same()) { context=null;notice="未能确认关联状态，请重新读取。" }
                 } finally { if(same())busy=false }
             }
         }
@@ -3649,7 +3653,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         val m=loaded.optJSONObject("message")
-        val linked=if(m?.isNull("linked_registration_id")!=false)"" else m.optString("linked_registration_id").orEmpty()
+        val linked=if(m?.isNull("linked_registration_id")!=false)"" else m?.optString("linked_registration_id").orEmpty()
         Text(if(linked.isBlank())"尚未关联" else "已关联同邮箱的注册记录",style=MaterialTheme.typography.bodySmall)
         OutlinedTextField(value=service,onValueChange={service=it.take(120)},singleLine=true,
             modifier=Modifier.fillMaxWidth(),label={Text("平台 / 服务（不要输入密码或验证码）")},enabled=!busy)
