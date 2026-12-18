@@ -112,9 +112,10 @@ class OrbitMailboxPresentationTest {
         compose.onNodeWithContentDescription("刷新").performClick()
         compose.onNodeWithText("切换邮箱").performClick()
         compose.onNodeWithText("搜索邮件").performClick()
-        compose.onNodeWithText("跨邮箱").performScrollTo().performClick()
-        compose.onNodeWithText(if (MailCodeCandidate.isTraditionalChinese()) "疑似驗證" else "疑似验证")
-            .performScrollTo().performClick()
+        compose.onNodeWithText("筛选与显示").performScrollTo().performClick()
+        compose.onNodeWithText("跨邮箱搜索").assertIsDisplayed().performClick()
+        compose.onNodeWithText("筛选与显示").performScrollTo().performClick()
+        compose.onNodeWithText("只看疑似验证邮件").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf("account", "refresh", "switch", "find", "all", "codes"), actions) }
     }
 
