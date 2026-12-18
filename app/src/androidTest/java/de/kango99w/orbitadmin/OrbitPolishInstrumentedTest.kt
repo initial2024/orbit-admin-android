@@ -31,7 +31,7 @@ class OrbitPolishInstrumentedTest {
             }
         }
         rule.onNodeWithText("字符收藏").assertIsDisplayed()
-        rule.onAllNodes(androidx.compose.ui.test.hasText("已拥有"))[0].performClick()
+        
         rule.onNodeWithText("月亮").performClick()
         rule.onNodeWithText("测试说明",substring=true).assertIsDisplayed()
         rule.onNodeWithText("佩戴").performClick()
