@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,6 +98,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -3573,7 +3576,10 @@ class MainActivity : FragmentActivity() {
         var busy by remember(mailbox.id,detail.id){mutableStateOf(false)}
         var context by remember(mailbox.id,detail.id){mutableStateOf<JSONObject?>(null)}
         var service by remember(mailbox.id,detail.id){mutableStateOf("")}
-        var menu by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var showPicker by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var showManual by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var recordQuery by remember(mailbox.id,detail.id){mutableStateOf("")}
+        var chosen by remember(mailbox.id,detail.id){mutableStateOf<String?>(null)}
         var confirmUnlink by remember(mailbox.id,detail.id){mutableStateOf(false)}
         var notice by remember(mailbox.id,detail.id){mutableStateOf("")}
         val path="/api/admin/pieterj-productivity/messages/${detail.id}/registration"
@@ -3655,21 +3661,49 @@ class MainActivity : FragmentActivity() {
         val m=loaded.optJSONObject("message")
         val linked=if(m?.isNull("linked_registration_id")!=false)"" else m?.optString("linked_registration_id").orEmpty()
         Text(if(linked.isBlank())"尚未关联" else "已关联同邮箱的注册记录",style=MaterialTheme.typography.bodySmall)
-        OutlinedTextField(value=service,onValueChange={service=it.take(120)},singleLine=true,
-            modifier=Modifier.fillMaxWidth(),label={Text("平台 / 服务（不要输入密码或验证码）")},enabled=!busy)
-        TextButton(enabled=!busy&&service.isNotBlank()&&!service.contains("://"),
-            onClick={request("create",service.trim())}){Text("登记并关联")}
-        val rows=loaded.optJSONArray("registrations")
-        val options=(0 until minOf(rows?.length()?:0,20)).mapNotNull{ index->
-            val row=rows?.optJSONObject(index)?:return@mapNotNull null
-            val id=row.optString("id")
-            if(!AdminNativeModels.validId(id))null else id to row.optString("service").take(120).ifBlank{"未命名平台"}
+        val suggested = m?.optString("suggested_service").orEmpty().trim()
+            .takeIf { it.isNotBlank() && it.length <= 120 && !it.contains("://") && !it.contains('@') && !it.any(Char::isISOControl) }
+        val options = OrbitRegistrationChoices.read(loaded.optJSONArray("registrations"))
+        if(options.isNotEmpty()) TextButton(enabled=!busy,onClick={
+            recordQuery=""; chosen=null; showPicker=true
+        }){Text("选择已有记录（${options.size}）")}
+        if(showPicker) {
+            val matches=OrbitRegistrationChoices.search(options,recordQuery)
+            val selected=matches.firstOrNull { it.id == chosen }
+            AlertDialog(onDismissRequest={showPicker=false},title={Text("选择本邮箱的注册记录")},text={
+                Column {
+                    OutlinedTextField(value=recordQuery,onValueChange={recordQuery=it.take(80);chosen=null},
+                        modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("搜索平台或来源")})
+                    if(matches.isEmpty())Text("没有匹配记录",Modifier.padding(vertical=12.dp))
+                    LazyColumn(Modifier.heightIn(max=230.dp)){
+                        items(matches,key={it.id}){ option ->
+                            Row(Modifier.fillMaxWidth().clickable { chosen=option.id }.padding(vertical=2.dp),
+                                verticalAlignment=Alignment.CenterVertically){
+                                RadioButton(selected=chosen==option.id,onClick={chosen=option.id})
+                                Column(Modifier.weight(1f)){
+                                    Text(option.service,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    if(option.source.isNotBlank())Text(option.source,style=MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },confirmButton={
+                TextButton(enabled=!busy&&selected!=null&&current(),onClick={
+                    val id=selected?.id ?: return@TextButton
+                    showPicker=false;request("link",id)
+                }){Text("确认关联")}
+            },dismissButton={TextButton(onClick={showPicker=false}){Text("取消")}})
         }
-        if(options.isNotEmpty())Box{
-            TextButton(enabled=!busy,onClick={menu=true}){Text("关联现有记录")}
-            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                options.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={menu=false;request("link",id)})}
-            }
+        if(suggested!=null && linked.isBlank())TextButton(enabled=!busy,onClick={service=suggested;showManual=true}){
+            Text("采用建议："+suggested,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        OrbitSectionHeader("新建注册记录",showManual,{showManual=!showManual})
+        if(showManual){
+            OutlinedTextField(value=service,onValueChange={service=it.take(120)},singleLine=true,
+                modifier=Modifier.fillMaxWidth(),label={Text("平台 / 服务（不要输入密码或验证码）")},enabled=!busy)
+            TextButton(enabled=!busy&&service.isNotBlank()&&!service.contains("://"),
+                onClick={request("create",service.trim())}){Text("登记并关联")}
         }
         if(linked.isNotBlank())TextButton(enabled=!busy,onClick={confirmUnlink=true}){Text("解除关联")}
         if(confirmUnlink)AlertDialog(onDismissRequest={confirmUnlink=false},title={Text("解除邮件关联？")},
@@ -3748,8 +3782,8 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeMailLoadingContent() {
-        Column(modifier=Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)) {
             TextButton(onClick={
                 invalidateAttachmentSave()
                 ordinaryReadGeneration.incrementAndGet()
@@ -3759,13 +3793,13 @@ class MainActivity : FragmentActivity() {
             if (!nativeReadCommandUnavailable)
                 LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
             Text(if (nativeReadCommandUnavailable) "原生邮件阅读暂不可用"
-                else "正在从已授权的邮箱读取正文…",
+                else "正在读取邮件…",
                 style=MaterialTheme.typography.titleMedium)
             Text(if (nativeReadCommandUnavailable)
-                "当前网站尚未开放原生正文接口，或原有会话尚未就绪。不会自动跳转登录页。"
-                else "使用当前已授权会话获取正文，不会刷新邮箱页面。",
+                "当前无法读取正文。可返回收件箱重试，或在网页阅读。"
+                else "正在使用当前邮箱授权。",
                 style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页阅读") }
+            TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页阅读") }
         }
     }
 
@@ -3878,6 +3912,7 @@ class MainActivity : FragmentActivity() {
         }
         var searchExpanded by remember(showMailboxes,snapshot.currentId) { mutableStateOf(false) }
         BackHandler(enabled=searchExpanded){searchExpanded=false;nativeSearchQuery=""}
+        var compactInbox by remember(showMailboxes,snapshot.currentId) { mutableStateOf(true) }
         val query = nativeSearchQuery.trim()
         val refreshInbox:()->Unit={
             if(unlocked&&workspace==MailWorkspace.ORDINARY&&!nativeApiLoading&&!nativeMutationBusy&&!snapshot.busy){
@@ -3923,7 +3958,9 @@ class MainActivity : FragmentActivity() {
                     if (!searchExpanded) nativeSearchQuery = ""
                 },
                 onSearchAll = { showOrdinaryMailSearch = true },
-                onCodes = { nativeCodesOnly = !nativeCodesOnly }
+                onCodes = { nativeCodesOnly = !nativeCodesOnly },
+                compact = compactInbox,
+                onDensity = if (showMailboxes) null else ({ compactInbox = !compactInbox })
             )
             if(searchExpanded || query.isNotEmpty()) {
             OutlinedTextField(
@@ -4056,7 +4093,7 @@ class MainActivity : FragmentActivity() {
                             possibleCode=NativeInboxFilter.matches(mail.sender,mail.subject,"",true),
                             historical=!snapshot.nativeReadSupported,
                             enabled=snapshot.nativeReadSupported,
-                            onOpen={openNativeMessage(mail.id)},
+                            onOpen={openNativeMessage(mail.id)},compact=compactInbox,
                             avatar={MailAvatar(mail.sender,42)})
                     }
                 }
@@ -4167,9 +4204,10 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeMailboxLanding(showMailboxes: Boolean) {
+        var deviceOptions by remember { mutableStateOf(false) }
         Column(
-            modifier = Modifier.fillMaxSize().padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(24.dp))
@@ -4180,31 +4218,25 @@ class MainActivity : FragmentActivity() {
             )
             Text(if (showMailboxes) "我的邮箱" else "收件箱",
                 style = MaterialTheme.typography.headlineSmall)
-            Text("使用已绑定的账号管理邮件。登录后这里会显示原生邮箱列表，"
-                + "无需在收件箱与邮箱之间重复登录。",
-                style = MaterialTheme.typography.bodyMedium)
+            Text("完成同步后即可查看邮件。", style = MaterialTheme.typography.bodyMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Text(if (nativeDeviceClient.isBound()) "已绑定设备，等待原生接口"
-                        else "尚未取得当前邮箱数据", style = MaterialTheme.typography.titleMedium)
+                    Text(if (nativeApiLoading) "正在同步…" else "尚未确认服务器邮件列表", style = MaterialTheme.typography.titleMedium)
                     if (nativeApiNotice.isNotBlank())
                         Text(nativeApiNotice, style = MaterialTheme.typography.bodySmall)
-                    Text("正在使用独立设备授权读取邮件。无需打开网站登录；失败时只重试服务器 API。",
-                        style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = ::refreshNativeApi,
+                    Button(onClick = ::refreshNativeApi, enabled = !nativeApiLoading,
                         modifier = Modifier.fillMaxWidth()) {
                         Text(if (nativeApiLoading) "正在同步…" else "重新同步收件箱")
                     }
-                    OutlinedButton(onClick = ::revokeNativeDeviceOnServer,
+                    OrbitSectionHeader("设备与授权",deviceOptions,{deviceOptions=!deviceOptions})
+                    if(deviceOptions) OutlinedButton(onClick = ::revokeNativeDeviceOnServer,
                         enabled = nativeDeviceClient.isBound() && !nativeApiLoading,
                         modifier = Modifier.fillMaxWidth()) { Text("设备安全解绑") }
                 }
             }
-            Text("管理员管理会话与普通邮箱账号会话独立；登录一个不代表自动获得另一个的权限。",
-                style = MaterialTheme.typography.labelSmall)
         }
     }
 
@@ -4607,7 +4639,7 @@ class MainActivity : FragmentActivity() {
                 horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     if (!privateMailReady) Text("新邮件",style=MaterialTheme.typography.titleLarge)
-                    Text("私人发信 · 外部投递 · 独立授权",
+                    Text(if (privateMailReady) "私人发信 · 外部投递" else "需要独立发信授权",
                         style=MaterialTheme.typography.labelMedium, color=MaterialTheme.colorScheme.primary)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -4617,7 +4649,7 @@ class MainActivity : FragmentActivity() {
                     privateMailReady=false
                     privateMailNotice="已退出私人发信会话。"
                     privateMailError=""
-                }) { Text("退出") }
+                }) { Text("退出发信") }
             }
             if (privateMailError.isNotBlank())
                 Text(privateMailError,color=MaterialTheme.colorScheme.error,
@@ -7631,23 +7663,8 @@ class MainActivity : FragmentActivity() {
                             confirmButton={TextButton(enabled=!adminBusy,onClick={confirmDeleteMessage=false;deleteNativeAdminMessage(selected,detail)}){Text("确认删除")}},
                             dismissButton={TextButton(onClick={confirmDeleteMessage=false}){Text("取消")}})
                         var detailActions by remember(selected.id,detail.id){mutableStateOf(false)}
-                        OrbitSectionHeader("更多邮件操作",detailActions,{detailActions=!detailActions},subtitle="分类、垃圾邮件、黑名单、联系人")
-                        detail.intent?.let { Text("自动识别："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
+                        OrbitSectionHeader("更多邮件操作",detailActions,{detailActions=!detailActions},subtitle="垃圾邮件、黑名单、联系人")
                         if(detailActions){
-                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
-                        if(selected.privateMailbox) {
-                            var categoryMenu by remember(detail.id){mutableStateOf(false)}
-                            var categoryNotice by remember(detail.id){mutableStateOf("")}
-                            Box {
-                                TextButton(enabled=!adminBusy,onClick={categoryMenu=true}){Text("调整邮件分类 ▾")}
-                                DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
-                                    (listOf("" to "恢复自动分类")+AdminNativeModels.categories.toList()).forEach{(key,label)->
-                                        DropdownMenuItem(text={Text(label)},onClick={categoryMenu=false;changeAdminMailCategory(selected,detail,key){categoryNotice=it}})
-                                    }
-                                }
-                            }
-                            if(categoryNotice.isNotBlank())Text(categoryNotice,style=MaterialTheme.typography.labelSmall)
-                        }
                         val senderContact=PrivateContactPolicy.fromSender(detail.sender)
                         val rules=triage
                         if(rules!=null&&stillTriageOwner()){
@@ -7704,7 +7721,27 @@ class MainActivity : FragmentActivity() {
                             possibleCode=codeCandidate?.value.orEmpty()
                         )
                         NativeAdminMailQrPanel(selected,detail)
+                        var organiseExpanded by remember(selected.id,detail.id){mutableStateOf(false)}
+                        OrbitSectionHeader("邮件归纳",organiseExpanded,{organiseExpanded=!organiseExpanded},
+                            subtitle=detail.intent?.platform?.takeIf { it.isNotBlank() })
+                        if(organiseExpanded){
+                        detail.intent?.let { Text("自动识别："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
+                        if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
+                        if(selected.privateMailbox) {
+                            var categoryMenu by remember(detail.id){mutableStateOf(false)}
+                            var categoryNotice by remember(detail.id){mutableStateOf("")}
+                            Box {
+                                TextButton(enabled=!adminBusy,onClick={categoryMenu=true}){Text("选择邮件分类 ▾")}
+                                DropdownMenu(expanded=categoryMenu,onDismissRequest={categoryMenu=false}) {
+                                    (listOf("" to "恢复自动分类")+AdminNativeModels.categories.toList()).forEach{(key,label)->
+                                        DropdownMenuItem(text={Text(label)},onClick={categoryMenu=false;changeAdminMailCategory(selected,detail,key){categoryNotice=it}})
+                                    }
+                                }
+                            }
+                            if(categoryNotice.isNotBlank())Text(categoryNotice,style=MaterialTheme.typography.labelSmall)
+                        }
                         NativePrivateMailRegistration(selected,detail)
+                        }
                     }
                 } else if (adminSelectedMessageId != null) {
                     Column(modifier=Modifier.padding(20.dp)) {
@@ -7722,6 +7759,7 @@ class MainActivity : FragmentActivity() {
                     val query=adminSearchQuery.trim()
                     var adminSearchExpanded by remember(selected.id,selected.privateMailbox) { mutableStateOf(false) }
                     var unreadOnly by androidx.compose.runtime.remember(selected.id) { mutableStateOf(false) }
+                    var compactAdminInbox by remember(selected.id) { mutableStateOf(true) }
                     var platform by remember(selected.id) { mutableStateOf("") }
                     val platforms=remember(adminMessages) { adminMessages.mapNotNull { it.intent?.platform?.takeIf(String::isNotBlank) }.distinct().sorted() }
                     val folderMail = remember(adminMessages, triage, spamFolder, selected.id) {
@@ -7777,6 +7815,14 @@ class MainActivity : FragmentActivity() {
                             }
                             if(query.isNotBlank())TextButton(onClick={adminSearchQuery=""}){Text("清除")}
                             FilterChip(selected=unreadOnly,onClick={unreadOnly=!unreadOnly},label={Text("未读")})
+                            var listOptions by remember(selected.id) { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick={listOptions=true}){Text("显示")}
+                                DropdownMenu(expanded=listOptions,onDismissRequest={listOptions=false}){
+                                    DropdownMenuItem(text={Text(if(compactAdminInbox)"舒展列表" else "紧凑列表")},
+                                        onClick={listOptions=false;compactAdminInbox=!compactAdminInbox})
+                                }
+                            }
                             if (platforms.isNotEmpty()) TextButton(onClick={sourceFiltersExpanded=!sourceFiltersExpanded}){
                                 Text(if(sourceFiltersExpanded)"收起来源" else "来源 · "+platform.ifBlank{"全部"})
                             }
@@ -7833,7 +7879,7 @@ class MainActivity : FragmentActivity() {
                                 possibleCode=NativeInboxFilter.matches(item.sender,item.subject,"",true),
                                 historical=!adminMessagesLoaded,
                                 enabled=canSelect,
-                                selected=item.id in currentPicked,selectionMode=selectionActive,
+                                selected=item.id in currentPicked,selectionMode=selectionActive,compact=compactAdminInbox,
                                 onLongPress={selecting=true;picked=currentPicked+item.id},
                                 onOpen={if(!selectionActive)openNativeAdminMessage(item.id) else picked=if(item.id in currentPicked)currentPicked-item.id else currentPicked+item.id},
                                 sourceLabel=item.intent?.label().orEmpty(),
@@ -8639,7 +8685,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                     if (nativeVisible) {
-                        Surface(modifier = Modifier.fillMaxSize()) {
+                        Surface(modifier = Modifier.align(Alignment.TopCenter).widthIn(max=840.dp).fillMaxSize()) {
                             if (nativeMailDetail != null &&
                                 pendingNativeMessageId == nativeMailDetail?.id) {
                                 NativeMailDetailContent(nativeMailDetail!!)

@@ -7,6 +7,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -74,7 +76,8 @@ internal fun OrbitMailboxHeader(
 internal fun OrbitSearchToolbar(
     managing: Boolean, expanded: Boolean, query: String,
     canSearchAll: Boolean, busy: Boolean, canFilter: Boolean, codesOnly: Boolean,
-    onToggle: () -> Unit, onSearchAll: () -> Unit, onCodes: () -> Unit
+    onToggle: () -> Unit, onSearchAll: () -> Unit, onCodes: () -> Unit,
+    compact: Boolean = false, onDensity: (() -> Unit)? = null
 ) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
@@ -95,9 +98,20 @@ internal fun OrbitSearchToolbar(
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (canSearchAll) TextButton(enabled = !busy, onClick = onSearchAll) { Text("跨邮箱") }
-        if (canFilter) FilterChip(selected = codesOnly, onClick = onCodes,
-            label = { Text(if (MailCodeCandidate.isTraditionalChinese()) "疑似驗證" else "疑似验证") })
+        if (canSearchAll || canFilter || onDensity != null) {
+            var toolsExpanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { toolsExpanded = true }) { Text("筛选与显示") }
+                DropdownMenu(expanded = toolsExpanded, onDismissRequest = { toolsExpanded = false }) {
+                    if (canSearchAll) DropdownMenuItem(enabled = !busy, text = { Text("跨邮箱搜索") },
+                        onClick = { toolsExpanded = false; onSearchAll() })
+                    if (canFilter) DropdownMenuItem(text = { Text(if (codesOnly) "显示所有邮件" else "只看疑似验证邮件") },
+                        onClick = { toolsExpanded = false; onCodes() })
+                    if (onDensity != null) DropdownMenuItem(text = { Text(if (compact) "舒展列表" else "紧凑列表") },
+                        onClick = { toolsExpanded = false; onDensity() })
+                }
+            }
+        }
     }
 }
 

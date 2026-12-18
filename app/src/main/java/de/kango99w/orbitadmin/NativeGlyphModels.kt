@@ -10,7 +10,8 @@ data class NativeGlyphSnapshot(
     val checkedIn: Boolean, val streak: Int, val points: Int, val draws: Int,
     val equipped: NativeGlyphItem?, val owned: Int, val total: Int,
     val catalog: List<NativeGlyphItem>, val shop: List<NativeGlyphItem>,
-    val collections: List<String>, val sets: List<String>
+    val collections: List<String>, val sets: List<String>,
+    val activity: List<String> = emptyList()
 )
 
 object NativeGlyphModels {
@@ -79,6 +80,23 @@ object NativeGlyphModels {
             sets.add(row.optString("zh").ifBlank{row.optString("id")}.take(80)+
                 if(row.optBoolean("claimed")) " · 已领取" else " · 未完成")
         }
+        val activity = buildList {
+            status.optJSONObject("pity")?.let { pity ->
+                val rare = pity.optInt("rare_remaining", 0)
+                val epic = pity.optInt("epic_remaining", 0)
+                if (rare in 1..10 && epic in 1..50) add("保底：稀有剩余 $rare 次 · 史诗剩余 $epic 次")
+            }
+            val rows = status.optJSONObject("achievements")?.optJSONArray("items")
+            for (i in 0 until minOf(rows?.length() ?: 0, 30)) {
+                val row = rows?.optJSONObject(i) ?: continue
+                if (row.optString("metric") == "referrals" || row.opt("unlocked") !is Boolean) continue
+                val title = row.optString("zh").filterNot(Char::isISOControl).trim().take(54)
+                val threshold = row.optInt("threshold")
+                val progress = row.optInt("progress",-1)
+                if (title.isEmpty() || threshold !in 1..1000 || progress !in 0..threshold) continue
+                add(title + if (row.optBoolean("unlocked")) " · 已解锁" else " · $progress / $threshold")
+            }
+        }
         return NativeGlyphSnapshot(
             checkedIn=status.optBoolean("checked_in_today"),
             streak=status.optInt("streak").coerceIn(0,5000),
@@ -87,7 +105,7 @@ object NativeGlyphModels {
             equipped=equipped,
             owned=collection?.optInt("owned")?.coerceAtLeast(0) ?: 0,
             total=collection?.optInt("total")?.coerceAtLeast(0) ?: catalogItems.size,
-            catalog=catalogItems,shop=shopItems,collections=extras.take(80),sets=sets.take(30)
+            catalog=catalogItems,shop=shopItems,collections=extras.take(80),sets=sets.take(30),activity=activity
         )
     }
 }

@@ -45,7 +45,7 @@ internal fun OrbitInboxMailRow(
     unread: Boolean?, possibleCode: Boolean, historical: Boolean = false,
     enabled: Boolean = true, onOpen: () -> Unit, sourceLabel: String = "",
     manualLabel: String = "", selected: Boolean = false, selectionMode: Boolean = false,
-    onLongPress: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null, compact: Boolean = false,
     avatar: @Composable () -> Unit = { OrbitLetterAvatar(sender) }
 ) {
     val palette = MaterialTheme.colorScheme
@@ -76,7 +76,7 @@ internal fun OrbitInboxMailRow(
     ) {
         Column {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
@@ -89,7 +89,7 @@ internal fun OrbitInboxMailRow(
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f)) {
-                    val placeTimeBelow = maxWidth < 235.dp || LocalDensity.current.fontScale > 1.15f || receivedAt.length > 16
+                    val placeTimeBelow = maxWidth < (if (compact) 192.dp else 235.dp) || LocalDensity.current.fontScale > 1.15f || receivedAt.length > 16
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(senderTitle, Modifier.weight(1f), maxLines = if (placeTimeBelow) 2 else 1,
@@ -99,7 +99,7 @@ internal fun OrbitInboxMailRow(
                                 Text(receivedAt, style = type.labelSmall, color = if (unread == true) palette.primary else palette.onSurfaceVariant)
                             }
                         }
-                        if (identified != null) {
+                        if (identified != null && !compact) {
                             Text(sender.substringAfter('<').substringBefore('>').trim(), style = type.bodySmall, color = palette.onSurfaceVariant,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
