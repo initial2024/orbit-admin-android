@@ -5730,7 +5730,7 @@ class MainActivity : FragmentActivity() {
         adminReadIo.execute {
             val res=nativeAdminClient.get("/api/admin/lucky-glyphs/status",epoch)
             val parsed=if(res.status==200 && res.value!=null)
-                try { NativeGlyphModels.read(res.value) } catch (_:Exception) { null }
+                try { NativeGlyphModels.readAdministrator(res.value) } catch (_:Exception) { null }
                 else null
             runOnUiThread {
                 if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
@@ -5769,7 +5769,7 @@ class MainActivity : FragmentActivity() {
         adminReadIo.execute {
             val res=nativeAdminClient.post(path,body,epoch)
             val parsed=if(res.status in 200..299 && res.value!=null)
-                try { NativeGlyphModels.read(res.value) } catch (_:Exception) { null }
+                try { NativeGlyphModels.readAdministrator(res.value,action) } catch (_:Exception) { null }
                 else null
             runOnUiThread {
                 if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
