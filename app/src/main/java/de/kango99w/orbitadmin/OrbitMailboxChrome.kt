@@ -1,1 +1,175 @@
-cGFja2FnZSBkZS5rYW5nbzk5dy5vcmJpdGFkbWluCgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmNsaWNrYWJsZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmhvcml6b250YWxTY3JvbGwKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXlvdXQuKgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLnJlbWVtYmVyU2Nyb2xsU3RhdGUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5zaGFwZS5DaXJjbGVTaGFwZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5tYXRlcmlhbDMuKgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5ydW50aW1lLkNvbXBvc2FibGUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UucnVudGltZS5nZXRWYWx1ZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5ydW50aW1lLnNldFZhbHVlCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLkFsaWdubWVudAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5Nb2RpZmllcgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5wbGF0Zm9ybS5Mb2NhbERlbnNpdHkKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkucmVzLnBhaW50ZXJSZXNvdXJjZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5zZW1hbnRpY3MuUm9sZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5zZW1hbnRpY3MuaGVhZGluZwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5zZW1hbnRpY3MuY2xlYXJBbmRTZXRTZW1hbnRpY3MKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkuc2VtYW50aWNzLnNlbWFudGljcwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS50ZXh0LmZvbnQuRm9udFdlaWdodAppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS50ZXh0LnN0eWxlLlRleHRPdmVyZmxvdwppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS51bml0LmRwCgpAQ29tcG9zYWJsZQppbnRlcm5hbCBmdW4gT3JiaXRNYWlsYm94SGVhZGVyKAogICAgYWRkcmVzczogU3RyaW5nLCBjb3VudDogSW50LCBtYW5hZ2luZzogQm9vbGVhbiwgcmVmcmVzaGluZzogQm9vbGVhbiwKICAgIG9uQWNjb3VudDogKCkgLT4gVW5pdCwgb25SZWZyZXNoOiAoKSAtPiBVbml0LAogICAgb25Td2l0Y2g6ICgpIC0+IFVuaXQsIG9uQ3JlYXRlOiAoKSAtPiBVbml0CikgewogICAgdmFsIGNvbG9ycyA9IE1hdGVyaWFsVGhlbWUuY29sb3JTY2hlbWUKICAgIHZhbCB0eXBlID0gTWF0ZXJpYWxUaGVtZS50eXBvZ3JhcGh5CiAgICBCb3hXaXRoQ29uc3RyYWludHMoTW9kaWZpZXIuZmlsbE1heFdpZHRoKCkucGFkZGluZyhob3Jpem9udGFsID0gMTIuZHApKSB7CiAgICAgICAgdmFsIHN0YWNrID0gbWF4V2lkdGggPCAzMjAuZHAgfHwgTG9jYWxEZW5zaXR5LmN1cnJlbnQuZm9udFNjYWxlID4gMS4yNWYKICAgICAgICB2YWwgYWN0aW9uczogQENvbXBvc2FibGUgKCkgLT4gVW5pdCA9IHsKICAgICAgICAgICAgSWNvbkJ1dHRvbihlbmFibGVkID0gIXJlZnJlc2hpbmcsIG9uQ2xpY2sgPSBvblJlZnJlc2gpIHsKICAgICAgICAgICAgICAgIEljb24ocGFpbnRlclJlc291cmNlKFIuZHJhd2FibGUuaWNfcmVmcmVzaCksIGNvbnRlbnREZXNjcmlwdGlvbiA9ICLliLfmlrAiKQogICAgICAgICAgICB9CiAgICAgICAgICAgIFRleHRCdXR0b24ob25DbGljayA9IG9uU3dpdGNoKSB7IFRleHQoaWYgKG1hbmFnaW5nKSAi6L+U5Zue5pS25Lu2566xIiBlbHNlICLliIfmjaLpgq7nrrEiKSB9CiAgICAgICAgICAgIGlmIChtYW5hZ2luZykgRmlsbGVkVG9uYWxCdXR0b24ob25DbGljayA9IG9uQ3JlYXRlKSB7IFRleHQoIu+8iyDmlrDlu7oiKSB9CiAgICAgICAgfQogICAgICAgIENvbHVtbiB7CiAgICAgICAgICAgIFJvdyhNb2RpZmllci5maWxsTWF4V2lkdGgoKSwgdmVydGljYWxBbGlnbm1lbnQgPSBBbGlnbm1lbnQuQ2VudGVyVmVydGljYWxseSkgewogICAgICAgICAgICAgICAgUm93KAogICAgICAgICAgICAgICAgICAgIE1vZGlmaWVyLndlaWdodCgxZikuaGVpZ2h0SW4obWluID0gNTYuZHApCiAgICAgICAgICAgICAgICAgICAgICAgIC5jbGlja2FibGUocm9sZSA9IFJvbGUuQnV0dG9uLCBvbkNsaWNrTGFiZWwgPSAi6LSm5oi36K+m5oOFIiwgb25DbGljayA9IG9uQWNjb3VudCkKICAgICAgICAgICAgICAgICAgICAgICAgLnBhZGRpbmcodmVydGljYWwgPSA4LmRwKSwKICAgICAgICAgICAgICAgICAgICB2ZXJ0aWNhbEFsaWdubWVudCA9IEFsaWdubWVudC5DZW50ZXJWZXJ0aWNhbGx5LAogICAgICAgICAgICAgICAgICAgIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDEwLmRwKQogICAgICAgICAgICAgICAgKSB7CiAgICAgICAgICAgICAgICAgICAgT3JiaXRMZXR0ZXJBdmF0YXIoYWRkcmVzcywgMzgpCiAgICAgICAgICAgICAgICAgICAgQ29sdW1uKE1vZGlmaWVyLndlaWdodCgxZikpIHsKICAgICAgICAgICAgICAgICAgICAgICAgVGV4dCgKICAgICAgICAgICAgICAgICAgICAgICAgICAgIGlmIChtYW5hZ2luZykgIumCrueuseeuoeeQhiDCtyAkY291bnQiIGVsc2UgIuaUtuS7tueusSDCtyAkY291bnQiLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgTW9kaWZpZXIuc2VtYW50aWNzIHsgaGVhZGluZygpIH0sIHN0eWxlID0gdHlwZS50aXRsZU1lZGl1bSwgZm9udFdlaWdodCA9IEZvbnRXZWlnaHQuU2VtaUJvbGQKICAgICAgICAgICAgICAgICAgICAgICAgKQogICAgICAgICAgICAgICAgICAgICAgICBUZXh0KGFkZHJlc3MuaWZCbGFuayB7ICLlsJrmnKrpgInmi6npgq7nrrEiIH0sIHN0eWxlID0gdHlwZS5ib2R5U21hbGwsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBjb2xvciA9IGNvbG9ycy5wcmltYXJ5LCBtYXhMaW5lcyA9IDEsIG92ZXJmbG93ID0gVGV4dE92ZXJmbG93LkVsbGlwc2lzKQogICAgICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgICAgICAgICBpZiAoIXN0YWNrIHx8IGFkZHJlc3MuaXNOb3RCbGFuaygpKSB7CiAgICAgICAgICAgICAgICAgICAgICAgIFRleHQoIuKAuiIsIHN0eWxlID0gdHlwZS50aXRsZU1lZGl1bSwgY29sb3IgPSBjb2xvcnMucHJpbWFyeSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIG1vZGlmaWVyID0gTW9kaWZpZXIuY2xlYXJBbmRTZXRTZW1hbnRpY3Mge30pCiAgICAgICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgaWYgKCFzdGFjayAmJiAhbWFuYWdpbmcpIGFjdGlvbnMoKQogICAgICAgICAgICB9CiAgICAgICAgICAgIGlmIChzdGFjayB8fCBtYW5hZ2luZykgewogICAgICAgICAgICAgICAgUm93KE1vZGlmaWVyLmZpbGxNYXhXaWR0aCgpLmhvcml6b250YWxTY3JvbGwocmVtZW1iZXJTY3JvbGxTdGF0ZSgpKSwgdmVydGljYWxBbGlnbm1lbnQgPSBBbGlnbm1lbnQuQ2VudGVyVmVydGljYWxseSkgewogICAgICAgICAgICAgICAgICAgIGFjdGlvbnMoKQogICAgICAgICAgICAgICAgfQogICAgICAgICAgICB9CiAgICAgICAgfQogICAgfQp9CgpAQ29tcG9zYWJsZQppbnRlcm5hbCBmdW4gT3JiaXRTZWFyY2hUb29sYmFyKAogICAgbWFuYWdpbmc6IEJvb2xlYW4sIGV4cGFuZGVkOiBCb29sZWFuLCBxdWVyeTogU3RyaW5nLAogICAgY2FuU2VhcmNoQWxsOiBCb29sZWFuLCBidXN5OiBCb29sZWFuLCBjYW5GaWx0ZXI6IEJvb2xlYW4sIGNvZGVzT25seTogQm9vbGVhbiwKICAgIG9uVG9nZ2xlOiAoKSAtPiBVbml0LCBvblNlYXJjaEFsbDogKCkgLT4gVW5pdCwgb25Db2RlczogKCkgLT4gVW5pdCwKICAgIGNvbXBhY3Q6IEJvb2xlYW4gPSBmYWxzZSwgb25EZW5zaXR5OiAoKCkgLT4gVW5pdCk/ID0gbnVsbAopIHsKICAgIFJvdygKICAgICAgICBNb2RpZmllci5maWxsTWF4V2lkdGgoKS5ob3Jpem9udGFsU2Nyb2xsKHJlbWVtYmVyU2Nyb2xsU3RhdGUoKSkucGFkZGluZyhob3Jpem9udGFsID0gMTIuZHApLAogICAgICAgIHZlcnRpY2FsQWxpZ25tZW50ID0gQWxpZ25tZW50LkNlbnRlclZlcnRpY2FsbHksIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDguZHApCiAgICApIHsKICAgICAgICBTdXJmYWNlKG9uQ2xpY2sgPSBvblRvZ2dsZSwgc2hhcGUgPSBDaXJjbGVTaGFwZSwgY29sb3IgPSBNYXRlcmlhbFRoZW1lLmNvbG9yU2NoZW1lLnN1cmZhY2VWYXJpYW50KSB7CiAgICAgICAgICAgIFJvdygKICAgICAgICAgICAgICAgIE1vZGlmaWVyLndpZHRoSW4obWluID0gMTI2LmRwLCBtYXggPSAxOTAuZHApLmhlaWdodEluKG1pbiA9IDQ0LmRwKS5wYWRkaW5nKGhvcml6b250YWwgPSAxNC5kcCwgdmVydGljYWwgPSA2LmRwKSwKICAgICAgICAgICAgICAgIHZlcnRpY2FsQWxpZ25tZW50ID0gQWxpZ25tZW50LkNlbnRlclZlcnRpY2FsbHksIGhvcml6b250YWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDguZHApCiAgICAgICAgICAgICkgewogICAgICAgICAgICAgICAgSWNvbihwYWludGVyUmVzb3VyY2UoUi5kcmF3YWJsZS5pY19tYWlsX3NlYXJjaCksIGNvbnRlbnREZXNjcmlwdGlvbiA9IG51bGwsCiAgICAgICAgICAgICAgICAgICAgbW9kaWZpZXIgPSBNb2RpZmllci5zaXplKDIwLmRwKSwgdGludCA9IE1hdGVyaWFsVGhlbWUuY29sb3JTY2hlbWUub25TdXJmYWNlVmFyaWFudCkKICAgICAgICAgICAgICAgIFRleHQod2hlbiB7CiAgICAgICAgICAgICAgICAgICAgZXhwYW5kZWQgLT4gIui/lOWbnuWIl+ihqCIKICAgICAgICAgICAgICAgICAgICBxdWVyeS5pc05vdEJsYW5rKCkgLT4gIuaQnOe0oiDCtyAkcXVlcnkiCiAgICAgICAgICAgICAgICAgICAgbWFuYWdpbmcgLT4gIuaQnOe0oumCrueusSIKICAgICAgICAgICAgICAgICAgICBlbHNlIC0+ICLmkJzntKLpgq7ku7YiCiAgICAgICAgICAgICAgICB9LCBtYXhMaW5lcyA9IDEsIG92ZXJmbG93ID0gVGV4dE92ZXJmbG93LkVsbGlwc2lzLCBzdHlsZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dyYXBoeS5ib2R5TWVkaXVtKQogICAgICAgICAgICB9CiAgICAgICAgfQogICAgICAgIGlmIChjYW5TZWFyY2hBbGwgfHwgY2FuRmlsdGVyIHx8IG9uRGVuc2l0eSAhPSBudWxsKSB7CiAgICAgICAgICAgIHZhciB0b29sc0V4cGFuZGVkIGJ5IGFuZHJvaWR4LmNvbXBvc2UucnVudGltZS5yZW1lbWJlciB7IGFuZHJvaWR4LmNvbXBvc2UucnVudGltZS5tdXRhYmxlU3RhdGVPZihmYWxzZSkgfQogICAgICAgICAgICBCb3ggewogICAgICAgICAgICAgICAgVGV4dEJ1dHRvbihvbkNsaWNrID0geyB0b29sc0V4cGFuZGVkID0gdHJ1ZSB9KSB7IFRleHQoIuetm+mAieS4juaYvuekuiIpIH0KICAgICAgICAgICAgICAgIERyb3Bkb3duTWVudShleHBhbmRlZCA9IHRvb2xzRXhwYW5kZWQsIG9uRGlzbWlzc1JlcXVlc3QgPSB7IHRvb2xzRXhwYW5kZWQgPSBmYWxzZSB9KSB7CiAgICAgICAgICAgICAgICAgICAgaWYgKGNhblNlYXJjaEFsbCkgRHJvcGRvd25NZW51SXRlbShlbmFibGVkID0gIWJ1c3ksIHRleHQgPSB7IFRleHQoIui3qOmCrueuseaQnOe0oiIpIH0sCiAgICAgICAgICAgICAgICAgICAgICAgIG9uQ2xpY2sgPSB7IHRvb2xzRXhwYW5kZWQgPSBmYWxzZTsgb25TZWFyY2hBbGwoKSB9KQogICAgICAgICAgICAgICAgICAgIGlmIChjYW5GaWx0ZXIpIERyb3Bkb3duTWVudUl0ZW0odGV4dCA9IHsgVGV4dChpZiAoY29kZXNPbmx5KSAi5pi+56S65omA5pyJ6YKu5Lu2IiBlbHNlICLlj6rnnIvnlpHkvLzpqozor4Hpgq7ku7YiKSB9LAogICAgICAgICAgICAgICAgICAgICAgICBvbkNsaWNrID0geyB0b29sc0V4cGFuZGVkID0gZmFsc2U7IG9uQ29kZXMoKSB9KQogICAgICAgICAgICAgICAgICAgIGlmIChvbkRlbnNpdHkgIT0gbnVsbCkgRHJvcGRvd25NZW51SXRlbSh0ZXh0ID0geyBUZXh0KGlmIChjb21wYWN0KSAi6IiS5bGV5YiX6KGoIiBlbHNlICLntKflh5HliJfooagiKSB9LAogICAgICAgICAgICAgICAgICAgICAgICBvbkNsaWNrID0geyB0b29sc0V4cGFuZGVkID0gZmFsc2U7IG9uRGVuc2l0eSgpIH0pCiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICB9Cn0KCi8qKiBSZWFsIGVudmVsb3BlIGRhdGEgaW4gcmVhZGluZyBvcmRlci4gVGhpcyBoZWFkZXIgbmVpdGhlciByZXNvbHZlcyBjb250YWN0cyBub3IgZmV0Y2hlcyBjb250ZW50LiAqLwpAQ29tcG9zYWJsZQppbnRlcm5hbCBmdW4gT3JiaXRNZXNzYWdlSGVhZGluZygKICAgIHN1YmplY3Q6IFN0cmluZywgc2VuZGVyOiBTdHJpbmcsIHJlY2lwaWVudDogU3RyaW5nLCB0aW1lOiBTdHJpbmcsCiAgICBpbnRlcm5hbE1haWw6IEJvb2xlYW4gPSBmYWxzZQopIHsKICAgIHZhbCBjb2xvcnMgPSBNYXRlcmlhbFRoZW1lLmNvbG9yU2NoZW1lCiAgICB2YWwgdHlwZSA9IE1hdGVyaWFsVGhlbWUudHlwb2dyYXBoeQogICAgQ29sdW1uKE1vZGlmaWVyLmZpbGxNYXhXaWR0aCgpLCB2ZXJ0aWNhbEFycmFuZ2VtZW50ID0gQXJyYW5nZW1lbnQuc3BhY2VkQnkoMTIuZHApKSB7CiAgICAgICAgaWYgKGludGVybmFsTWFpbCkgewogICAgICAgICAgICBTdXJmYWNlKHNoYXBlID0gQ2lyY2xlU2hhcGUsIGNvbG9yID0gY29sb3JzLnNlY29uZGFyeUNvbnRhaW5lcikgewogICAgICAgICAgICAgICAgVGV4dCgi5YaF6YOo6YKu5Lu2IMK3IOmdnuWklumDqOaUtuS/oSIsIE1vZGlmaWVyLnBhZGRpbmcoaG9yaXpvbnRhbCA9IDEwLmRwLCB2ZXJ0aWNhbCA9IDQuZHApLAogICAgICAgICAgICAgICAgICAgIGNvbG9yID0gY29sb3JzLm9uU2Vjb25kYXJ5Q29udGFpbmVyLCBzdHlsZSA9IHR5cGUubGFiZWxNZWRpdW0pCiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICAgICAgVGV4dChzdWJqZWN0LmlmQmxhbmsgeyAi77yI5peg5Li76aKY77yJIiB9LCBNb2RpZmllci5zZW1hbnRpY3MgeyBoZWFkaW5nKCkgfSwKICAgICAgICAgICAgc3R5bGUgPSB0eXBlLnRpdGxlTGFyZ2UsIGZvbnRXZWlnaHQgPSBGb250V2VpZ2h0LlNlbWlCb2xkKQogICAgICAgIFJvdyhob3Jpem9udGFsQXJyYW5nZW1lbnQgPSBBcnJhbmdlbWVudC5zcGFjZWRCeSgxMi5kcCkpIHsKICAgICAgICAgICAgT3JiaXRMZXR0ZXJBdmF0YXIoc2VuZGVyKQogICAgICAgICAgICBDb2x1bW4oTW9kaWZpZXIud2VpZ2h0KDFmKSwgdmVydGljYWxBcnJhbmdlbWVudCA9IEFycmFuZ2VtZW50LnNwYWNlZEJ5KDMuZHApKSB7CiAgICAgICAgICAgICAgICBUZXh0KHNlbmRlci5pZkJsYW5rIHsgIuacquefpeWPkeS7tuS6uiIgfSwgc3R5bGUgPSB0eXBlLnRpdGxlU21hbGwpCiAgICAgICAgICAgICAgICBUZXh0KCLmlLbku7bkurrvvJoiICsgcmVjaXBpZW50LmlmQmxhbmsgeyAi5pyq5o+Q5L6bIiB9LCBzdHlsZSA9IHR5cGUuYm9keVNtYWxsLCBjb2xvciA9IGNvbG9ycy5vblN1cmZhY2VWYXJpYW50KQogICAgICAgICAgICAgICAgaWYgKHRpbWUuaXNOb3RCbGFuaygpKSBUZXh0KHRpbWUsIHN0eWxlID0gdHlwZS5sYWJlbFNtYWxsLCBjb2xvciA9IGNvbG9ycy5vblN1cmZhY2VWYXJpYW50KQogICAgICAgICAgICB9CiAgICAgICAgfQogICAgfQp9CgpAQ29tcG9zYWJsZQppbnRlcm5hbCBmdW4gT3JiaXRDb21wb3NlRmllbGRzKAogICAgc3ViamVjdDogU3RyaW5nLCBib2R5OiBTdHJpbmcsIGVuYWJsZWQ6IEJvb2xlYW4sCiAgICBvblN1YmplY3Q6IChTdHJpbmcpIC0+IFVuaXQsIG9uQm9keTogKFN0cmluZykgLT4gVW5pdCwKICAgIGJvZHlMYWJlbDogU3RyaW5nLCBib2R5TGltaXQ6IEludAopIHsKICAgIHZhbCBjb2xvcnMgPSBNYXRlcmlhbFRoZW1lLmNvbG9yU2NoZW1lCiAgICB2YWwgZmllbGRDb2xvcnMgPSBUZXh0RmllbGREZWZhdWx0cy5jb2xvcnMoCiAgICAgICAgZm9jdXNlZENvbnRhaW5lckNvbG9yID0gY29sb3JzLnN1cmZhY2UsIHVuZm9jdXNlZENvbnRhaW5lckNvbG9yID0gY29sb3JzLnN1cmZhY2UsCiAgICAgICAgdW5mb2N1c2VkSW5kaWNhdG9yQ29sb3IgPSBjb2xvcnMub3V0bGluZS5jb3B5KGFscGhhID0gLjI2ZikKICAgICkKICAgIFN1cmZhY2UoTW9kaWZpZXIuZmlsbE1heFdpZHRoKCksIHNoYXBlID0gTWF0ZXJpYWxUaGVtZS5zaGFwZXMubWVkaXVtLCBjb2xvciA9IGNvbG9ycy5zdXJmYWNlKSB7CiAgICAgICAgQ29sdW1uIHsKICAgICAgICAgICAgVGV4dEZpZWxkKAogICAgICAgICAgICAgICAgdmFsdWUgPSBzdWJqZWN0LCBvblZhbHVlQ2hhbmdlID0geyBvblN1YmplY3QoaXQudGFrZSgyMDApKSB9LAogICAgICAgICAgICAgICAgbGFiZWwgPSB7IFRleHQoIuS4u+mimCIpIH0sIHNpbmdsZUxpbmUgPSB0cnVlLCBlbmFibGVkID0gZW5hYmxlZCwKICAgICAgICAgICAgICAgIGNvbG9ycyA9IGZpZWxkQ29sb3JzLCB0ZXh0U3R5bGUgPSBNYXRlcmlhbFRoZW1lLnR5cG9ncmFwaHkudGl0bGVNZWRpdW0sCiAgICAgICAgICAgICAgICBzdXBwb3J0aW5nVGV4dCA9IGlmIChzdWJqZWN0Lmxlbmd0aCA+PSAxODApIHt7IFRleHQoc3ViamVjdC5sZW5ndGgudG9TdHJpbmcoKSArICIvMjAwIikgfX0gZWxzZSBudWxsLAogICAgICAgICAgICAgICAgbW9kaWZpZXIgPSBNb2RpZmllci5maWxsTWF4V2lkdGgoKQogICAgICAgICAgICApCiAgICAgICAgICAgIFRleHRGaWVsZCgKICAgICAgICAgICAgICAgIHZhbHVlID0gYm9keSwgb25WYWx1ZUNoYW5nZSA9IHsgb25Cb2R5KGl0LnRha2UoYm9keUxpbWl0KSkgfSwKICAgICAgICAgICAgICAgIGxhYmVsID0geyBUZXh0KGJvZHlMYWJlbCkgfSwgZW5hYmxlZCA9IGVuYWJsZWQsIGNvbG9ycyA9IGZpZWxkQ29sb3JzLAogICAgICAgICAgICAgICAgbWluTGluZXMgPSA1LCBtYXhMaW5lcyA9IDEyLCB0ZXh0U3R5bGUgPSBNYXRlcmlhbFRoZW1lLnR5cG9ncmFwaHkuYm9keUxhcmdlLAogICAgICAgICAgICAgICAgc3VwcG9ydGluZ1RleHQgPSBpZiAoYm9keS5sZW5ndGggPj0gYm9keUxpbWl0ICogOSAvIDEwKSB7eyBUZXh0KGJvZHkubGVuZ3RoLnRvU3RyaW5nKCkgKyAiLyIgKyBib2R5TGltaXQpIH19IGVsc2UgbnVsbCwKICAgICAgICAgICAgICAgIG1vZGlmaWVyID0gTW9kaWZpZXIuZmlsbE1heFdpZHRoKCkKICAgICAgICAgICAgKQogICAgICAgIH0KICAgIH0KfQo=
+package de.kango99w.orbitadmin
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun OrbitMailboxHeader(
+    address: String, count: Int, managing: Boolean, refreshing: Boolean,
+    onAccount: () -> Unit, onRefresh: () -> Unit,
+    onSwitch: () -> Unit, onCreate: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        val stack = maxWidth < 320.dp || LocalDensity.current.fontScale > 1.25f
+        val actions: @Composable () -> Unit = {
+            IconButton(enabled = !refreshing, onClick = onRefresh) {
+                Icon(painterResource(R.drawable.ic_refresh), contentDescription = "刷新")
+            }
+            TextButton(onClick = onSwitch) { Text(if (managing) "返回收件箱" else "切换邮箱") }
+            if (managing) FilledTonalButton(onClick = onCreate) { Text("＋ 新建") }
+        }
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 56.dp)
+                        .clickable(role = Role.Button, onClickLabel = "账户详情", onClick = onAccount)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OrbitLetterAvatar(address, 38)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (managing) "邮箱管理 · $count" else "收件箱 · $count",
+                            Modifier.semantics { heading() }, style = type.titleMedium, fontWeight = FontWeight.SemiBold
+                        )
+                        Text(address.ifBlank { "尚未选择邮箱" }, style = type.bodySmall,
+                            color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!stack || address.isNotBlank()) {
+                        Text("›", style = type.titleMedium, color = colors.primary,
+                            modifier = Modifier.clearAndSetSemantics {})
+                    }
+                }
+                if (!stack && !managing) actions()
+            }
+            if (stack || managing) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    actions()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OrbitSearchToolbar(
+    managing: Boolean, expanded: Boolean, query: String,
+    canSearchAll: Boolean, busy: Boolean, canFilter: Boolean, codesOnly: Boolean,
+    onToggle: () -> Unit, onSearchAll: () -> Unit, onCodes: () -> Unit,
+    compact: Boolean = false, onDensity: (() -> Unit)? = null
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(onClick = onToggle, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(
+                Modifier.widthIn(min = 126.dp, max = 190.dp).heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_mail_search), contentDescription = null,
+                    modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(when {
+                    expanded -> "返回列表"
+                    query.isNotBlank() -> "搜索 · $query"
+                    managing -> "搜索邮箱"
+                    else -> "搜索邮件"
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (canSearchAll || canFilter || onDensity != null) {
+            var toolsExpanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { toolsExpanded = true }) { Text("筛选与显示") }
+                DropdownMenu(expanded = toolsExpanded, onDismissRequest = { toolsExpanded = false }) {
+                    if (canSearchAll) DropdownMenuItem(enabled = !busy, text = { Text("跨邮箱搜索") },
+                        onClick = { toolsExpanded = false; onSearchAll() })
+                    if (canFilter) DropdownMenuItem(text = { Text(if (codesOnly) "显示所有邮件" else "只看疑似验证邮件") },
+                        onClick = { toolsExpanded = false; onCodes() })
+                    if (onDensity != null) DropdownMenuItem(text = { Text(if (compact) "舒展列表" else "紧凑列表") },
+                        onClick = { toolsExpanded = false; onDensity() })
+                }
+            }
+        }
+    }
+}
+
+/** Real envelope data in reading order. This header neither resolves contacts nor fetches content. */
+@Composable
+internal fun OrbitMessageHeading(
+    subject: String, sender: String, recipient: String, time: String,
+    internalMail: Boolean = false
+) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (internalMail) {
+            Surface(shape = CircleShape, color = colors.secondaryContainer) {
+                Text("内部邮件 · 非外部收信", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    color = colors.onSecondaryContainer, style = type.labelMedium)
+            }
+        }
+        Text(subject.ifBlank { "（无主题）" }, Modifier.semantics { heading() },
+            style = type.titleLarge, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OrbitLetterAvatar(sender)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(sender.ifBlank { "未知发件人" }, style = type.titleSmall)
+                Text("收件人：" + recipient.ifBlank { "未提供" }, style = type.bodySmall, color = colors.onSurfaceVariant)
+                if (time.isNotBlank()) Text(time, style = type.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OrbitComposeFields(
+    subject: String, body: String, enabled: Boolean,
+    onSubject: (String) -> Unit, onBody: (String) -> Unit,
+    bodyLabel: String, bodyLimit: Int
+) {
+    val colors = MaterialTheme.colorScheme
+    val fieldColors = TextFieldDefaults.colors(
+        focusedContainerColor = colors.surface, unfocusedContainerColor = colors.surface,
+        unfocusedIndicatorColor = colors.outline.copy(alpha = .26f)
+    )
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = colors.surface) {
+        Column {
+            TextField(
+                value = subject, onValueChange = { onSubject(it.take(200)) },
+                label = { Text("主题") }, singleLine = true, enabled = enabled,
+                colors = fieldColors, textStyle = MaterialTheme.typography.titleMedium,
+                supportingText = if (subject.length >= 180) {{ Text(subject.length.toString() + "/200") }} else null,
+                modifier = Modifier.fillMaxWidth()
+            )
+            TextField(
+                value = body, onValueChange = { onBody(it.take(bodyLimit)) },
+                label = { Text(bodyLabel) }, enabled = enabled, colors = fieldColors,
+                minLines = 5, maxLines = 12, textStyle = MaterialTheme.typography.bodyLarge,
+                supportingText = if (body.length >= bodyLimit * 9 / 10) {{ Text(body.length.toString() + "/" + bodyLimit) }} else null,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
