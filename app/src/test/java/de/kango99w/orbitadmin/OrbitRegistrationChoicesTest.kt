@@ -6,9 +6,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OrbitRegistrationChoicesTest {
-    @Test fun searchesServerScopedRecordsBeyondThePreviousTwenty() {
+    @Test fun searchesAndDeduplicatesReturnedServerScopedRecords() {
         val rows = JSONArray()
-        for (i in 0..22) rows.put(JSONObject().put("id","fixture-$i").put("service","Service $i").put("source",if(i==22)"GitHub" else ""))
+        for (i in 0..22) rows.put(JSONObject().put("id","fixture-$i").put("service","Service $i").put("mailbox_source",if(i==22)"GitHub" else ""))
         rows.put(JSONObject().put("id","/bad").put("service","GitHub"))
         rows.put(JSONObject().put("id","fixture-22").put("service","duplicate"))
         val options = OrbitRegistrationChoices.read(rows)
