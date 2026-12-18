@@ -34,6 +34,22 @@ object NativeGlyphModels {
         )
     }
 
+    fun readAdministrator(status: JSONObject, action: String? = null): NativeGlyphSnapshot? {
+        if (status.has("error") || status.opt("checked_in_today") !is Boolean ||
+            status.opt("points") !is Number || status.opt("available_draws") !is Number ||
+            status.optJSONArray("catalog")==null || status.optJSONObject("shop")?.optJSONArray("items")==null ||
+            status.optJSONObject("collection")==null) return null
+        val confirmed=when(action){
+            null->true
+            "checkin"->status.optBoolean("checked_in") || status.optBoolean("already_checked_in")
+            "draw"->status.optBoolean("drawn") && status.optJSONObject("glyph")!=null
+            "equip"->status.optBoolean("equipped")
+            "buy"->status.optBoolean("purchased") && status.optJSONObject("glyph")!=null
+            else->false
+        }
+        return if(confirmed)read(status) else null
+    }
+
     fun read(status: JSONObject, collectionStatus: JSONObject? = null): NativeGlyphSnapshot {
         val catalog = status.optJSONArray("catalog")
         val catalogItems=(0 until minOf(catalog?.length() ?: 0, 130)).mapNotNull {
