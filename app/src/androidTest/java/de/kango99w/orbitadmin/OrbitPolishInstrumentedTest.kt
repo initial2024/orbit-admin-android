@@ -1,1 +1,56 @@
-cGFja2FnZSBkZS5rYW5nbzk5dy5vcmJpdGFkbWluCgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS5mb3VuZGF0aW9uLmxheW91dC5Cb3gKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UuZm91bmRhdGlvbi5sYXlvdXQud2lkdGgKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwzLk1hdGVyaWFsVGhlbWUKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwzLmRhcmtDb2xvclNjaGVtZQppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS5Nb2RpZmllcgppbXBvcnQgYW5kcm9pZHguY29tcG9zZS51aS50ZXN0LmFzc2VydElzRGlzcGxheWVkCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnRlc3QuanVuaXQ0LmNyZWF0ZUNvbXBvc2VSdWxlCmltcG9ydCBhbmRyb2lkeC5jb21wb3NlLnVpLnRlc3Qub25Ob2RlV2l0aFRleHQKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkudGVzdC5wZXJmb3JtQ2xpY2sKaW1wb3J0IGFuZHJvaWR4LmNvbXBvc2UudWkudW5pdC5kcAppbXBvcnQgb3JnLmp1bml0LkFzc2VydC5hc3NlcnRFcXVhbHMKaW1wb3J0IG9yZy5qdW5pdC5SdWxlCmltcG9ydCBvcmcuanVuaXQuVGVzdAoKY2xhc3MgT3JiaXRQb2xpc2hJbnN0cnVtZW50ZWRUZXN0IHsKICAgIEBnZXQ6UnVsZSB2YWwgcnVsZSA9IGNyZWF0ZUNvbXBvc2VSdWxlKCkKCiAgICBAVGVzdCBmdW4gZGFyazMyMEdseXBoR3JpZEtlZXBzRGV0YWlsc0FuZEVxdWlwQmVoaW5kRXhwbGljaXRUYXAoKSB7CiAgICAgICAgdmFsIGZpcnN0PU5hdGl2ZUdseXBoSXRlbSgiZml4dHVyZV9hIiwi5pyI5LquIiwi4pi9Iiwi56iA5pyJIix0cnVlLGZhbHNlLDAsIua1i+ivleivtOaYjiIpCiAgICAgICAgdmFsIHNlY29uZD1OYXRpdmVHbHlwaEl0ZW0oImZpeHR1cmVfYiIsIuaYn+WFiSIsIuKcpiIsIuaZrumAmiIsZmFsc2UsZmFsc2UsMTAsIua1i+ivleivtOaYjiIpCiAgICAgICAgdmFsIHN0YXRlPU5hdGl2ZUdseXBoU25hcHNob3QoZmFsc2UsMSwyMCwxLG51bGwsMSwyLAogICAgICAgICAgICBsaXN0T2YoZmlyc3Qsc2Vjb25kKSxsaXN0T2Yoc2Vjb25kKSxlbXB0eUxpc3QoKSxlbXB0eUxpc3QoKSkKICAgICAgICB2YXIgZXF1aXBwZWQ9IiIKICAgICAgICBydWxlLnNldENvbnRlbnQgewogICAgICAgICAgICBNYXRlcmlhbFRoZW1lKGNvbG9yU2NoZW1lPWRhcmtDb2xvclNjaGVtZSgpKSB7CiAgICAgICAgICAgICAgICBCb3goTW9kaWZpZXIud2lkdGgoMzIwLmRwKSl7CiAgICAgICAgICAgICAgICAgICAgTmF0aXZlQWRtaW5HbHlwaEdhbGxlcnkoc3RhdGUsZmFsc2UsIiIse30se30se30se2VxdWlwcGVkPWl0fSx7fSkKICAgICAgICAgICAgICAgIH0KICAgICAgICAgICAgfQogICAgICAgIH0KICAgICAgICBydWxlLm9uTm9kZVdpdGhUZXh0KCLlrZfnrKbmlLbol48iKS5hc3NlcnRJc0Rpc3BsYXllZCgpCiAgICAgICAgcnVsZS5vbkFsbE5vZGVzKGFuZHJvaWR4LmNvbXBvc2UudWkudGVzdC5oYXNUZXh0KCLlt7Lmi6XmnIkiKSlbMF0ucGVyZm9ybUNsaWNrKCkKICAgICAgICBydWxlLm9uTm9kZVdpdGhUZXh0KCLmnIjkuq4iKS5wZXJmb3JtQ2xpY2soKQogICAgICAgIHJ1bGUub25Ob2RlV2l0aFRleHQoIua1i+ivleivtOaYjiIsc3Vic3RyaW5nPXRydWUpLmFzc2VydElzRGlzcGxheWVkKCkKICAgICAgICBydWxlLm9uTm9kZVdpdGhUZXh0KCLkvanmiLQiKS5wZXJmb3JtQ2xpY2soKQogICAgICAgIHJ1bGUucnVuT25JZGxlIHsgYXNzZXJ0RXF1YWxzKCJmaXh0dXJlX2EiLGVxdWlwcGVkKSB9CiAgICB9CgogICAgQFRlc3QgZnVuIG5hcnJvd1NlYXJjaEtlZXBzRGlzcGxheVRvb2xzQmVoaW5kU2luZ2xlTWVudSgpIHsKICAgICAgICB2YXIgZGVuc2l0eUNoYW5nZWQ9ZmFsc2UKICAgICAgICBydWxlLnNldENvbnRlbnQgewogICAgICAgICAgICBNYXRlcmlhbFRoZW1lKGNvbG9yU2NoZW1lPWRhcmtDb2xvclNjaGVtZSgpKSB7CiAgICAgICAgICAgICAgICBCb3goTW9kaWZpZXIud2lkdGgoMzIwLmRwKSl7CiAgICAgICAgICAgICAgICAgICAgT3JiaXRTZWFyY2hUb29sYmFyKGZhbHNlLGZhbHNlLCIiLHRydWUsZmFsc2UsdHJ1ZSxmYWxzZSwKICAgICAgICAgICAgICAgICAgICAgICAge30se30se30sY29tcGFjdD10cnVlLG9uRGVuc2l0eT17ZGVuc2l0eUNoYW5nZWQ9dHJ1ZX0pCiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgIH0KICAgICAgICB9CiAgICAgICAgcnVsZS5vbk5vZGVXaXRoVGV4dCgi5pCc57Si6YKu5Lu2IikuYXNzZXJ0SXNEaXNwbGF5ZWQoKQogICAgICAgIHJ1bGUub25Ob2RlV2l0aFRleHQoIuetm+mAieS4juaYvuekuiIpLnBlcmZvcm1DbGljaygpCiAgICAgICAgcnVsZS5vbk5vZGVXaXRoVGV4dCgi6IiS5bGV5YiX6KGoIikucGVyZm9ybUNsaWNrKCkKICAgICAgICBydWxlLnJ1bk9uSWRsZSB7IGFzc2VydEVxdWFscyh0cnVlLGRlbnNpdHlDaGFuZ2VkKSB9CiAgICB9Cn0K
+package de.kango99w.orbitadmin
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class OrbitPolishInstrumentedTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test fun dark320GlyphGridKeepsDetailsAndEquipBehindExplicitTap() {
+        val first=NativeGlyphItem("fixture_a","月亮","☽","稀有",true,false,0,"测试说明")
+        val second=NativeGlyphItem("fixture_b","星光","✦","普通",false,false,10,"测试说明")
+        val state=NativeGlyphSnapshot(false,1,20,1,null,1,2,
+            listOf(first,second),listOf(second),emptyList(),emptyList())
+        var equipped=""
+        rule.setContent {
+            MaterialTheme(colorScheme=darkColorScheme()) {
+                Box(Modifier.width(320.dp)){
+                    NativeAdminGlyphGallery(state,false,"",{},{},{},{equipped=it},{})
+                }
+            }
+        }
+        rule.onNodeWithText("字符收藏").assertIsDisplayed()
+        rule.onAllNodes(androidx.compose.ui.test.hasText("已拥有"))[0].performClick()
+        rule.onNodeWithText("月亮").performClick()
+        rule.onNodeWithText("测试说明",substring=true).assertIsDisplayed()
+        rule.onNodeWithText("佩戴").performClick()
+        rule.runOnIdle { assertEquals("fixture_a",equipped) }
+    }
+
+    @Test fun narrowSearchKeepsDisplayToolsBehindSingleMenu() {
+        var densityChanged=false
+        rule.setContent {
+            MaterialTheme(colorScheme=darkColorScheme()) {
+                Box(Modifier.width(320.dp)){
+                    OrbitSearchToolbar(false,false,"",true,false,true,false,
+                        {},{},{},compact=true,onDensity={densityChanged=true})
+                }
+            }
+        }
+        rule.onNodeWithText("搜索邮件").assertIsDisplayed()
+        rule.onNodeWithText("筛选与显示").performClick()
+        rule.onNodeWithText("舒展列表").performClick()
+        rule.runOnIdle { assertEquals(true,densityChanged) }
+    }
+}
