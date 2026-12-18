@@ -3566,6 +3566,119 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    private fun NativePrivateMailRegistration(mailbox: AdminNativeMailbox, detail: AdminNativeDetail) {
+        if (!mailbox.privateMailbox || !AdminNativeModels.validId(detail.id)) return
+        val scope = rememberCoroutineScope()
+        var expanded by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var busy by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var context by remember(mailbox.id,detail.id){mutableStateOf<JSONObject?>(null)}
+        var service by remember(mailbox.id,detail.id){mutableStateOf("")}
+        var menu by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var confirmUnlink by remember(mailbox.id,detail.id){mutableStateOf(false)}
+        var notice by remember(mailbox.id,detail.id){mutableStateOf("")}
+        val path="/api/admin/pieterj-productivity/messages/${detail.id}/registration"
+        fun current():Boolean=unlocked && adminAuthenticated && workspace==MailWorkspace.ADMIN &&
+            activeSection==MailSection.ADMIN && adminMessagesLoaded && !adminInboxLoading &&
+            adminSelectedMailbox?.id==mailbox.id && adminSelectedMailbox?.privateMailbox==true &&
+            adminSelectedMessageId==detail.id && adminSelectedMessage===detail
+        fun verified(reply:NativeAdminClient.Reply):JSONObject?=reply.value?.takeIf{
+            val msg=it.optJSONObject("message")
+            reply.status==200 && msg?.optString("id")==detail.id &&
+                msg?.optString("mailbox_id")==mailbox.id && it.optJSONArray("registrations")!=null
+        }
+        fun request(action:String?=null, value:String="") {
+            if(!current()||busy||(action!=null&&context==null))return
+            val epoch=nativeAdminClient.requestEpoch()
+            val generation=adminDetailReadGeneration.get()
+            fun same()=current() && generation==adminDetailReadGeneration.get() && epoch==nativeAdminClient.requestEpoch()
+            val previous=context
+            busy=true;notice=""
+            if(action==null)context=null
+            scope.launch {
+                try {
+                    if(!same())return@launch
+                    if(action!=null){
+                        val body=JSONObject().put("action",action)
+                        when(action){
+                            "create"->body.put("service",value)
+                            "link"->body.put("registration_id",value)
+                            "unlink"->Unit
+                            else->return@launch
+                        }
+                        context=null
+                        val written=withContext(Dispatchers.IO){nativeAdminClient.post(path,body,epoch)}
+                        if(!same())return@launch
+                        val data=written.value
+                        val linked=data?.optString("linked_registration_id").orEmpty()
+                        val accepted=when(action){
+                            "create"->written.status==201 && AdminNativeModels.validId(linked) &&
+                                data?.optJSONObject("registration")?.optString("id")==linked
+                            "link"->written.status==200 && linked==value
+                            else->written.status==200 && data?.has("linked_registration_id")==true &&
+                                data?.isNull("linked_registration_id")==true
+                        }
+                        if(!accepted){
+                            notice=if(written.status in 401..403)"管理员权限已失效，请重新登录。"
+                                else "未收到操作确认。请重新读取记录，不要直接重试提交。"
+                            return@launch
+                        }
+                        notice="服务器已确认修改。"
+                    }
+                    val read=withContext(Dispatchers.IO){nativeAdminClient.get(path,epoch)}
+                    if(!same())return@launch
+                    val checked=verified(read)
+                    context=checked
+                    if(checked==null)notice=if(action!=null)"服务器已确认修改，但未能重新读取。"
+                        else if(read.status in 401..403)"管理员权限已失效，请重新登录。"
+                        else "该邮件的注册关联暂不可用。"
+                    else if(previous==null&&service.isBlank())service=checked.optJSONObject("message")
+                        ?.optString("suggested_service").orEmpty().take(120)
+                } catch (cancelled:kotlin.coroutines.cancellation.CancellationException) {
+                    throw cancelled
+                } catch (_:Exception) {
+                    if(same()) { context=null;notice="未能确认关联状态，请重新读取。" }
+                } finally { if(same())busy=false }
+            }
+        }
+        OrbitSectionHeader("从邮件生成 / 关联注册记录",expanded,{
+            expanded=!expanded
+            if(expanded && context==null && notice.isBlank() && !busy)request()
+        })
+        if(!expanded)return
+        if(busy)LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
+        if(notice.isNotBlank())Text(notice,style=MaterialTheme.typography.bodySmall)
+        val loaded=context
+        if(loaded==null){
+            if(!busy)TextButton(onClick={request()}){Text("重新读取关联")}
+            return
+        }
+        val m=loaded.optJSONObject("message")
+        val linked=if(m?.isNull("linked_registration_id")!=false)"" else m?.optString("linked_registration_id").orEmpty()
+        Text(if(linked.isBlank())"尚未关联" else "已关联同邮箱的注册记录",style=MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value=service,onValueChange={service=it.take(120)},singleLine=true,
+            modifier=Modifier.fillMaxWidth(),label={Text("平台 / 服务（不要输入密码或验证码）")},enabled=!busy)
+        TextButton(enabled=!busy&&service.isNotBlank()&&!service.contains("://"),
+            onClick={request("create",service.trim())}){Text("登记并关联")}
+        val rows=loaded.optJSONArray("registrations")
+        val options=(0 until minOf(rows?.length()?:0,20)).mapNotNull{ index->
+            val row=rows?.optJSONObject(index)?:return@mapNotNull null
+            val id=row.optString("id")
+            if(!AdminNativeModels.validId(id))null else id to row.optString("service").take(120).ifBlank{"未命名平台"}
+        }
+        if(options.isNotEmpty())Box{
+            TextButton(enabled=!busy,onClick={menu=true}){Text("关联现有记录")}
+            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                options.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={menu=false;request("link",id)})}
+            }
+        }
+        if(linked.isNotBlank())TextButton(enabled=!busy,onClick={confirmUnlink=true}){Text("解除关联")}
+        if(confirmUnlink)AlertDialog(onDismissRequest={confirmUnlink=false},title={Text("解除邮件关联？")},
+            text={Text("仅解除这封邮件与注册记录的关联，不删除邮件或注册记录。")},
+            confirmButton={TextButton(onClick={confirmUnlink=false;request("unlink")}){Text("解除关联")}},
+            dismissButton={TextButton(onClick={confirmUnlink=false}){Text("取消")}})
+    }
+
+    @Composable
     private fun NativeAdminMailQrPanel(mailbox: AdminNativeMailbox, detail: AdminNativeDetail) {
         val scope = rememberCoroutineScope()
         var busy by androidx.compose.runtime.remember(mailbox.id,mailbox.privateMailbox,detail) { mutableStateOf(false) }
@@ -5617,7 +5730,7 @@ class MainActivity : FragmentActivity() {
         adminReadIo.execute {
             val res=nativeAdminClient.get("/api/admin/lucky-glyphs/status",epoch)
             val parsed=if(res.status==200 && res.value!=null)
-                try { NativeGlyphModels.read(res.value) } catch (_:Exception) { null }
+                try { NativeGlyphModels.readAdministrator(res.value) } catch (_:Exception) { null }
                 else null
             runOnUiThread {
                 if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
@@ -5656,7 +5769,7 @@ class MainActivity : FragmentActivity() {
         adminReadIo.execute {
             val res=nativeAdminClient.post(path,body,epoch)
             val parsed=if(res.status in 200..299 && res.value!=null)
-                try { NativeGlyphModels.read(res.value) } catch (_:Exception) { null }
+                try { NativeGlyphModels.readAdministrator(res.value,action,id) } catch (_:Exception) { null }
                 else null
             runOnUiThread {
                 if(!unlocked || !adminAuthenticated || workspace!=MailWorkspace.ADMIN ||
@@ -7519,8 +7632,8 @@ class MainActivity : FragmentActivity() {
                             dismissButton={TextButton(onClick={confirmDeleteMessage=false}){Text("取消")}})
                         var detailActions by remember(selected.id,detail.id){mutableStateOf(false)}
                         OrbitSectionHeader("更多邮件操作",detailActions,{detailActions=!detailActions},subtitle="分类、垃圾邮件、黑名单、联系人")
+                        detail.intent?.let { Text("自动识别："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
                         if(detailActions){
-                        detail.intent?.let { Text("自动来源："+it.label(),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.primary) }
                         if(detail.categoryOverride.isNotBlank()) Text("人工分类："+AdminNativeModels.categories[detail.categoryOverride].orEmpty(),style=MaterialTheme.typography.labelSmall)
                         if(selected.privateMailbox) {
                             var categoryMenu by remember(detail.id){mutableStateOf(false)}
@@ -7591,6 +7704,7 @@ class MainActivity : FragmentActivity() {
                             possibleCode=codeCandidate?.value.orEmpty()
                         )
                         NativeAdminMailQrPanel(selected,detail)
+                        NativePrivateMailRegistration(selected,detail)
                     }
                 } else if (adminSelectedMessageId != null) {
                     Column(modifier=Modifier.padding(20.dp)) {

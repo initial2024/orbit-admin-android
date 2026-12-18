@@ -31,7 +31,7 @@ object NativeMailLinks {
     // Tokenize complete tags, including quoted '>' and '<a ...>' inside attributes.
     // No HTML rendering, script evaluation, or resource loading.
     private val tag = Regex("""<!--[\s\S]*?(?:-->|$)|<(/?)([a-z][a-z0-9:-]*)(?=\s|/?>)((?:[^<>"']|"[^"]*"|'[^']*')*)>""", RegexOption.IGNORE_CASE)
-    private val attr = Regex("""([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?""")
+    private val attr = Regex("""([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?""")
     private val inertTags=setOf("script","style","template","textarea","title","noscript")
     private data class HtmlLinks(val links:List<Pair<String,String>>,val visible:String)
     private fun parseHtml(input:String):HtmlLinks {

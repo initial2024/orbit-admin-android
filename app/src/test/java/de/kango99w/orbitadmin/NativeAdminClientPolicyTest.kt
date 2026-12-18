@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeAdminClientPolicyTest {
+    @Test fun privateMessageRegistrationIsAnExactSingleResource() {
+        val id="11111111-1111-4111-8111-111111111111"
+        val path="/api/admin/pieterj-productivity/messages/$id/registration"
+        assertTrue(NativeAdminClient.allows("GET",path))
+        assertTrue(NativeAdminClient.allows("POST",path))
+        assertFalse(NativeAdminClient.allows("DELETE",path))
+        assertFalse(NativeAdminClient.allows("PATCH",path))
+        for (invalid in listOf("$path?admin=another","$path/extra","$path#link",
+            path.replace(id,"%2f"),path.replace("pieterj-productivity","ordinary-inbox"))) {
+            assertFalse(NativeAdminClient.allows("GET",invalid))
+            assertFalse(NativeAdminClient.allows("POST",invalid))
+        }
+    }
+
     @Test fun administratorGlyphsAreStrictlyAdminOwned() {
         assertTrue(NativeAdminClient.allows("GET","/api/admin/lucky-glyphs/status"))
         for(path in listOf("/api/admin/lucky-glyphs/checkin",

@@ -48,6 +48,7 @@ class NativeAdminClient(context: Context) {
         private val MAILBOX_MESSAGES = Regex(
             "^/api/admin/(?:pieterj-mail|ordinary-inbox)/mailboxes/$UUID/messages(?:/$UUID)?$"
         )
+        private val PRIVATE_MESSAGE_REGISTRATION = Regex("^/api/admin/pieterj-productivity/messages/$UUID/registration$")
         private val PRIVATE_MESSAGE = Regex("^/api/admin/pieterj-mail/messages/$UUID$")
         private val QR_IMAGES = Regex("^/api/admin/(?:pieterj-mail|ordinary-inbox)/mailboxes/$UUID/messages/$UUID/qr-images$")
         private val ORDINARY_MESSAGE = Regex("^/api/admin/ordinary-inbox/mailboxes/$UUID/messages/$UUID$")
@@ -109,8 +110,8 @@ class NativeAdminClient(context: Context) {
                     it == '\n' || it == '\r' }) return false
             return when (method) {
                 "GET" -> path in GET_PATHS || MAILBOX_MESSAGES.matches(path) ||
-                    PRIVATE_MESSAGE.matches(path) || QR_IMAGES.matches(path) || EXTERNAL_EMAIL_DETAIL.matches(path)
-                "POST" -> path in POST_PATHS || ORDINARY_RENEW.matches(path) ||
+                    PRIVATE_MESSAGE.matches(path) || PRIVATE_MESSAGE_REGISTRATION.matches(path) || QR_IMAGES.matches(path) || EXTERNAL_EMAIL_DETAIL.matches(path)
+                "POST" -> path in POST_PATHS || PRIVATE_MESSAGE_REGISTRATION.matches(path) || ORDINARY_RENEW.matches(path) ||
                     REGISTERED_REVIVE.matches(path) ||
                     TRUSTED_REVOKE.matches(path)
                 "PATCH" -> PRIVATE_MAILBOX.matches(path) || REGISTRY_RECORD.matches(path) || PRIVATE_MESSAGE.matches(path)
