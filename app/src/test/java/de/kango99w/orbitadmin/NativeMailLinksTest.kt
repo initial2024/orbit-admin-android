@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeMailLinksTest {
+    @Test fun unquotedHrefFallbackPreservesTheOpaqueQuery() {
+        val link="https://example.com/login?token=FAKE&code=2"
+        assertEquals(listOf(link),NativeMailLinks.read(null,"","<a data-href=\"https://wrong.invalid/\" href=$link>Verify</a>").map{it.url})
+    }
+
     @Test fun onlyHTTPSAndPublicDomainMayBeOpened() {
         assertNotNull(NativeMailLinks.approved("https://accounts.example.com/verify?token=a%2Bb"))
         for (url in listOf("javascript:alert(1)","http://accounts.example.com",
