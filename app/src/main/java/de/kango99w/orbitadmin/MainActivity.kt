@@ -3799,7 +3799,7 @@ class MainActivity : FragmentActivity() {
                 "当前无法读取正文。可返回收件箱重试，或在网页阅读。"
                 else "正在使用当前邮箱授权。",
                 style=MaterialTheme.typography.bodySmall)
-            TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("在网页阅读") }
+            TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页阅读") }
         }
     }
 
