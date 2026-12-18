@@ -3781,8 +3781,8 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeMailLoadingContent() {
-        Column(modifier=Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        Column(modifier=Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)) {
             TextButton(onClick={
                 invalidateAttachmentSave()
                 ordinaryReadGeneration.incrementAndGet()
@@ -3792,13 +3792,13 @@ class MainActivity : FragmentActivity() {
             if (!nativeReadCommandUnavailable)
                 LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
             Text(if (nativeReadCommandUnavailable) "原生邮件阅读暂不可用"
-                else "正在从已授权的邮箱读取正文…",
+                else "正在读取邮件…",
                 style=MaterialTheme.typography.titleMedium)
             Text(if (nativeReadCommandUnavailable)
-                "当前网站尚未开放原生正文接口，或原有会话尚未就绪。不会自动跳转登录页。"
-                else "使用当前已授权会话获取正文，不会刷新邮箱页面。",
+                "当前无法读取正文。可返回收件箱重试，或在网页阅读。"
+                else "正在使用当前邮箱授权。",
                 style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("完整网页阅读") }
+            TextButton(onClick={invalidateAttachmentSave();showNativeMail=false}) { Text("在网页阅读") }
         }
     }
 
@@ -4203,9 +4203,10 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun NativeMailboxLanding(showMailboxes: Boolean) {
+        var deviceOptions by remember { mutableStateOf(false) }
         Column(
-            modifier = Modifier.fillMaxSize().padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp,vertical=12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(24.dp))
@@ -4216,31 +4217,25 @@ class MainActivity : FragmentActivity() {
             )
             Text(if (showMailboxes) "我的邮箱" else "收件箱",
                 style = MaterialTheme.typography.headlineSmall)
-            Text("使用已绑定的账号管理邮件。登录后这里会显示原生邮箱列表，"
-                + "无需在收件箱与邮箱之间重复登录。",
-                style = MaterialTheme.typography.bodyMedium)
+            Text("完成同步后即可查看邮件。", style = MaterialTheme.typography.bodyMedium)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Text(if (nativeDeviceClient.isBound()) "已绑定设备，等待原生接口"
-                        else "尚未取得当前邮箱数据", style = MaterialTheme.typography.titleMedium)
+                    Text(if (nativeApiLoading) "正在同步…" else "尚未确认服务器邮件列表", style = MaterialTheme.typography.titleMedium)
                     if (nativeApiNotice.isNotBlank())
                         Text(nativeApiNotice, style = MaterialTheme.typography.bodySmall)
-                    Text("正在使用独立设备授权读取邮件。无需打开网站登录；失败时只重试服务器 API。",
-                        style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = ::refreshNativeApi,
+                    Button(onClick = ::refreshNativeApi, enabled = !nativeApiLoading,
                         modifier = Modifier.fillMaxWidth()) {
                         Text(if (nativeApiLoading) "正在同步…" else "重新同步收件箱")
                     }
-                    OutlinedButton(onClick = ::revokeNativeDeviceOnServer,
+                    OrbitSectionHeader("设备与授权",deviceOptions,{deviceOptions=!deviceOptions})
+                    if(deviceOptions) OutlinedButton(onClick = ::revokeNativeDeviceOnServer,
                         enabled = nativeDeviceClient.isBound() && !nativeApiLoading,
                         modifier = Modifier.fillMaxWidth()) { Text("设备安全解绑") }
                 }
             }
-            Text("管理员管理会话与普通邮箱账号会话独立；登录一个不代表自动获得另一个的权限。",
-                style = MaterialTheme.typography.labelSmall)
         }
     }
 
@@ -4643,7 +4638,7 @@ class MainActivity : FragmentActivity() {
                 horizontalArrangement=Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     if (!privateMailReady) Text("新邮件",style=MaterialTheme.typography.titleLarge)
-                    Text("私人发信 · 外部投递 · 独立授权",
+                    Text(if (privateMailReady) "私人发信 · 外部投递" else "需要独立发信授权",
                         style=MaterialTheme.typography.labelMedium, color=MaterialTheme.colorScheme.primary)
                 }
                 if(privateMailReady) TextButton(enabled=!privateMailBusy,onClick={
@@ -4653,7 +4648,7 @@ class MainActivity : FragmentActivity() {
                     privateMailReady=false
                     privateMailNotice="已退出私人发信会话。"
                     privateMailError=""
-                }) { Text("退出") }
+                }) { Text("退出发信") }
             }
             if (privateMailError.isNotBlank())
                 Text(privateMailError,color=MaterialTheme.colorScheme.error,
@@ -8689,7 +8684,7 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                     if (nativeVisible) {
-                        Surface(modifier = Modifier.fillMaxSize()) {
+                        Surface(modifier = Modifier.align(Alignment.TopCenter).widthIn(max=840.dp).fillMaxSize()) {
                             if (nativeMailDetail != null &&
                                 pendingNativeMessageId == nativeMailDetail?.id) {
                                 NativeMailDetailContent(nativeMailDetail!!)
