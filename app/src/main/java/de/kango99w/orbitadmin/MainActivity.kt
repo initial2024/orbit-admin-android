@@ -2026,9 +2026,6 @@ class MainActivity : FragmentActivity() {
             // No CookieManager reads during Compose rendering.
             val ordinarySiteSession = glyphClient.hasOrdinarySiteSession()
             fun readGlyph(suffix: String): NativeGlyphClient.Reply {
-                // A website session is also the mutation identity. Do not display
-                // data from a different native account alongside its controls.
-                if(ordinarySiteSession) return glyphClient.get("/api/lucky-glyphs/$suffix",epoch)
                 if(nativeDeviceClient.isBound()) {
                     // Keystore-bound P-256 account data first. Native-device
                     // glyph reads are in the guarded Worker PR, not production
@@ -2169,10 +2166,6 @@ class MainActivity : FragmentActivity() {
                     Button(onClick=::refreshNativeGlyphs,enabled=!glyphBusy) {
                         Text("重新同步")
                     }
-                    OutlinedButton(onClick={
-                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/"))) }
-                        catch (_: android.content.ActivityNotFoundException) { glyphError="请在浏览器登录 Orbit 普通账号，打开幸运字符。" }
-                    }) { Text("在网站登录普通账号") }
                 }
             } else {
                 Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp)) {
@@ -5992,7 +5985,7 @@ class MainActivity : FragmentActivity() {
         confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
-            pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
+            pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration")) return
         val cacheKey=if(pane=="records")"records:"+adminLedgerTab else pane
         val recent=adminLoadedAt[cacheKey]?.let {
             val elapsed=SystemClock.elapsedRealtime()-it
@@ -6035,10 +6028,6 @@ class MainActivity : FragmentActivity() {
         }
         if (pane == "mailboxes") {
             refreshNativeAdmin()
-            return
-        }
-        if(pane=="glyphs") {
-            refreshNativeGlyphs()
             return
         }
         val generation = adminGeneration.incrementAndGet()
@@ -6986,7 +6975,6 @@ class MainActivity : FragmentActivity() {
                     "activation" -> "一键激活邮箱"
                     "users" -> "用户与登记详情"
                     "registration" -> "新用户注册控制"
-                    "glyphs" -> "幸运字符 · 普通账号"
                     else -> "管理员安全中心"
                 }, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f))
@@ -7127,7 +7115,6 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                "glyphs" -> NativeGlyphContent()
                 "registration" -> NativeRegistrationControlContent()
                 "users" -> AdminAccountRegistrations(
                     rows=adminRegisteredAccounts,
@@ -7319,8 +7306,6 @@ class MainActivity : FragmentActivity() {
                             DropdownMenuItem(text={Text("好友中心 · 个人身份")},onClick={adminQuickMenuOpen=false;confirmAdminFriendsEntry=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
-                            DropdownMenuItem(text={Text("幸运字符 · 普通账号")},
-                                onClick={adminQuickMenuOpen=false;openAdminNativePane("glyphs")})
                             DropdownMenuItem(text={Text("邮箱使用记录")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("records")})
                             DropdownMenuItem(text={Text("一键激活邮箱")},
