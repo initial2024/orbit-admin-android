@@ -196,7 +196,8 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
           test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
-          openssl x509 -inform DER -in "$tmp/cert.der" -checkend 0 -out "$tmp/cert.pem"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
           openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
           grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$tmp/cert.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -in orbit-unsigned.apk -out orbit-unsigned.cms
@@ -267,7 +268,8 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
           test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
-          openssl x509 -inform DER -in "$tmp/cert.der" -checkend 0 -out "$tmp/cert.pem"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
           openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
           grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
           test -n "$TRANSPORT_KEY"
@@ -468,7 +470,8 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
           test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
-          openssl x509 -inform DER -in "$tmp/cert.der" -checkend 0 -out "$tmp/cert.pem"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
           openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
           grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
       - name: Sign isolated APK using original protected key
@@ -609,7 +612,8 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
           test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
-          openssl x509 -inform DER -in "$tmp/cert.der" -checkend 0 -out "$tmp/cert.pem"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
           openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
           grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
           [[ "$APK_NAME" =~ ^Orbit-Mail-v[0-9]+\.[0-9]+\.[0-9]+-DEVICE-CANDIDATE\.apk$ ]]
