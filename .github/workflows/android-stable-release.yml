@@ -12,6 +12,14 @@ on:
         description: "BUILD_SIGNED_DEVICE_CANDIDATE: 1-day Actions artifact (public repo, not private); PUBLISH_SIGNED_STABLE: only after real-device/server gates pass"
         required: true
         type: string
+      recipient_certificate_der_b64:
+        description: "Encrypted candidate: Base64 DER recipient public certificate"
+        required: false
+        type: string
+      recipient_certificate_sha256:
+        description: "Encrypted candidate: SHA-256 fingerprint of recipient DER certificate"
+        required: false
+        type: string
       candidate_run_id:
         description: "Stable only: successful, device-tested candidate workflow run ID"
         required: false
@@ -27,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE' || inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -173,7 +181,36 @@ jobs:
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "apk_digest=$(sha256sum orbit-unsigned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "config_digest=$CONFIG_SHA" >> "$GITHUB_OUTPUT"
+      - name: Encrypt unsigned APK before artifact upload
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        env:
+          CERT_B64: ${{ vars.ORBIT_PRIVATE_TRANSPORT_CERT_DER_B64 }}
+          CERT_SHA: ${{ vars.ORBIT_PRIVATE_TRANSPORT_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CERT_B64" =~ ^[A-Za-z0-9+/=]{300,6000}$ ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
+          test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
+          openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
+          grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$tmp/cert.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -in orbit-unsigned.apk -out orbit-unsigned.cms
+          test -s orbit-unsigned.cms
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        with:
+          name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: orbit-unsigned.cms
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.acknowledgement != 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
         with:
           name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: orbit-unsigned.apk
@@ -182,7 +219,7 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.acknowledgement == 'PUBLISH_SIGNED_STABLE' || inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE' || inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE')
     environment: Production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -215,6 +252,32 @@ jobs:
         with:
           name: orbit-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
           path: input
+      - name: Decrypt intermediate on independent protected runner
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        env:
+          CERT_B64: ${{ vars.ORBIT_PRIVATE_TRANSPORT_CERT_DER_B64 }}
+          CERT_SHA: ${{ vars.ORBIT_PRIVATE_TRANSPORT_CERT_SHA256 }}
+          TRANSPORT_KEY: ${{ secrets.ORBIT_PRIVATE_TRANSPORT_KEY_PEM }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CERT_B64" =~ ^[A-Za-z0-9+/=]{300,6000}$ ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
+          test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
+          openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
+          grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
+          test -n "$TRANSPORT_KEY"
+          test ! -e input/orbit-unsigned.apk
+          printf '%s\n' "$TRANSPORT_KEY" > "$tmp/key.pem"
+          openssl cms -decrypt -binary -inform DER -in input/orbit-unsigned.cms -recip "$tmp/cert.pem" -inkey "$tmp/key.pem" -out "$tmp/unsigned.apk"
+          test -s "$tmp/unsigned.apk"
+          mv "$tmp/unsigned.apk" input/orbit-unsigned.apk
       - name: Prepare Android SDK 36
         shell: bash
         run: |
@@ -392,8 +455,27 @@ jobs:
           shutil.copyfile(apk,pathlib.Path(os.environ['RUNNER_TEMP'])/'orbit-signed.apk')
           print('EXACT_DEVICE_TESTED_APK=PASS')
           PY
+      - name: Check recipient fingerprint before original signing key is loaded
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        env:
+          CERT_B64: ${{ inputs.recipient_certificate_der_b64 }}
+          CERT_SHA: ${{ inputs.recipient_certificate_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CERT_B64" =~ ^[A-Za-z0-9+/=]{300,6000}$ ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
+          test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
+          openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
+          grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
       - name: Sign isolated APK using original protected key
-        if: inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE'
+        if: inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE' || inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
         shell: bash
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.ORBIT_RELEASE_KEYSTORE_BASE64 }}
@@ -459,13 +541,13 @@ jobs:
           test "${#ACTUAL_CERT}" -eq 64 || { echo 'APK certificate digest missing'; exit 1; }
           test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo 'Wrong signer certificate: stable release denied'; exit 1; }
           SUFFIX=""
-          if test "$RELEASE_ACK" = "BUILD_SIGNED_DEVICE_CANDIDATE"; then
+          if test "$RELEASE_ACK" != "PUBLISH_SIGNED_STABLE"; then
             SUFFIX="-DEVICE-CANDIDATE"
           fi
           NAME="Orbit-Mail-v${VERSION}${SUFFIX}.apk"
           cp "$SRC" "$NAME"
           sha256sum "$NAME" > "$NAME.sha256"
-          if test "$RELEASE_ACK" = "BUILD_SIGNED_DEVICE_CANDIDATE"; then
+          if test "$RELEASE_ACK" != "PUBLISH_SIGNED_STABLE"; then
             export APK_SHA="$(sha256sum "$NAME" | cut -d' ' -f1)"
             python3 - <<'PY'
           import json, os
@@ -514,7 +596,39 @@ jobs:
           echo "zip_sha=$ZIP.sha256" >> "$GITHUB_OUTPUT"
           echo "apk_digest=$(sha256sum "$NAME" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "zip_digest=$(sha256sum "$ZIP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Encrypt signed APK and provenance before artifact upload
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        env:
+          CERT_B64: ${{ inputs.recipient_certificate_der_b64 }}
+          CERT_SHA: ${{ inputs.recipient_certificate_sha256 }}
+          APK_NAME: ${{ steps.seal.outputs.apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$CERT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CERT_B64" =~ ^[A-Za-z0-9+/=]{300,6000}$ ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$CERT_B64" | base64 --decode > "$tmp/cert.der"
+          test "$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)" = "$CERT_SHA"
+          openssl x509 -inform DER -in "$tmp/cert.der" -out "$tmp/cert.pem"
+          openssl x509 -in "$tmp/cert.pem" -checkend 0 -noout
+          openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl rsa -pubin -text -noout > "$tmp/rsa.txt" 2>/dev/null
+          grep -Eq '^Public-Key: \((3072|4096) bit\)$' "$tmp/rsa.txt"
+          [[ "$APK_NAME" =~ ^Orbit-Mail-v[0-9]+\.[0-9]+\.[0-9]+-DEVICE-CANDIDATE\.apk$ ]]
+          tar -cf - -- "$APK_NAME" "$APK_NAME.sha256" CANDIDATE_PROVENANCE.json |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$tmp/cert.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -out orbit-device-candidate.cms
+          test -s orbit-device-candidate.cms
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.acknowledgement == 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
+        with:
+          name: orbit-device-candidate-encrypted-${{ github.run_id }}-${{ github.run_attempt }}
+          path: orbit-device-candidate.cms
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: inputs.acknowledgement != 'BUILD_ENCRYPTED_DEVICE_CANDIDATE'
         with:
           name: ${{ inputs.acknowledgement == 'BUILD_SIGNED_DEVICE_CANDIDATE' && 'orbit-device-candidate' || 'orbit-signed' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
