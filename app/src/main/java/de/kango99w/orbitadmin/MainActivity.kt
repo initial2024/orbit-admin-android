@@ -2166,6 +2166,10 @@ class MainActivity : FragmentActivity() {
                     Button(onClick=::refreshNativeGlyphs,enabled=!glyphBusy) {
                         Text("重新同步")
                     }
+                    OutlinedButton(onClick={
+                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/"))) }
+                        catch (_: android.content.ActivityNotFoundException) { glyphError="请在浏览器登录 Orbit 普通账号，打开幸运字符。" }
+                    }) { Text("在网站登录普通账号") }
                 }
             } else {
                 Card(modifier=Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=5.dp)) {
@@ -6031,7 +6035,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         if(pane=="glyphs") {
-            refreshAdminGlyphs()
+            refreshNativeGlyphs()
             return
         }
         val generation = adminGeneration.incrementAndGet()
@@ -7120,14 +7124,7 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                "glyphs" -> NativeAdminGlyphGallery(
-                    state=adminGlyphSnapshot,busy=adminGlyphBusy,error=adminGlyphError,
-                    onRefresh=::refreshAdminGlyphs,
-                    onCheckin={mutateAdminGlyph("checkin")},
-                    onDraw={mutateAdminGlyph("draw")},
-                    onEquip={mutateAdminGlyph("equip",it)},
-                    onBuy={adminGlyphBuyTarget=it}
-                )
+                "glyphs" -> NativeGlyphContent()
                 "registration" -> NativeRegistrationControlContent()
                 "users" -> AdminAccountRegistrations(
                     rows=adminRegisteredAccounts,
@@ -7319,7 +7316,7 @@ class MainActivity : FragmentActivity() {
                             DropdownMenuItem(text={Text("好友中心 · 个人身份")},onClick={adminQuickMenuOpen=false;confirmAdminFriendsEntry=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
-                            DropdownMenuItem(text={Text("字符图鉴")},
+                            DropdownMenuItem(text={Text("幸运字符 · 普通账号")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("glyphs")})
                             DropdownMenuItem(text={Text("邮箱使用记录")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("records")})
