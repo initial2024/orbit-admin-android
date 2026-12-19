@@ -2026,6 +2026,9 @@ class MainActivity : FragmentActivity() {
             // No CookieManager reads during Compose rendering.
             val ordinarySiteSession = glyphClient.hasOrdinarySiteSession()
             fun readGlyph(suffix: String): NativeGlyphClient.Reply {
+                // A website session is also the mutation identity. Do not display
+                // data from a different native account alongside its controls.
+                if(ordinarySiteSession) return glyphClient.get("/api/lucky-glyphs/$suffix",epoch)
                 if(nativeDeviceClient.isBound()) {
                     // Keystore-bound P-256 account data first. Native-device
                     // glyph reads are in the guarded Worker PR, not production
@@ -6983,7 +6986,7 @@ class MainActivity : FragmentActivity() {
                     "activation" -> "一键激活邮箱"
                     "users" -> "用户与登记详情"
                     "registration" -> "新用户注册控制"
-                    "glyphs" -> "管理员字符"
+                    "glyphs" -> "幸运字符 · 普通账号"
                     else -> "管理员安全中心"
                 }, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f))
