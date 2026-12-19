@@ -8195,6 +8195,21 @@ class MainActivity : FragmentActivity() {
                 OrbitSectionHeader("账户与装扮",accountExpanded,{accountExpanded=!accountExpanded})
                 if(accountExpanded){
                 OutlinedButton(onClick={openSection(MailSection.DECOR)},modifier=Modifier.fillMaxWidth()){Text("装扮与幸运字形")}
+                var showReadOnlyHelp by remember { mutableStateOf(false) }
+                OutlinedButton(onClick={showReadOnlyHelp=true},modifier=Modifier.fillMaxWidth()){Text("只读接入 · vivo 邮箱")}
+                if(showReadOnlyHelp){
+                    AlertDialog(
+                        onDismissRequest={showReadOnlyHelp=false},
+                        title={Text("只读接入")},
+                        text={Text("在 Orbit 官方管理页核对邮箱并生成连接码，仅在自己手机的 Termux 中运行 orbit-mail enroll 后粘贴。启动用 orbit-mail start，停止用 orbit-mail stop。vivo 继续使用已有账号和证书。本 App 不保存连接码，也不启动服务或发送邮件。")},
+                        confirmButton={TextButton(onClick={
+                            showReadOnlyHelp=false
+                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/admin/"))) }
+                            catch (_: android.content.ActivityNotFoundException) { }
+                        }){Text("打开官方管理页")}},
+                        dismissButton={TextButton(onClick={showReadOnlyHelp=false}){Text("关闭")}}
+                    )
+                }
                 OutlinedButton(onClick={openAccountOverview()},
                     modifier=Modifier.fillMaxWidth()) {
                     Text("账号详情 · 会员额度 · 注销")
