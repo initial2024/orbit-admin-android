@@ -5985,7 +5985,7 @@ class MainActivity : FragmentActivity() {
         confirmAdminFriendsEntry=false
         showAdminVerificationCenter=false
         if (!unlocked || !adminAuthenticated || adminBusy || adminPasskeyBusy ||
-            pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration", "glyphs")) return
+            pane !in setOf("mailboxes", "domains", "records", "activation", "security", "users", "registration")) return
         val cacheKey=if(pane=="records")"records:"+adminLedgerTab else pane
         val recent=adminLoadedAt[cacheKey]?.let {
             val elapsed=SystemClock.elapsedRealtime()-it
@@ -6028,10 +6028,6 @@ class MainActivity : FragmentActivity() {
         }
         if (pane == "mailboxes") {
             refreshNativeAdmin()
-            return
-        }
-        if(pane=="glyphs") {
-            refreshAdminGlyphs()
             return
         }
         val generation = adminGeneration.incrementAndGet()
@@ -6979,7 +6975,6 @@ class MainActivity : FragmentActivity() {
                     "activation" -> "一键激活邮箱"
                     "users" -> "用户与登记详情"
                     "registration" -> "新用户注册控制"
-                    "glyphs" -> "管理员字符"
                     else -> "管理员安全中心"
                 }, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f))
@@ -7120,14 +7115,6 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-                "glyphs" -> NativeAdminGlyphGallery(
-                    state=adminGlyphSnapshot,busy=adminGlyphBusy,error=adminGlyphError,
-                    onRefresh=::refreshAdminGlyphs,
-                    onCheckin={mutateAdminGlyph("checkin")},
-                    onDraw={mutateAdminGlyph("draw")},
-                    onEquip={mutateAdminGlyph("equip",it)},
-                    onBuy={adminGlyphBuyTarget=it}
-                )
                 "registration" -> NativeRegistrationControlContent()
                 "users" -> AdminAccountRegistrations(
                     rows=adminRegisteredAccounts,
@@ -7319,8 +7306,6 @@ class MainActivity : FragmentActivity() {
                             DropdownMenuItem(text={Text("好友中心 · 个人身份")},onClick={adminQuickMenuOpen=false;confirmAdminFriendsEntry=true})
                             DropdownMenuItem(text={Text("验证码中心")},
                                 onClick={adminQuickMenuOpen=false;showAdminVerificationCenter=true})
-                            DropdownMenuItem(text={Text("字符图鉴")},
-                                onClick={adminQuickMenuOpen=false;openAdminNativePane("glyphs")})
                             DropdownMenuItem(text={Text("邮箱使用记录")},
                                 onClick={adminQuickMenuOpen=false;openAdminNativePane("records")})
                             DropdownMenuItem(text={Text("一键激活邮箱")},
@@ -8210,6 +8195,21 @@ class MainActivity : FragmentActivity() {
                 OrbitSectionHeader("账户与装扮",accountExpanded,{accountExpanded=!accountExpanded})
                 if(accountExpanded){
                 OutlinedButton(onClick={openSection(MailSection.DECOR)},modifier=Modifier.fillMaxWidth()){Text("装扮与幸运字形")}
+                var showReadOnlyHelp by remember { mutableStateOf(false) }
+                OutlinedButton(onClick={showReadOnlyHelp=true},modifier=Modifier.fillMaxWidth()){Text("只读接入 · vivo 邮箱")}
+                if(showReadOnlyHelp){
+                    AlertDialog(
+                        onDismissRequest={showReadOnlyHelp=false},
+                        title={Text("只读接入")},
+                        text={Text("在 Orbit 官方管理页核对邮箱并生成连接码，仅在自己手机的 Termux 中运行 orbit-mail enroll 后粘贴。启动用 orbit-mail start，停止用 orbit-mail stop。vivo 继续使用已有账号和证书。本 App 不保存连接码，也不启动服务或发送邮件。")},
+                        confirmButton={TextButton(onClick={
+                            showReadOnlyHelp=false
+                            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://inbox.kango99w.de/admin/"))) }
+                            catch (_: android.content.ActivityNotFoundException) { }
+                        }){Text("打开官方管理页")}},
+                        dismissButton={TextButton(onClick={showReadOnlyHelp=false}){Text("关闭")}}
+                    )
+                }
                 OutlinedButton(onClick={openAccountOverview()},
                     modifier=Modifier.fillMaxWidth()) {
                     Text("账号详情 · 会员额度 · 注销")
